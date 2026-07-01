@@ -101,8 +101,8 @@ export const generatePurchaseHTML = ({
         </td>
         <td class="qty">${qty}</td>
         <td class="unit">${item.unit || 'PCS'}</td>
-        <td class="rate">&#8377;${baseRate.toFixed(2)}</td>
         <td class="mrp">&#8377;${mrp ? mrp.toFixed(2) : '&#8212;'}</td>
+        <td class="rate">&#8377;${costPrice.toFixed(2)}</td>
         <td class="discount">
           ${
             totalDiscountAmt > 0
@@ -417,8 +417,8 @@ export const generatePurchaseHTML = ({
                       <th>Item Description</th>
                       <th>Qty</th>
                       <th>Unit</th>
-                      <th>Price/Unit(&#8377;)</th>
-                      <th>MRP(&#8377;)</th>
+                       <th>MRP(&#8377;)</th>
+                      <th>Rate(&#8377;)</th>
                       <th>Discount(&#8377;)</th>
                       <th>Taxable Value(&#8377;)</th>
                       <th>GST Amt.(%)</th>
