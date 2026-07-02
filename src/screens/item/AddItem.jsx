@@ -268,8 +268,8 @@ const AddItem = () => {
       const num = Number(valueStr);
       if (isNaN(num)) {
         errors.value = 'Value must be a number';
-      } else if (num <= 0) {
-        errors.value = 'Value must be greater than 0';
+      } else if (num < 0) {
+        errors.value = 'Value cannot be negative';
       }
     }
 
@@ -479,6 +479,7 @@ const AddItem = () => {
       const stockErrors = validateOpeningStockValues(
         openingStockValues.openingStock,
         openingStockValues.value,
+        isEditMode,
       );
 
       if (Object.keys(stockErrors).length > 0) {
@@ -672,13 +673,34 @@ const AddItem = () => {
   // ─────────────────────────────────────────────────────────────────────────────
 
   const openStockAdjustmentScreen = useCallback(() => {
+    const baseCurrentStock = Number(itemToEdit?.currentStock || 0);
+
+    // If the user has edited Opening Stock in this session (but not yet saved),
+    // reflect that change optimistically so StockTransactionScreen shows the
+    // correct starting point.
+    const editedOpeningStock =
+      openingStockValues.openingStock !== '' &&
+      openingStockValues.openingStock !== undefined &&
+      openingStockValues.openingStock !== null
+        ? Number(openingStockValues.openingStock)
+        : null;
+
+    const originalOpeningStock = Number(
+      itemToEdit?.financialYearStock?.stock ?? 0,
+    );
+
+    const diff =
+      editedOpeningStock !== null
+        ? editedOpeningStock - originalOpeningStock
+        : 0;
+
     navigation.navigate('StockTransactionScreen', {
       id: productId,
       costPrice: itemToEdit?.costPrice || 0,
-      currentStock: itemToEdit?.currentStock || 0,
+      currentStock: baseCurrentStock + diff,
       name: itemToEdit?.name || '',
     });
-  }, [navigation, productId, itemToEdit]);
+  }, [navigation, productId, itemToEdit, openingStockValues]);
 
   const openAddOpeningStockInline = useCallback(() => {
     setShowOpeningStockInline(true);
@@ -1360,6 +1382,7 @@ const AddItem = () => {
                                 validateOpeningStockValues(
                                   next.openingStock,
                                   next.value,
+                                  isEditMode,
                                 ),
                               );
                               return next;

@@ -41,7 +41,14 @@ const StockTransactionScreen = () => {
   const navigation = useNavigation();
   const { isStockEnabled } = useAuth();
   const route = useRoute();
-  const { id, costPrice, name, currentStock } = route.params;
+  const { id, name } = route.params;
+  // costPrice / currentStock from params are just initial fallback values —
+  // real values are fetched fresh from the server right below.
+  const [costPriceState, setCostPriceState] = useState(
+    Number(route.params?.costPrice || 0),
+  );
+  const [isFetchingProduct, setIsFetchingProduct] = useState(true);
+
   const bottom = useSafeAreaInsets().bottom;
 
   const { hasPermission } = useAuth();
@@ -55,6 +62,30 @@ const StockTransactionScreen = () => {
 
   const [selectedReason, setSelectedReason] = useState(null);
   const [actionType, setActionType] = useState('add');
+
+  useEffect(() => {
+    if (!id) return;
+
+    const fetchFreshProduct = async () => {
+      try {
+        setIsFetchingProduct(true);
+        const response = await api.get(`/product/id/${id}`);
+        const data = response?.data?.data || response?.data;
+
+        if (data) {
+          setCurrentStockState(Number(data.currentStock || 0));
+          setCostPriceState(Number(data.costPrice || 0));
+        }
+      } catch (err) {
+        console.warn('Failed to fetch fresh product data:', err);
+        // silently keep whatever came from route params as fallback
+      } finally {
+        setIsFetchingProduct(false);
+      }
+    };
+
+    fetchFreshProduct();
+  }, [id]);
 
   useEffect(() => {
     if (!isStockEnabled) {
@@ -71,10 +102,12 @@ const StockTransactionScreen = () => {
   const [activeDateFilter, setActiveDateFilter] = useState('this_month');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [currentStockState, setCurrentStockState] = useState(currentStock || 0);
+  const [currentStockState, setCurrentStockState] = useState(
+    Number(route.params?.currentStock || 0),
+  );
 
   // Calculate total stock value
-  const totalStockValue = currentStockState * costPrice;
+  const totalStockValue = currentStockState * costPriceState;
 
   const bottomSheetRef = useRef(null);
 
@@ -227,11 +260,11 @@ const StockTransactionScreen = () => {
             <View style={styles.compactCalculation}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <Text variant="titleMedium" style={styles.currentStock}>
-                  {currentStock}
+                  {currentStockState}
                 </Text>
                 <Text style={styles.operator}>×</Text>
                 <Text variant="titleMedium" style={styles.compactUnitCost}>
-                  ₹{costPrice.toLocaleString('en-IN')}
+                  ₹{costPriceState.toLocaleString('en-IN')}
                 </Text>
                 <Text style={styles.operator}>=</Text>
                 <Text variant="headlineSmall" style={styles.compactStockValue}>
@@ -464,7 +497,7 @@ const StockTransactionScreen = () => {
       <AdjustStockBottomSheet
         ref={adjustSheetRef}
         productId={id}
-        costPrice={costPrice}
+        costPrice={costPriceState}
         selectedReason={selectedReason}
         onActionTypeChange={setActionType}
         onOpenReason={() => {
@@ -473,11 +506,20 @@ const StockTransactionScreen = () => {
             reasonSheetRef.current?.present();
           }, 250);
         }}
-        onStockAdjusted={(res, body) => {
-          if (body?.quantity !== undefined) {
-            setCurrentStockState(prevStock => prevStock + body.quantity);
-          }
+        onStockAdjusted={async (res, body) => {
           fetchTransactions();
+          try {
+            const response = await api.get(`/product/id/${id}`);
+            const data = response?.data?.data || response?.data;
+            if (data) {
+              setCurrentStockState(Number(data.currentStock || 0));
+            }
+          } catch (err) {
+            console.warn('Failed to re-sync stock after adjustment:', err);
+            if (body?.quantity !== undefined) {
+              setCurrentStockState(prevStock => prevStock + body.quantity);
+            }
+          }
         }}
       />
       <SelectStockReasonBottomSheet

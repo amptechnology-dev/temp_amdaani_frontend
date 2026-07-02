@@ -3,37 +3,66 @@ import numberToWords from 'number-to-words';
 
 const CONTENT_W_MM = 210;
 const CONTENT_H_MM = 148;
+const PRINT_SAFE_MARGIN_MM = 3; // keeps content off the physical edge so nothing gets cropped by printer hardware margins or by sharing/export as image/PDF
 
-const ITEMS_PER_FIRST_PAGE_BASE = 7;
-const ITEMS_PER_CONT_PAGE = 13;
-const FIRST_PAGE_MAX_CAPACITY = 13; // never exceed a continuation page's row capacity
+const ITEMS_PER_CONT_PAGE = 20; // any page that is NOT the last page
+const ITEMS_LAST_PAGE_BASE = 16; // last page always reserves room for the totals block (4-row reserve, same as before)
+const LAST_PAGE_MAX_CAPACITY = 20; // can reach full 20 if all optional blocks are absent
 
-function paginateItems(items, firstPageCapacity = ITEMS_PER_FIRST_PAGE_BASE) {
-  const pages = [];
-  let remaining = [...items];
-  pages.push(remaining.splice(0, firstPageCapacity));
-  while (remaining.length > 0) {
-    pages.push(remaining.splice(0, ITEMS_PER_CONT_PAGE));
-  }
-  return pages;
-}
-
-// ── Figures out how many extra item rows can fit on page 1 by checking which
+// ── Figures out how many item rows fit on the LAST page by checking which
 //    optional bottom sections (bank strip / remarks / terms / payment note)
 //    will actually render. Fewer optional blocks → more leftover space →
-//    more items fit before spilling to a continuation page. ─────────────────
-function getFirstPageCapacity({
+//    more items fit before needing another page. Only the last page needs
+//    this reduction — earlier pages never render a footer. ─────────────────
+function getLastPageCapacity({
   hasBank,
   hasRemarks,
   hasTerms,
   hasPaymentNote,
 }) {
-  let capacity = ITEMS_PER_FIRST_PAGE_BASE;
+  let capacity = ITEMS_LAST_PAGE_BASE;
   if (!hasBank) capacity += 1;
   if (!hasRemarks) capacity += 1;
   if (!hasTerms) capacity += 1;
   if (!hasPaymentNote) capacity += 1;
-  return Math.min(capacity, FIRST_PAGE_MAX_CAPACITY);
+  return Math.min(capacity, LAST_PAGE_MAX_CAPACITY);
+}
+
+// ── Paginates so every page except the last is filled to the full
+//    continuation capacity (20). The last page is sized down to
+//    `lastPageCapacity` so the footer always has room. If filling front
+//    pages fully would leave the last page empty (total is an exact
+//    multiple), items are borrowed back from the previous page so the
+//    last page always has content alongside the footer. ───────────────────
+function paginateItems(items, lastPageCapacity) {
+  const total = items.length;
+  if (total === 0) return [[]];
+
+  // Everything fits on a single page (which is also the last page).
+  if (total <= lastPageCapacity) return [items.slice()];
+
+  const copy = [...items];
+  const pages = [];
+  let remaining = total;
+
+  while (remaining > lastPageCapacity) {
+    pages.push(copy.splice(0, ITEMS_PER_CONT_PAGE));
+    remaining -= ITEMS_PER_CONT_PAGE;
+  }
+  pages.push(copy); // may be empty if total was an exact multiple of ITEMS_PER_CONT_PAGE
+
+  // Avoid a trailing empty last page (footer with nothing above it) by
+  // borrowing items back from the previous full page.
+  if (pages.length >= 2 && pages[pages.length - 1].length === 0) {
+    const prevPage = pages[pages.length - 2];
+    const lastPage = pages[pages.length - 1];
+    const borrowCount = Math.min(lastPageCapacity, prevPage.length);
+    lastPage.push(
+      ...prevPage.splice(prevPage.length - borrowCount, borrowCount),
+    );
+  }
+
+  return pages;
 }
 
 // ── Safe date parser (fixes Hermes engine Invalid Date crash) ─────────────────
@@ -43,7 +72,7 @@ function parseSafeDate(value) {
   return isNaN(d.getTime()) ? new Date() : d;
 }
 
-const sharedCSS = (CONTENT_W_MM, CONTENT_H_MM) => `
+const sharedCSS = (CONTENT_W_MM, CONTENT_H_MM, SAFE_MARGIN_MM) => `
   * { margin: 0; padding: 0; box-sizing: border-box; }
 
   html, body {
@@ -64,12 +93,13 @@ const sharedCSS = (CONTENT_W_MM, CONTENT_H_MM) => `
       background: #fff;
       display: flex;
       flex-direction: column;
-      font-family: Arial, sans-serif;
+      font-family: 'Arial', sans-serif;
       font-size: 8.5px;
       line-height: 1.3;
-      color: #000;
-      border: 1px solid #000;
+      color: #1a1a1a;
+      border: 1px solid #2c5aa0;
       overflow: hidden;
+      padding: ${SAFE_MARGIN_MM}mm;
     }
   }
 
@@ -96,12 +126,14 @@ const sharedCSS = (CONTENT_W_MM, CONTENT_H_MM) => `
       background: #fff !important;
       display: flex !important;
       flex-direction: column !important;
-      font-family: Arial, sans-serif !important;
+      font-family: 'Arial', sans-serif !important;
       font-size: 8.5px !important;
       line-height: 1.3 !important;
-      color: #000 !important;
+      color: #1a1a1a !important;
       border: none !important;
       overflow: hidden !important;
+      padding: ${SAFE_MARGIN_MM}mm !important;
+      box-sizing: border-box !important;
     }
     * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
   }
@@ -114,119 +146,108 @@ const sharedCSS = (CONTENT_W_MM, CONTENT_H_MM) => `
   .brand-strip img { height: 9px; width: auto; }
 
   /* ─────────────────────────────────────────────────────────────────────────
-     HEADER — restyled to match the A5_Sample.pdf layout:
-     Row 1: logo (left) | TAX INVOICE / CASH-CREDIT MEMO (center) | QR (right)
-     Row 2: From <store> (left)  |  To <customer> (right)
-     Row 3: Invoice No  |  Invoice Date  |  Page info
+     HEADER — logo only (top-left), "TAX INVOICE" centered on top, payment
+     status badge (top-right). Repeats identically on every page.
      ───────────────────────────────────────────────────────────────────────── */
   .hdr-title-row {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 4px 8px; border-bottom: 1px solid #000; flex-shrink: 0; gap: 6px;
+    padding: 5px 10px; border-bottom: 2px solid #2c5aa0; flex-shrink: 0; gap: 6px;
+    background: linear-gradient(180deg, #ffffff 0%, #f0f4ff 100%);
   }
-  .hdr-logo-block { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
-  .hdr-logo-block .logo { height: 28px; width: auto; max-width: 50px; object-fit: contain; }
-  .hdr-logo-block .co-name { font-size: 10px; font-weight: 800; color: #2c5aa0; text-transform: uppercase; line-height: 1.15; }
-  .hdr-logo-block .co-tag { font-size: 7px; color: #555; font-style: italic; line-height: 1.1; }
+  .hdr-logo-block { display: flex; align-items: center; flex: 1; min-width: 0; }
+  .hdr-logo-block .logo { height: 32px; width: auto; max-width: 70px; object-fit: contain; }
+  .hdr-logo-placeholder { height: 32px; }
 
-  .hdr-title-center { flex: 1.4; text-align: center; flex-shrink: 0; }
+  .hdr-title-center { flex: 1.6; text-align: center; flex-shrink: 0; }
   .hdr-title-center .main-title {
-    font-size: 13px; font-weight: 800; letter-spacing: 0.5px; text-transform: uppercase;
+    font-size: 15px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase;
+    color: #2c5aa0;
   }
-  .hdr-title-center .sub-title {
-    font-size: 7.5px; font-weight: 700; text-transform: uppercase;
-    border-top: 1px solid #000; margin-top: 1px; padding-top: 1px; letter-spacing: 0.4px;
+  .hdr-title-center .invoice-rule {
+    width: 70px; height: 2px; background: #2c5aa0; margin: 2px auto 0;
   }
 
-  .hdr-qr-block {
-    flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end;
-    gap: 1px; font-size: 6px; color: #555; text-align: right;
+  .hdr-status-block {
+    flex: 1; display: flex; justify-content: flex-end; align-items: center;
   }
-  .hdr-qr-block .pay-addr { line-height: 1.1; max-width: 95px; }
-  .hdr-qr-block .pay-addr .lbl { font-weight: 700; color: #333; }
-  .hdr-qr-block img { width: 58px; height: 58px; margin-top: 1px; }
-  .hdr-qr-block .badge {
-    background: #2c5aa0; color: #fff; font-size: 7.5px; font-weight: 700;
-    padding: 1.5px 8px; border-radius: 3px; text-transform: uppercase; margin-bottom: 1px;
+  .hdr-status-block .ps-inline {
+    padding: 2px 10px; border-radius: 10px; font-size: 7.5px;
+    font-weight: 700; color: #fff; text-transform: uppercase; letter-spacing: 0.4px;
   }
-  .hdr-qr-block .ps-inline {
-    padding: 0px 7px; border-radius: 8px; font-size: 6.5px;
-    font-weight: 700; color: #fff; text-transform: uppercase; letter-spacing: 0.3px;
-  }
-  .hdr-qr-block .ps-inline.paid    { background: #43a047; }
-  .hdr-qr-block .ps-inline.partial { background: #fb8c00; }
-  .hdr-qr-block .ps-inline.unpaid  { background: #e53935; }
+  .hdr-status-block .ps-inline.paid    { background: #43a047; }
+  .hdr-status-block .ps-inline.partial { background: #fb8c00; }
+  .hdr-status-block .ps-inline.unpaid  { background: #e53935; }
 
-  .hdr-parties-row { display: flex; border-bottom: 1px solid #000; font-size: 8px; flex-shrink: 0; }
-  .hdr-party { flex: 1; padding: 3px 8px; min-width: 0; }
-  .hdr-party + .hdr-party { border-left: 1px solid #000; }
-  .hdr-party .ttl { font-weight: 700; margin-bottom: 1px; }
+  .hdr-parties-row { display: flex; border-bottom: 1px solid #2c5aa0; font-size: 8px; flex-shrink: 0; }
+  .hdr-party { flex: 1; padding: 3px 10px; min-width: 0; }
+  .hdr-party + .hdr-party { border-left: 1px solid #d8dee6; }
+  .hdr-party .ttl { font-weight: 700; margin-bottom: 1px; color: #2c5aa0; text-transform: uppercase; font-size: 7.5px; letter-spacing: 0.3px; }
   .hdr-party .p-row { line-height: 1.3; }
   .hdr-party .p-lbl { font-weight: 600; }
 
   .hdr-meta-row {
     display: flex; justify-content: space-between; align-items: center;
-    padding: 2px 8px; border-bottom: 1px solid #000; font-size: 8px;
-    font-weight: 700; flex-shrink: 0; gap: 8px;
+    padding: 2.5px 10px; border-bottom: 1.5px solid #2c5aa0; font-size: 8px;
+    font-weight: 700; flex-shrink: 0; gap: 8px; background: #f0f4ff; color: #2c5aa0;
   }
   .hdr-meta-row span { white-space: nowrap; }
-
-  .cont-hdr {
-    display: flex; justify-content: space-between; align-items: center;
-    padding: 2px 8px; border-bottom: 1px solid #000;
-    background: #f0f4ff; flex-shrink: 0;
-  }
-  .cont-hdr .co-name { font-size: 9.5px; margin: 0; font-weight: 800; color: #2c5aa0; text-transform: uppercase; }
-  .cont-hdr .page-info { font-size: 7.5px; color: #555; }
 
   .tbl-wrap { position: relative; flex: 1; overflow: hidden; }
   .tbl { width: 100%; border-collapse: collapse; font-size: 8.5px; }
   .tbl th {
-    background: #2c5aa0; color: #fff; padding: 2px 3px;
-    border: 1px solid #000; font-size: 7.5px; text-align: center;
+    background: #2c5aa0; color: #fff; padding: 2.5px 3px;
+    border: 1px solid #2c5aa0; font-size: 7.5px; text-align: center;
+    text-transform: uppercase; letter-spacing: 0.2px; font-weight: 700;
   }
-  .tbl td { padding: 2px 3px; border: 1px solid #000; vertical-align: middle; }
+  .tbl td { padding: 2px 3px; border: 1px solid #c9d2dc; vertical-align: middle; }
   .tbl .c { text-align: center; }
   .tbl .r { text-align: right; }
   .tbl .l { text-align: left; }
   .tbl .bold { font-weight: 700; }
   .iname { font-weight: 600; }
   .isub { font-size: 7.5px; color: #555; }
-  .sum-row td { font-weight: 700; background: #f0f4ff; }
+  .sum-row td { font-weight: 700; background: #f0f4ff; border-top: 1.5px solid #2c5aa0; }
 
-  .totals-wrap { display: flex; border-top: 1.5px solid #000; flex-shrink: 0; }
-  .words-col { flex: 1; padding: 4px 8px; border-right: 1px solid #000; font-size: 8px; }
-  .words-lbl { font-weight: 700; color: #2c5aa0; margin-bottom: 2px; }
-  .words-val { font-size: 9px; font-weight: 600; }
+  .totals-wrap { display: flex; border-top: 2px solid #2c5aa0; flex-shrink: 0; }
+  .words-col { flex: 1; padding: 4px 10px; border-right: 1px solid #2c5aa0; font-size: 8px; }
+  .words-lbl { font-weight: 700; color: #2c5aa0; margin-bottom: 2px; text-transform: uppercase; font-size: 7.5px; letter-spacing: 0.3px; }
+  .words-val { font-size: 9px; font-weight: 600; font-style: italic; }
   .amt-col { width: 160px; flex-shrink: 0; }
   .amt-tbl { width: 100%; border-collapse: collapse; font-size: 8.5px; }
-  .amt-tbl td { padding: 3px 6px; border: 1px solid #000; }
+  .amt-tbl td { padding: 3px 6px; border: 1px solid #c9d2dc; }
   .amt-tbl .lbl { font-weight: 600; background: #f8f8f8; }
   .amt-tbl .val { text-align: right; font-weight: 600; }
   .grand .lbl, .grand .val { background: #2c5aa0; color: #fff; font-weight: 700; }
   .pay-red { color: #e53935; }
   .pay-grn { color: #43a047; }
 
-  /* ── Bank details now sit just below the totals block (kept off the header,
-       same as the sample where the header stays clean and minimal). ────────── */
-  .bank-strip {
-    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
-    padding: 2px 8px; border-top: 1px solid #ccc; font-size: 7px; color: #444; flex-shrink: 0;
-  }
-  .bank-strip .ttl { font-weight: 700; color: #2c5aa0; }
-  .bank-strip .sep { color: #bbb; }
+  /* ── Footer block: bank details + UPI QR side by side, formal card look ── */
+  .footer-block { border-top: 1.5px solid #2c5aa0; flex-shrink: 0; }
 
-  .ftr { display: flex; justify-content: flex-end; border-top: 1px solid #000; min-height: 40px; flex-shrink: 0; }
-  .sig-col { width: 130px; padding: 5px 8px; text-align: center; font-size: 8px; }
+  .bank-qr-strip {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 4px 10px; gap: 10px; background: #f0f4ff; border-bottom: 1px solid #d8dee6;
+  }
+  .qr-info { flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .qr-info img { width: 72px; height: 72px; border: 1px solid #2c5aa0; padding: 2px; background: #fff; }
+  .qr-info .qr-cap { font-size: 6.5px; color: #555; text-transform: uppercase; letter-spacing: 0.3px; }
+  .bank-info { flex: 1; min-width: 0; font-size: 7.5px; color: #333; }
+  .bank-info .ttl { font-weight: 700; color: #2c5aa0; text-transform: uppercase; letter-spacing: 0.3px; margin-bottom: 1px; font-size: 7.5px; }
+  .bank-info .b-row { line-height: 1.35; }
+  .bank-info .b-row .b-lbl { font-weight: 600; color: #2c5aa0; }
+
+  .ftr { display: flex; justify-content: flex-end; min-height: 40px; flex-shrink: 0; }
+  .sig-col { width: 140px; padding: 5px 10px; text-align: center; font-size: 8px; }
   .sig-line {
-    border-top: 1px solid #000; margin-top: 16px; padding-top: 2px;
-    font-weight: 700; font-size: 7.5px;
+    border-top: 1px solid #2c5aa0; margin-top: 16px; padding-top: 2px;
+    font-weight: 700; font-size: 7.5px; color: #2c5aa0;
   }
   .sig-img { max-height: 26px; max-width: 100%; object-fit: contain; }
-  .remarks { font-size: 7.5px; color: #555; padding: 3px 8px; flex-shrink: 0; }
+  .remarks { font-size: 7.5px; color: #555; padding: 3px 10px; flex-shrink: 0; }
 
   .continued-note {
     text-align: center; font-size: 7.5px; color: #888;
-    font-style: italic; padding: 2px 8px; border-top: 1px solid #eee; flex-shrink: 0;
+    font-style: italic; padding: 4px 8px; border-top: 1px solid #eee; flex-shrink: 0;
   }
 
   .tbl-wrap.cancelled::after {
@@ -275,9 +296,12 @@ function buildItemsHTML(pageItems, startIndex, isGstInvoice) {
           <td class="c">${unit}</td>
           <td class="r">₹${baseRate.toFixed(2)}</td>
           <td class="r">${
-            totalDiscountAmt > 0 ? `₹${totalDiscountAmt.toFixed(2)}` : '—'
+            totalDiscountAmt > 0
+              ? `₹${totalDiscountAmt.toFixed(2)}${
+                  discountPercent ? ` (${discountPercent}%)` : ''
+                }`
+              : '—'
           }</td>
-          <td class="c">${discountPercent ? `${discountPercent}%` : '—'}</td>
           ${
             isGstInvoice
               ? `<td class="r">₹${taxableValue.toFixed(2)}</td>
@@ -301,8 +325,7 @@ function tableHeader(isGstInvoice) {
       <th>Qty</th>
       <th>Unit</th>
       <th>Rate(₹)</th>
-      <th>Disc(₹)</th>
-      <th>Disc(%)</th>
+      <th>Discount</th>
       ${
         isGstInvoice
           ? '<th>Taxable(₹)</th><th>GST%</th><th>CGST(₹)</th><th>SGST(₹)</th>'
@@ -383,6 +406,7 @@ export const generateA5InvoiceHTML = ({
   const storeAddressLine = [
     storedata?.address?.street,
     storedata?.address?.city,
+    storedata?.contactNo,
     storedata?.address?.postalCode ? `– ${storedata.address.postalCode}` : '',
   ]
     .filter(Boolean)
@@ -403,19 +427,20 @@ export const generateA5InvoiceHTML = ({
 
   // ── Paginate items ───────────────────────────────────────────────────────────
   // Compute which optional bottom-of-page blocks will render so we can work
-  // out how much spare room is left on page 1 for extra item rows.
+  // out how much spare room is left on the LAST page for item rows.
+  // (Earlier pages never render a footer, so they always use full capacity.)
   const willShowRemarks = Boolean(invoiceData?.remarks);
   const willShowTerms = Boolean(!preview && storedata?.settings?.invoiceTerms);
   const willShowPaymentNote = Boolean(
     invoiceData?.paymentMethod || invoiceData?.paymentNote,
   );
-  const firstPageCapacity = getFirstPageCapacity({
-    hasBank: hasBankDetails,
+  const lastPageCapacity = getLastPageCapacity({
+    hasBank: !preview && hasBankDetails,
     hasRemarks: willShowRemarks,
     hasTerms: willShowTerms,
     hasPaymentNote: willShowPaymentNote,
   });
-  const pages = paginateItems(cartItems, firstPageCapacity);
+  const pages = paginateItems(cartItems, lastPageCapacity);
   const totalPages = pages.length;
 
   // ── Reusable partials ────────────────────────────────────────────────────────
@@ -433,11 +458,11 @@ export const generateA5InvoiceHTML = ({
     : '';
 
   /* ───────────────────────────────────────────────────────────────────────
-     HEADER — rebuilt to mirror A5_Sample.pdf:
-       Row 1 (hdr-title-row): logo+co name (left) | TAX INVOICE / CASH-CREDIT
-                               MEMO (center) | QR + payment status (right)
-       Row 2 (hdr-parties-row): "From, <Store>" (left) | "To, <Customer>" (right)
-       Row 3 (hdr-meta-row): Invoice No | Invoice Date | Page info
+     HEADER — repeats identically on every page:
+       Row 1 (titleRow): logo only (left) | TAX INVOICE (center) | payment
+                          status badge (right)
+       Row 2 (partiesRow): "From, <Store>" (left) | "To, <Customer>" (right)
+       Row 3 (metaRow): Invoice No | Invoice Date | Page X of Y
      ─────────────────────────────────────────────────────────────────────── */
 
   const titleRow = `<div class="hdr-title-row">
@@ -445,27 +470,14 @@ export const generateA5InvoiceHTML = ({
       ${
         storedata?.logoUrl
           ? `<img class="logo" src="${storedata.logoUrl}" alt="Logo" onerror="this.style.display='none'">`
-          : ''
+          : `<div class="hdr-logo-placeholder"></div>`
       }
-      <div>
-        <div class="co-name">${storedata?.name || 'YOUR COMPANY NAME'}</div>
-        ${
-          storedata?.tagline
-            ? `<div class="co-tag">${storedata.tagline}</div>`
-            : ''
-        }
-      </div>
     </div>
     <div class="hdr-title-center">
       <div class="main-title">${isGstInvoice ? 'Tax Invoice' : 'Invoice'}</div>
-      <div class="sub-title">Cash / Credit Memo</div>
+      <div class="invoice-rule"></div>
     </div>
-    <div class="hdr-qr-block">
-      ${
-        hasBankDetails && storedata?.bankDetails?.upiId
-          ? `<div class="pay-addr"><span class="lbl">Payment Address</span><br>${storedata.bankDetails.upiId}</div>`
-          : ''
-      }
+    <div class="hdr-status-block">
       <span class="ps-inline ${payment.status?.toLowerCase()}">
         ${
           payment.status === 'paid'
@@ -475,7 +487,6 @@ export const generateA5InvoiceHTML = ({
             : 'Unpaid'
         }
       </span>
-      ${qrURL ? `<img src="${qrURL}" alt="UPI QR">` : ''}
     </div>
   </div>`;
 
@@ -489,6 +500,7 @@ export const generateA5InvoiceHTML = ({
             }</div>`
           : ''
       }
+      ${storedata?.contactNo ? `${storedata.contactNo}<br>` : ''}
       ${
         isGstInvoice && storedata?.gstNumber
           ? `<div class="p-row"><span class="p-lbl">GSTIN No:</span> ${storedata.gstNumber}</div>`
@@ -530,36 +542,55 @@ export const generateA5InvoiceHTML = ({
     </div>
   </div>`;
 
-  const metaRow = `<div class="hdr-meta-row">
+  const metaRow = (pageNum, pageTotal) => `<div class="hdr-meta-row">
     <span>INV_NO : ${invoiceNumber}</span>
     <span>Invoice Date : ${format(
       safeDate,
       'dd/MM/yyyy',
     )} &nbsp;|&nbsp; ${format(safeDate, 'hh:mm a')}</span>
-    <span>Page 1 of ${totalPages}</span>
+    <span>Page ${pageNum} of ${pageTotal}</span>
   </div>`;
 
-  const fullHeader = preview ? '' : `${titleRow}${partiesRow}${metaRow}`;
+  // Full header block — now rendered on EVERY page (not just page 1).
+  const headerBlock = (pageNum, pageTotal) =>
+    preview ? '' : `${titleRow}${partiesRow}${metaRow(pageNum, pageTotal)}`;
 
-  const bankStrip =
-    !preview && hasBankDetails
-      ? `<div class="bank-strip">
-          <span class="ttl">Bank Details:</span>
+  // ── Bank details + UPI QR, combined into one formal footer strip.
+  //    QR code is shown big on the left, bank details sit to its side. ──────
+  const bankQrStrip =
+    !preview && (hasBankDetails || qrURL)
+      ? `<div class="bank-qr-strip">
           ${
-            storedata.bankDetails.bankName
-              ? `<span>${storedata.bankDetails.bankName}</span><span class="sep">|</span>`
+            qrURL
+              ? `<div class="qr-info">
+                  <img src="${qrURL}" alt="UPI QR">
+                  <div class="qr-cap">Scan &amp; Pay</div>
+                </div>`
               : ''
           }
-          ${
-            storedata.bankDetails.accountNo
-              ? `<span>A/C: ${storedata.bankDetails.accountNo}</span><span class="sep">|</span>`
-              : ''
-          }
-          ${
-            storedata.bankDetails.ifsc
-              ? `<span>IFSC: ${storedata.bankDetails.ifsc}</span>`
-              : ''
-          }
+          <div class="bank-info">
+            <div class="ttl">Bank Details</div>
+            ${
+              storedata.bankDetails.bankName
+                ? `<div class="b-row"><span class="b-lbl">Bank:</span> ${storedata.bankDetails.bankName}</div>`
+                : ''
+            }
+            ${
+              storedata.bankDetails.accountNo
+                ? `<div class="b-row"><span class="b-lbl">A/C No:</span> ${storedata.bankDetails.accountNo}</div>`
+                : ''
+            }
+            ${
+              storedata.bankDetails.ifsc
+                ? `<div class="b-row"><span class="b-lbl">IFSC:</span> ${storedata.bankDetails.ifsc}</div>`
+                : ''
+            }
+            ${
+              storedata.bankDetails.upiId
+                ? `<div class="b-row"><span class="b-lbl">UPI ID:</span> ${storedata.bankDetails.upiId}</div>`
+                : ''
+            }
+          </div>
         </div>`
       : '';
 
@@ -639,7 +670,7 @@ export const generateA5InvoiceHTML = ({
 
   const paymentMethodRow =
     invoiceData?.paymentMethod || invoiceData?.paymentNote
-      ? `<div style="text-align:right; font-size:7.5px; padding: 2px 8px 4px; color:#444;">
+      ? `<div style="text-align:right; font-size:7.5px; padding: 2px 10px 4px; color:#444;">
           ${
             invoiceData.paymentMethod
               ? `<span style="color:#666;">Method:</span> <strong>${invoiceData.paymentMethod.toUpperCase()}</strong>`
@@ -681,7 +712,6 @@ export const generateA5InvoiceHTML = ({
   // ── Build all page HTML blocks ───────────────────────────────────────────────
   let itemOffset = 0;
   const pageBlocks = pages.map((pageItems, pageIndex) => {
-    const isFirstPage = pageIndex === 0;
     const isLastPage = pageIndex === totalPages - 1;
     const pageNum = pageIndex + 1;
 
@@ -721,7 +751,6 @@ export const generateA5InvoiceHTML = ({
       <td class="r bold">₹${(isLastPage ? totalDiscount : pageDiscount).toFixed(
         2,
       )}</td>
-      <td></td>
       ${
         isGstInvoice
           ? `<td class="r bold">₹${(isLastPage
@@ -744,19 +773,7 @@ export const generateA5InvoiceHTML = ({
 
   ${brandStrip}
 
-  ${
-    isFirstPage
-      ? fullHeader
-      : `<div class="cont-hdr">
-        <div class="co-name">${storedata?.name || 'YOUR COMPANY NAME'}</div>
-        <div class="page-info">
-          Invoice #${invoiceNumber} &nbsp;|&nbsp; Page ${pageNum} of ${totalPages}
-          &nbsp;|&nbsp; Items ${
-            itemOffset - pageItems.length + 1
-          }–${itemOffset} of ${cartItems.length}
-        </div>
-      </div>`
-  }
+  ${headerBlock(pageNum, totalPages)}
 
   <div class="tbl-wrap ${isCancelled ? 'cancelled' : ''}">
     <table class="tbl">
@@ -770,7 +787,14 @@ export const generateA5InvoiceHTML = ({
 
   ${
     isLastPage
-      ? `${totalsBlock}${paymentMethodRow}${bankStrip}${footer}${remarksRow}${termsRow}`
+      ? `<div class="footer-block">
+          ${totalsBlock}
+          ${paymentMethodRow}
+          ${bankQrStrip}
+          ${footer}
+          ${remarksRow}
+          ${termsRow}
+        </div>`
       : `<div class="continued-note">Continued on next page… (${
           cartItems.length - itemOffset
         } more item${cartItems.length - itemOffset !== 1 ? 's' : ''})</div>`
@@ -787,7 +811,7 @@ export const generateA5InvoiceHTML = ({
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Invoice #${invoiceNumber}</title>
-  <style>${sharedCSS(CONTENT_W_MM, CONTENT_H_MM)}</style>
+  <style>${sharedCSS(CONTENT_W_MM, CONTENT_H_MM, PRINT_SAFE_MARGIN_MM)}</style>
 </head>
 <body>
 

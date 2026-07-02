@@ -45,6 +45,8 @@ export const generateInvoiceHTML = ({
     totalAmount += total;
   });
 
+  console.log('store', storedata.contactNo);
+
   const itemsHTML = cartItems
     .map((item, index) => {
       const qty = item.qty || item.quantity || 0;
@@ -343,29 +345,36 @@ export const generateInvoiceHTML = ({
                       : ''
                   }
                   <div class="company-block">
-                    <div class="company-name">${
-                      storedata?.name || 'YOUR COMPANY NAME'
-                    }</div>
-                    ${
-                      storedata?.tagline
-                        ? `<div class="company-tagline">${storedata.tagline}</div>`
-                        : ''
-                    }
-                    <div class="company-details">
-                      ${storedata?.address?.street || ''}<br>
-                      ${storedata?.address?.city || ''} - ${
-                      storedata?.address?.postalCode || ''
-                    }<br>
-                      ${storedata?.address?.state || ''}<br>
-                      ${
-                        isGstInvoice
-                          ? `<strong>GSTIN:</strong> ${
-                              storedata?.gstNumber || 'N/A'
-                            }`
-                          : ''
-                      }
-                    </div>
-                  </div>
+  <div class="company-name">${storedata?.name || 'YOUR COMPANY NAME'}</div>
+  ${
+    storedata?.tagline
+      ? `<div class="company-tagline">${storedata.tagline}</div>`
+      : ''
+  }
+  <div class="company-details">
+    ${storedata?.address?.street ? `${storedata.address.street}<br>` : ''}
+    ${
+      storedata?.address?.city || storedata?.address?.postalCode
+        ? `${storedata?.address?.city || ''}${
+            storedata?.address?.city && storedata?.address?.postalCode
+              ? ' - '
+              : ''
+          }${storedata?.address?.postalCode || ''}<br>`
+        : ''
+    }
+    ${storedata?.address?.state ? `${storedata.address.state}<br>` : ''}
+    ${
+      storedata?.contactNo
+        ? `<strong>Contact No:</strong> ${storedata.contactNo}<br>`
+        : ''
+    }
+    ${
+      isGstInvoice
+        ? `<strong>GSTIN:</strong> ${storedata?.gstNumber || 'N/A'}`
+        : ''
+    }
+  </div>
+</div>
                 </div>
                 <div class="meta-block">
                   <div class="invoice-badge">${
