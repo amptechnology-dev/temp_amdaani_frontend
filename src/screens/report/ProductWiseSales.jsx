@@ -1,4 +1,10 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, {
+  useState,
+  useMemo,
+  useEffect,
+  useCallback,
+  useRef,
+} from 'react';
 import {
   View,
   StyleSheet,
@@ -36,7 +42,8 @@ const ProductWiseSalesReport = () => {
   const { width } = useWindowDimensions();
   const compact = width < 380;
 
-  const [data, setData] = useState([]);
+  // ── State ─────────────────────────────────────────────────────────────────
+  const [data, setData] = useState([]); // only the "revealed" slice feeds FlatList
   const [loading, setLoading] = useState(false);
   const [startDate, setStartDate] = useState(null);
   const [endDate, setEndDate] = useState(null);
@@ -44,11 +51,11 @@ const ProductWiseSalesReport = () => {
   const [dialogVisible, setDialogVisible] = useState(false);
   const [lastSavedPath, setLastSavedPath] = useState(null);
 
-  useEffect(() => {
-    if (startDate && endDate) {
-      fetchReport();
-    }
-  }, [startDate, endDate]);
+  // ── Chunked-loading refs/state (same pattern as SalesReport) ───────────────
+  const allDataRef = useRef([]); // full dataset lives here, doesn't trigger re-render
+  const cursorRef = useRef(0);
+  const CHUNK_SIZE = 25;
+  const [loadingMore, setLoadingMore] = useState(false);
 
   // const { authData } = useAuth();   <-- remove this
   const { authState } = useAuth();
@@ -85,6 +92,28 @@ const ProductWiseSalesReport = () => {
     return `${s} - ${e}`;
   }, [startDate, endDate]);
 
+  // ── Chunk helpers (same pattern as SalesReport) ─────────────────────────────
+  const loadNextChunk = useCallback(() => {
+    const start = cursorRef.current;
+    const end = start + CHUNK_SIZE;
+    const nextSlice = allDataRef.current.slice(start, end);
+    if (nextSlice.length === 0) return;
+
+    setData(prev => [...prev, ...nextSlice]);
+    cursorRef.current = end;
+  }, []);
+
+  const handleEndReached = useCallback(() => {
+    if (loadingMore) return;
+    if (cursorRef.current >= allDataRef.current.length) return;
+
+    setLoadingMore(true);
+    setTimeout(() => {
+      loadNextChunk();
+      setLoadingMore(false);
+    }, 0);
+  }, [loadNextChunk, loadingMore]);
+
   const fetchReport = async () => {
     if (!startDate || !endDate) {
       Alert.alert(
@@ -102,16 +131,20 @@ const ProductWiseSalesReport = () => {
         },
       });
 
-      // console.log('Product Wise Sales Report Response:', res);
-
       if (res?.success) {
         // ✅ Sort by totalSold (highest first)
         const sorted = (res.data || []).sort(
           (a, b) => Number(b.totalSold || 0) - Number(a.totalSold || 0),
         );
-        setData(sorted);
+
+        allDataRef.current = sorted; // keep full list out of state
+        cursorRef.current = 0;
+        setData([]); // reset visible slice
+        loadNextChunk(); // reveal first batch
       } else {
         Alert.alert('No Data', res?.message || 'No records found.');
+        allDataRef.current = [];
+        cursorRef.current = 0;
         setData([]);
       }
     } catch (err) {
@@ -121,6 +154,25 @@ const ProductWiseSalesReport = () => {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (startDate && endDate) {
+      fetchReport();
+    }
+  }, [startDate, endDate]);
+
+  // Totals are always computed over the FULL fetched dataset (allDataRef),
+  // not just the chunk currently rendered in the FlatList. The `data`
+  // dependency just makes this re-run as each chunk streams in.
+  const totals = useMemo(() => {
+    const toNum = v => Number(v || 0);
+    const all = allDataRef.current;
+    return {
+      count: all.length,
+      totalSold: all.reduce((s, r) => s + toNum(r.totalSold), 0),
+      totalRevenue: all.reduce((s, r) => s + toNum(r.totalRevenue), 0),
+    };
+  }, [data]);
 
   const APP_LOGO_B64 = `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 576 576" version="1.1" viewBox="0 0 576 576" width="36" height="36">
 <path d="M0 0 C-35 19.38 -35 19.38 -35 14.76 -35 10 C-30 12 -30 12 -27.5 13.625 C-24.61462544 15.21195601 -23.24593239 15.31774941 -20 15 C-17.88168766 13.90890414 -17.88168766 13.90890414 -16 12.3125 C-15.31292969 11.76464844 -14.62585938 11.21679688 -13.91796875 10.65234375 C-11.48290544 8.55451935 -9.2415019 6.30208304 -7 4 C-2.35135135 0 -2.35135135 0 0 0 Z " fill="#FAF8F6" transform="translate(393,280)"/>
@@ -259,15 +311,6 @@ const ProductWiseSalesReport = () => {
     `<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 576 576" version="1.1" viewBox="0 0 576 576"><style type="text/css">.st0{fill:#66BE69;} .st1{fill:#FCD306;} .st2{fill:#3BC5F3;} .st3{fill:#EF364D;}</style><g><path class="st0" d="m45.6 533.1v-496.3c0-17 18.3-27.6 33.1-19.2l440.1 251.3c15.1 8.6 15 30.4-0.1 38.9l-437 246.4c-16.2 9.1-36.1-2.6-36.1-21.1z"/><path class="st1" d="m518.8 268.9-119.2-68.1-346.8 349.5c7.3 7.1 18.8 9.5 28.9 3.9l437-246.4c15.1-8.6 15.2-30.3 0.1-38.9z"/><path class="st2" d="M52.3,21c-4.1,3.9-6.7,9.4-6.7,15.9v496.3c0,18.5,19.9,30.1,36,21l316.3-178.3L52.3,21z"/><path class="st3" d="m312.7 288.3-259 262.9c7.3 6.5 18.3 8.5 28 3l318.3-179.4-87.3-86.5z"/></g></svg>`,
   )}`;
 
-  const totals = useMemo(() => {
-    const toNum = v => Number(v || 0);
-    return {
-      count: data.length,
-      totalSold: data.reduce((s, r) => s + toNum(r.totalSold), 0),
-      totalRevenue: data.reduce((s, r) => s + toNum(r.totalRevenue), 0),
-    };
-  }, [data]);
-
   const ensureAndroidDownloadPermission = async () => {
     if (Platform.OS !== 'android') return true;
     if (Platform.Version < 29) {
@@ -287,7 +330,11 @@ const ProductWiseSalesReport = () => {
   const buildHTML = () => {
     const currency = n => `₹${Number(n || 0).toFixed(2)}`;
     const safe = v => (v ? String(v) : '-');
-    const rows = data
+
+    // Exports always use the FULL fetched dataset, not just the visible chunk
+    const allData = allDataRef.current;
+
+    const rows = allData
       .map(
         p => `
     <tr>
@@ -530,7 +577,8 @@ const ProductWiseSalesReport = () => {
   };
 
   const exportPDF = async () => {
-    if (!data.length) return Alert.alert('No Data', 'Generate a report first.');
+    if (!allDataRef.current.length)
+      return Alert.alert('No Data', 'Generate a report first.');
     try {
       const storageOk = await ensureStoragePermission();
       const downloadsOk = await ensureAndroidDownloadPermission();
@@ -572,13 +620,15 @@ const ProductWiseSalesReport = () => {
   };
 
   const exportExcel = async () => {
-    if (!data.length) return Alert.alert('No Data', 'Generate a report first.');
+    if (!allDataRef.current.length)
+      return Alert.alert('No Data', 'Generate a report first.');
     try {
       const storageOk = await ensureStoragePermission();
       const downloadsOk = await ensureAndroidDownloadPermission();
       if (!storageOk || !downloadsOk) return;
 
-      const sheetData = data.map(p => ({
+      // Exports always use the FULL fetched dataset, not just the visible chunk
+      const sheetData = allDataRef.current.map(p => ({
         Product: p.name,
         HSN: p.hsn,
         Quantity: p.totalSold,
@@ -618,107 +668,110 @@ const ProductWiseSalesReport = () => {
     }
   };
 
-  const renderItem = ({ item }) => (
-    <Card
-      mode="outlined"
-      style={styles.card}
-      contentStyle={{
-        paddingHorizontal: 16,
-        paddingTop: 12,
-        paddingBottom: 12,
-      }}
-    >
-      {/* Header: Product name + HSN tag */}
-      <View style={styles.cardHeader}>
-        <View style={{ flex: 1 }}>
-          <Text variant="titleMedium" numberOfLines={1}>
-            {item.name}
-          </Text>
-          <Text variant="labelSmall" style={styles.muted}>
-            HSN: {item.hsn || '-'}
-          </Text>
+  const renderItem = useCallback(
+    ({ item }) => (
+      <Card
+        mode="outlined"
+        style={styles.card}
+        contentStyle={{
+          paddingHorizontal: 16,
+          paddingTop: 12,
+          paddingBottom: 12,
+        }}
+      >
+        {/* Header: Product name + HSN tag */}
+        <View style={styles.cardHeader}>
+          <View style={{ flex: 1 }}>
+            <Text variant="titleMedium" numberOfLines={1}>
+              {item.name}
+            </Text>
+            <Text variant="labelSmall" style={styles.muted}>
+              HSN: {item.hsn || '-'}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.tag,
+              { backgroundColor: theme.colors.primaryContainer },
+            ]}
+          >
+            <Text style={[styles.tagText, { color: theme.colors.primary }]}>
+              {item.unit || '-'}
+            </Text>
+          </View>
         </View>
-        <View
-          style={[
-            styles.tag,
-            { backgroundColor: theme.colors.primaryContainer },
-          ]}
-        >
-          <Text style={[styles.tagText, { color: theme.colors.primary }]}>
-            {item.unit || '-'}
-          </Text>
-        </View>
-      </View>
 
-      {/* Divider-like meta row */}
-      <View style={styles.cardMeta}>
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <Icon
-            source="tag-outline"
-            size={12}
-            color={theme.colors.onSurfaceVariant}
-          />
-          <Text variant="labelSmall" style={{ marginLeft: 4 }}>
-            Price: ₹{item.sellingPrice}
-          </Text>
-        </View>
-        <View
-          style={[
-            styles.tag,
-            { backgroundColor: theme.colors.secondaryContainer },
-          ]}
-        >
-          <Text style={[styles.tagText, { color: theme.colors.secondary }]}>
-            Qty Sold: {item.totalSold}
-          </Text>
-        </View>
-      </View>
-
-      {/* Details row */}
-      <View style={styles.cardDetails}>
-        <View style={styles.detailCol}>
+        {/* Divider-like meta row */}
+        <View style={styles.cardMeta}>
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             <Icon
-              source="package-variant"
-              size={14}
+              source="tag-outline"
+              size={12}
               color={theme.colors.onSurfaceVariant}
             />
             <Text variant="labelSmall" style={{ marginLeft: 4 }}>
-              Unit
+              Price: ₹{item.sellingPrice}
             </Text>
           </View>
-          <Text variant="labelLarge">{item.unit || '-'}</Text>
-        </View>
-
-        <View style={styles.detailCol}>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Icon
-              source="counter"
-              size={14}
-              color={theme.colors.onSurfaceVariant}
-            />
-            <Text variant="labelSmall" style={{ marginLeft: 4 }}>
-              Qty Sold
+          <View
+            style={[
+              styles.tag,
+              { backgroundColor: theme.colors.secondaryContainer },
+            ]}
+          >
+            <Text style={[styles.tagText, { color: theme.colors.secondary }]}>
+              Qty Sold: {item.totalSold}
             </Text>
           </View>
-          <Text variant="labelLarge">{item.totalSold}</Text>
         </View>
 
-        <View style={styles.detailCol}>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Icon
-              source="currency-inr"
-              size={14}
-              color={theme.colors.onSurfaceVariant}
-            />
-            <Text variant="labelSmall">Total Value</Text>
+        {/* Details row */}
+        <View style={styles.cardDetails}>
+          <View style={styles.detailCol}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Icon
+                source="package-variant"
+                size={14}
+                color={theme.colors.onSurfaceVariant}
+              />
+              <Text variant="labelSmall" style={{ marginLeft: 4 }}>
+                Unit
+              </Text>
+            </View>
+            <Text variant="labelLarge">{item.unit || '-'}</Text>
           </View>
-          <Text variant="labelLarge" style={{ fontWeight: '700' }}>
-            ₹{Number(item.totalRevenue || 0).toFixed(2)}
-          </Text>
+
+          <View style={styles.detailCol}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Icon
+                source="counter"
+                size={14}
+                color={theme.colors.onSurfaceVariant}
+              />
+              <Text variant="labelSmall" style={{ marginLeft: 4 }}>
+                Qty Sold
+              </Text>
+            </View>
+            <Text variant="labelLarge">{item.totalSold}</Text>
+          </View>
+
+          <View style={styles.detailCol}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Icon
+                source="currency-inr"
+                size={14}
+                color={theme.colors.onSurfaceVariant}
+              />
+              <Text variant="labelSmall">Total Value</Text>
+            </View>
+            <Text variant="labelLarge" style={{ fontWeight: '700' }}>
+              ₹{Number(item.totalRevenue || 0).toFixed(2)}
+            </Text>
+          </View>
         </View>
-      </View>
-    </Card>
+      </Card>
+    ),
+    [theme.colors],
   );
 
   return (
@@ -825,24 +878,6 @@ const ProductWiseSalesReport = () => {
           >
             {loading ? 'Loading...' : 'Generate'}
           </Button>
-          {/* <Button
-                                     mode="contained-tonal"
-                                     onPress={exportPDF}
-                                     disabled={!invoices.length || loading}
-                                     style={styles.ml8}
-                                     icon="file-export-outline"
-                                 >
-                                     Export PDF
-                                 </Button>
-                                 <Button
-                                     mode="contained-tonal"
-                                     onPress={exportExcel}
-                                     disabled={!invoices.length || loading}
-                                     style={styles.ml8}
-                                     icon="file-excel"
-                                 >
-                                     Export Excel
-                                 </Button> */}
         </View>
       </View>
 
@@ -861,6 +896,17 @@ const ProductWiseSalesReport = () => {
           keyExtractor={(item, i) => item._id + i}
           renderItem={renderItem}
           contentContainerStyle={styles.list}
+          onEndReached={handleEndReached}
+          onEndReachedThreshold={0.5}
+          ListFooterComponent={
+            loadingMore ? (
+              <ActivityIndicator style={{ marginVertical: 12 }} />
+            ) : null
+          }
+          initialNumToRender={15}
+          maxToRenderPerBatch={15}
+          windowSize={7}
+          removeClippedSubviews={true}
         />
       )}
 
@@ -930,7 +976,6 @@ const styles = StyleSheet.create({
   muted: { color: '#6b7280' },
   dateBtn: { flex: 1 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between' },
-  dateBtn: { flex: 1 },
 });
 
 export default ProductWiseSalesReport;

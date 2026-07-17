@@ -48,6 +48,7 @@ import AddHsnCodeBottomSheet from '../../components/BottomSheet/HsnCodeCreateBot
 import { useAuth, permissions } from '../../context/AuthContext';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import CustomAlert from '../../components/CustomAlert';
+//import { useAuth, permissions } from '../../context/AuthContext';
 
 // Validation Schema
 const validationSchema = Yup.object().shape({
@@ -61,6 +62,10 @@ const validationSchema = Yup.object().shape({
     .required('Sales price is required')
     .positive('Sales price must be positive'),
   purchasePrice: Yup.number().positive('Purchase price must be positive'),
+  mrp: Yup.number()
+    .nullable()
+    .positive('MRP must be positive')
+    .typeError('MRP must be a valid number'),
   selectedUnit: Yup.object().nullable().required('Unit is required'),
   selectedCategory: Yup.object().nullable(),
   selectedTaxOption: Yup.object().nullable().required('Tax option is required'),
@@ -130,6 +135,8 @@ const AddItem = () => {
   const [showOpeningStockInline, setShowOpeningStockInline] = useState(false);
   const [selectedReason, setSelectedReason] = useState(null);
   const [actionType, setActionType] = useState('add');
+
+  const { isMrpEnabled, updateAuthState } = useAuth();
 
   const defaultTaxOption = useMemo(
     () => ({
@@ -206,6 +213,8 @@ const AddItem = () => {
     },
     [categories],
   );
+
+  console.log('mrp--->', isMrpEnabled);
 
   const mapTaxFromItem = useCallback(
     gstRate => {
@@ -339,6 +348,7 @@ const AddItem = () => {
         ? String(itemToEdit.price)
         : '',
       purchasePrice: itemToEdit?.costPrice ? String(itemToEdit.costPrice) : '',
+      mrp: itemToEdit?.mrp ? String(itemToEdit.mrp) : '',
       selectedUnit: unitMapped,
       selectedCategory: categoryMapped,
       selectedTaxOption: taxOption,
@@ -465,7 +475,7 @@ const AddItem = () => {
         hsn: values.hsnCode,
         sellingPrice: salesPrice,
         costPrice: purchasePrice,
-
+        ...(isMrpEnabled ? { mrp: Number(values.mrp) || 0 } : {}),
         discountPrice: discountValue,
         discountType: discountTypeId,
         discountPercentage: discountPercentage,
@@ -512,11 +522,11 @@ const AddItem = () => {
         payload.value = hasOpeningValue ? Number(openingStockValues.value) : 0;
       }
 
-      console.log('hasOpeningStock:', hasOpeningStock);
-      console.log('hasOpeningValue:', hasOpeningValue);
+      //console.log('hasOpeningStock:', hasOpeningStock);
+      //console.log('hasOpeningValue:', hasOpeningValue);
 
-      console.log('openingStockValues:', openingStockValues);
-      console.log('opeing stock :', openingStockValues);
+      //console.log('openingStockValues:', openingStockValues);
+      // console.log('opeing stock :', openingStockValues);
 
       // If the user touched either field, send both together so the
       // backend always receives a consistent pair (never a partial update).
@@ -661,6 +671,14 @@ const AddItem = () => {
             value: fyStock.value > 0 ? String(fyStock.value) : '',
           });
         }
+
+        if (isMrpEnabled && formikRef.current) {
+          const mrpValue = data?.mrp;
+          formikRef.current.setFieldValue(
+            'mrp',
+            mrpValue && Number(mrpValue) > 0 ? String(mrpValue) : '',
+          );
+        }
       } catch (err) {
         console.warn('Failed to fetch product for opening stock prefill:', err);
       } finally {
@@ -669,7 +687,7 @@ const AddItem = () => {
     };
 
     fetchProduct();
-  }, [isEditMode, productId]);
+  }, [isEditMode, productId, isMrpEnabled]);
   // ─────────────────────────────────────────────────────────────────────────────
 
   const openStockAdjustmentScreen = useCallback(() => {
@@ -1121,6 +1139,37 @@ const AddItem = () => {
                         </Text>
                       )}
 
+                      {isMrpEnabled && (
+                        <>
+                          <TextInput
+                            label="MRP (optional)"
+                            mode="outlined"
+                            value={values.mrp}
+                            onChangeText={handleChange('mrp')}
+                            onBlur={() => setFieldTouched('mrp', true)}
+                            style={styles.input}
+                            theme={{ roundness: 12 }}
+                            contentStyle={styles.salesPriceInputContent}
+                            placeholder="Enter MRP"
+                            keyboardType="numeric"
+                            maxLength={15}
+                            error={touched.mrp && !!errors.mrp}
+                          />
+                          {touched.mrp && errors.mrp && (
+                            <Text
+                              style={{
+                                color: theme.colors.error,
+                                fontSize: 12,
+                                marginTop: -4,
+                                marginBottom: 8,
+                              }}
+                            >
+                              {errors.mrp}
+                            </Text>
+                          )}
+                        </>
+                      )}
+
                       {/* Discount Price Input with inline Discount Type Button */}
                       <View style={styles.discountPriceInputContainer}>
                         <TextInput
@@ -1518,7 +1567,7 @@ const AddItem = () => {
                         color:
                           isTransitioning || !isValid
                             ? theme.colors.onBackground
-                            : theme.colors.onSurface,
+                            : theme.colors.onPrimary,
                       },
                     ]}
                   >

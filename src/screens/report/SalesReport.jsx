@@ -1,4 +1,10 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, {
+  useState,
+  useMemo,
+  useEffect,
+  useCallback,
+  useRef,
+} from 'react';
 import { format } from 'date-fns';
 import { Icon } from 'react-native-paper';
 import {
@@ -18,9 +24,10 @@ import {
   Card,
   Portal,
   Dialog,
-  Divider,
   IconButton,
   SegmentedButtons,
+  Chip,
+  TextInput,
 } from 'react-native-paper';
 import DateTimePickerModal from 'react-native-modal-datetime-picker';
 import RNHTMLtoPDF from 'react-native-html-to-pdf';
@@ -32,27 +39,89 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Navbar from '../../components/Navbar';
 import FileViewer from 'react-native-file-viewer';
 import { useAuth } from '../../context/AuthContext';
-import { useRoute } from '@react-navigation/native';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import {
+  useRoute,
+  useFocusEffect,
+  useNavigation,
+} from '@react-navigation/native';
 
 const SalesReport = () => {
   const theme = useTheme();
   const { width } = useWindowDimensions();
   const compact = width < 380;
 
-  const [invoices, setInvoices] = useState([]);
+  // ── State ─────────────────────────────────────────────────────────────────
+  const [invoices, setInvoices] = useState([]); // only the "revealed" slice feeds FlatList
   const [loading, setLoading] = useState(false);
 
   const [startDate, setStartDate] = useState(null);
   const [endDate, setEndDate] = useState(null);
   const [pickerMode, setPickerMode] = useState(null);
 
+  // ✅ Quick "range" filter (today / yesterday / thisWeek). When set, the
+  // fetch uses `?range=<value>` instead of building startDate/endDate params.
+  const [activeRange, setActiveRange] = useState(null);
+
+  // ✅ Dropdown filters — Payment Mode / Payment Status / Sale Status
+  const [paymentMethod, setPaymentMethod] = useState(null); // 'cash' | 'upi' | null (All)
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState(null); // 'paid' | 'unpaid' | 'partial' | null (All)
+  const [saleStatus, setSaleStatus] = useState(null); // 'active' | 'cancelled' | null (All)
+  const [activeDropdown, setActiveDropdown] = useState(null);
+
   const [dialogVisible, setDialogVisible] = useState(false);
   const [lastSavedPath, setLastSavedPath] = useState(null);
   const navigation = useNavigation();
 
-  // const { authData } = useAuth();   <-- remove this
+  // ✅ Invoice/Customer/Mobile search with debounced suggestions
+  const [searchText, setSearchText] = useState(''); // raw input, drives suggestions
+  const [invoiceSearch, setInvoiceSearch] = useState(''); // committed value sent to report API
+  const [suggestions, setSuggestions] = useState([]);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const debounceTimerRef = useRef(null);
+
   const { authState } = useAuth();
+  const store = authState?.user?.store || authState?.store || null;
+  const route = useRoute();
+
+  // ── Chunked-loading refs/state ──────────────────────────────────────────
+  const allInvoicesRef = useRef([]); // full dataset lives here, doesn't trigger re-render
+  const cursorRef = useRef(0);
+  const CHUNK_SIZE = 25;
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  const dashboardFlag = route?.params?.dashboardFlag || false;
+  const dashboardWeeklyFlag = route?.params?.dashboardWeeklyFlag || false;
+  const dashboardMonthlyFlag = route?.params?.dashboardMonthlyFlag || false;
+  const dashboardTodayFlag = route?.params?.dashboardTodayFlag || false;
+
+  const storeName = store?.name || store?.storeName || 'N/A';
+  const address = (() => {
+    if (!store?.address) return 'N/A';
+    if (typeof store.address === 'object') {
+      const a = store.address;
+      return [a.street, a.city, a.state, a.postalCode]
+        .filter(Boolean)
+        .join(', ');
+    }
+    return String(store.address);
+  })();
+  const contactNo = store?.contactNo || store?.contactNumber || 'N/A';
+  const gstin = store?.gstNumber || store?.gstin || 'N/A';
+
+  const fetchDefaultSuggestions = async () => {
+    try {
+      setSuggestionsLoading(true);
+      const res = await api.get(`/product/report/suggestions?_=${Date.now()}`); // cache-bust, no `q` → backend returns defaults
+      const list = res?.data?.data ?? res?.data ?? [];
+      setSuggestions(Array.isArray(list) ? list : []);
+    } catch (e) {
+      console.error('Default suggestion fetch error:', e?.message);
+      setSuggestions([]);
+    } finally {
+      setSuggestionsLoading(false);
+    }
+  };
 
   const APP_LOGO_B64 = `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 576 576" version="1.1" viewBox="0 0 576 576" width="36" height="36">
 <path d="M0 0 C-35 19.38 -35 19.38 -35 14.76 -35 10 C-30 12 -30 12 -27.5 13.625 C-24.61462544 15.21195601 -23.24593239 15.31774941 -20 15 C-17.88168766 13.90890414 -17.88168766 13.90890414 -16 12.3125 C-15.31292969 11.76464844 -14.62585938 11.21679688 -13.91796875 10.65234375 C-11.48290544 8.55451935 -9.2415019 6.30208304 -7 4 C-2.35135135 0 -2.35135135 0 0 0 Z " fill="#FAF8F6" transform="translate(393,280)"/>
@@ -191,27 +260,71 @@ const SalesReport = () => {
     `<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 576 576" version="1.1" viewBox="0 0 576 576"><style type="text/css">.st0{fill:#66BE69;} .st1{fill:#FCD306;} .st2{fill:#3BC5F3;} .st3{fill:#EF364D;}</style><g><path class="st0" d="m45.6 533.1v-496.3c0-17 18.3-27.6 33.1-19.2l440.1 251.3c15.1 8.6 15 30.4-0.1 38.9l-437 246.4c-16.2 9.1-36.1-2.6-36.1-21.1z"/><path class="st1" d="m518.8 268.9-119.2-68.1-346.8 349.5c7.3 7.1 18.8 9.5 28.9 3.9l437-246.4c15.1-8.6 15.2-30.3 0.1-38.9z"/><path class="st2" d="M52.3,21c-4.1,3.9-6.7,9.4-6.7,15.9v496.3c0,18.5,19.9,30.1,36,21l316.3-178.3L52.3,21z"/><path class="st3" d="m312.7 288.3-259 262.9c7.3 6.5 18.3 8.5 28 3l318.3-179.4-87.3-86.5z"/></g></svg>`,
   )}`;
 
-  // derive store with fallbacks
-  const store = authState?.user?.store || authState?.store || null;
-  const route = useRoute();
-  const dashboardFlag = route?.params?.dashboardFlag || false;
-  const dashboardWeeklyFlag = route?.params?.dashboardWeeklyFlag || false;
-  const dashboardMonthlyFlag = route?.params?.dashboardMonthlyFlag || false;
-  const dashboardTodayFlag = route?.params?.dashboardTodayFlag || false;
-  const storeName = store?.name || store?.storeName || 'N/A';
-  const address = (() => {
-    if (!store?.address) return 'N/A';
-    // if address object exists, format it, else if string use it directly
-    if (typeof store.address === 'object') {
-      const a = store.address;
-      return [a.street, a.city, a.state, a.postalCode]
-        .filter(Boolean)
-        .join(', ');
+  const handleSearchFocus = () => {
+    setShowSuggestions(true);
+    if (!searchText.trim()) {
+      fetchDefaultSuggestions();
     }
-    return String(store.address);
-  })();
-  const contactNo = store?.contactNo || store?.contactNumber || 'N/A';
-  const gstin = store?.gstNumber || store?.gstin || 'N/A';
+  };
+
+  // ─── Search handlers ────────────────────────────────────────────────────
+  const handleSearchChange = text => {
+    setSearchText(text);
+    setShowSuggestions(true);
+
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+
+    if (!text.trim()) {
+      fetchDefaultSuggestions(); // ✅ back to empty → show defaults again
+      return;
+    }
+
+    if (text.trim().length < 2) {
+      setSuggestions([]);
+      return;
+    }
+
+    debounceTimerRef.current = setTimeout(async () => {
+      try {
+        setSuggestionsLoading(true);
+        const res = await api.get(
+          `/product/report/suggestions?q=${encodeURIComponent(text.trim())}`,
+        );
+        const list = res?.data?.data ?? res?.data ?? [];
+        setSuggestions(Array.isArray(list) ? list : []);
+      } catch (e) {
+        console.error('Suggestion fetch error:', e?.message);
+        setSuggestions([]);
+      } finally {
+        setSuggestionsLoading(false);
+      }
+    }, 400);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    };
+  }, []);
+
+  const selectSuggestion = value => {
+    setSearchText(value);
+    setShowSuggestions(false);
+    setSuggestions([]);
+    setInvoiceSearch(value); // triggers fetchInvoices via the effect below
+  };
+
+  const submitSearch = () => {
+    setShowSuggestions(false);
+    setInvoiceSearch(searchText.trim());
+  };
+
+  const clearSearch = () => {
+    setSearchText('');
+    setInvoiceSearch('');
+    setSuggestions([]);
+    setShowSuggestions(false);
+  };
 
   const formatDate = date => {
     if (!date) return 'All';
@@ -227,15 +340,138 @@ const SalesReport = () => {
     return `${s} - ${e}`;
   }, [startDate, endDate]);
 
+  // ── Labels for the three dropdown filters ───────────────────────────────
+  const paymentMethodLabel =
+    {
+      cash: 'Cash',
+      card: 'Card',
+      upi: 'UPI',
+      bank_transfer: 'Bank Transfer',
+      cheque: 'Cheque',
+    }[paymentMethod] || 'Payment Mode';
+  const paymentStatusLabel =
+    { paid: 'Paid', unpaid: 'Unpaid', partial: 'Partial' }[
+      paymentStatusFilter
+    ] || 'Payment Status';
+  const saleStatusLabel =
+    { active: 'Active', cancelled: 'Cancelled' }[saleStatus] || 'Sale Status';
+
+  const dropdownFilters = [
+    {
+      key: 'paymentMethod',
+      title: 'Payment Mode',
+      label: paymentMethodLabel,
+      value: paymentMethod,
+      onSelect: setPaymentMethod,
+      options: [
+        { label: 'All', value: null },
+        { label: 'Cash', value: 'cash' },
+        { label: 'Card', value: 'card' },
+        { label: 'UPI', value: 'upi' },
+        { label: 'Bank Transfer', value: 'bank_transfer' },
+        { label: 'Cheque', value: 'cheque' },
+      ],
+    },
+
+    {
+      key: 'paymentStatus',
+      title: 'Payment Status',
+      label: paymentStatusLabel,
+      value: paymentStatusFilter,
+      onSelect: setPaymentStatusFilter,
+      options: [
+        { label: 'All', value: null },
+        { label: 'Paid', value: 'paid' },
+        { label: 'Unpaid', value: 'unpaid' },
+        { label: 'Partial', value: 'partial' },
+      ],
+    },
+    {
+      key: 'saleStatus',
+      title: 'Sale Status',
+      label: saleStatusLabel,
+      value: saleStatus,
+      onSelect: setSaleStatus,
+      options: [
+        { label: 'All', value: null },
+        { label: 'Active', value: 'active' },
+        { label: 'Cancelled', value: 'cancelled' },
+      ],
+    },
+  ];
+
+  const activeDropdownConfig = dropdownFilters.find(
+    f => f.key === activeDropdown,
+  );
+
+  // ── Chunk helpers ─────────────────────────────────────────────────────────
+  const loadNextChunk = useCallback(() => {
+    const start = cursorRef.current;
+    const end = start + CHUNK_SIZE;
+    const nextSlice = allInvoicesRef.current.slice(start, end);
+    if (nextSlice.length === 0) return;
+
+    setInvoices(prev => [...prev, ...nextSlice]);
+    cursorRef.current = end;
+  }, []);
+
+  const handleEndReached = useCallback(() => {
+    if (loadingMore) return;
+    if (cursorRef.current >= allInvoicesRef.current.length) return;
+
+    setLoadingMore(true);
+    setTimeout(() => {
+      loadNextChunk();
+      setLoadingMore(false);
+    }, 0);
+  }, [loadNextChunk, loadingMore]);
+
+  // ─── Fetch ────────────────────────────────────────────────────────────────
   const fetchInvoices = async () => {
     try {
       setLoading(true);
-      const res = await api.get('/invoice?limit=50000&status=active');
 
-      console.log('ii', res);
-      // console.log('Sales Report Response:', res);
-      let rows = res?.data?.docs || [];
-      if (startDate && endDate) {
+      let query = '';
+      if (activeRange) {
+        // ✅ Quick filters hit the dedicated range endpoint
+        query = `?range=${activeRange}`;
+      } else {
+        const params = [];
+        if (startDate) {
+          const s = new Date(startDate);
+          s.setHours(0, 0, 0, 0);
+          params.push(`startDate=${s.getTime()}`);
+        }
+        if (endDate) {
+          const e = new Date(endDate);
+          e.setHours(23, 59, 59, 999);
+          params.push(`endDate=${e.getTime()}`);
+        }
+        query = params.length ? `?${params.join('&')}` : '';
+      }
+
+      // ✅ Extra dropdown filters — stack on top of range/date query
+      const extraParams = [];
+      if (paymentMethod) extraParams.push(`paymentMethod=${paymentMethod}`);
+      if (paymentStatusFilter)
+        extraParams.push(`paymentStatus=${paymentStatusFilter}`);
+      if (saleStatus) extraParams.push(`status=${saleStatus}`);
+      if (invoiceSearch)
+        extraParams.push(`invoiceSearch=${encodeURIComponent(invoiceSearch)}`);
+      if (extraParams.length) {
+        query += query
+          ? `&${extraParams.join('&')}`
+          : `?${extraParams.join('&')}`;
+      }
+
+      const res = await api.get(`/product/sale-report${query}`);
+
+      // api utility may return axios response (res.data.docs / res.data.data) or unwrapped ({ data })
+      let rows = res?.data?.docs ?? res?.data?.data ?? res?.data ?? [];
+      if (!Array.isArray(rows)) rows = [];
+
+      // client-side date filter fallback (only for explicit start/end selections)
+      if (!activeRange && startDate && endDate) {
         const sDate = new Date(startDate);
         sDate.setHours(0, 0, 0, 0);
         const eDate = new Date(endDate);
@@ -245,7 +481,16 @@ const SalesReport = () => {
           return invDate >= sDate && invDate <= eDate;
         });
       }
-      setInvoices(rows);
+
+      // Sort once up-front (latest first) so chunking + exports stay consistent
+      rows = [...rows].sort(
+        (a, b) => new Date(b.invoiceDate) - new Date(a.invoiceDate),
+      );
+
+      allInvoicesRef.current = rows; // keep full list out of state
+      cursorRef.current = 0;
+      setInvoices([]); // reset visible slice
+      loadNextChunk(); // reveal first batch
     } catch (e) {
       console.error('Report fetch error:', e?.message);
       Alert.alert('Error', 'Failed to fetch report data.');
@@ -254,43 +499,46 @@ const SalesReport = () => {
     }
   };
 
+  // Fetch whenever a date range is picked, OR whenever any dropdown filter changes
   useEffect(() => {
-    if (startDate && endDate) {
-      fetchInvoices();
-    }
-  }, [startDate, endDate]);
+    const hasDateRange = startDate && endDate;
+    const hasDropdownFilter =
+      paymentMethod || paymentStatusFilter || saleStatus || invoiceSearch;
+    if (hasDateRange || hasDropdownFilter) fetchInvoices();
+  }, [
+    startDate,
+    endDate,
+    activeRange,
+    paymentMethod,
+    paymentStatusFilter,
+    saleStatus,
+    invoiceSearch,
+  ]);
 
+  // ─── Dashboard flags ──────────────────────────────────────────────────────
   useEffect(() => {
     const today = new Date();
     if (dashboardFlag) {
-      const today = new Date();
-      const currentYear = today.getFullYear();
+      setActiveRange(null);
       const currentMonth = today.getMonth() + 1;
-
-      let fyStart =
+      const fyStart =
         currentMonth >= 4
-          ? new Date(currentYear, 3, 1)
-          : new Date(currentYear - 1, 3, 1);
-
+          ? new Date(today.getFullYear(), 3, 1)
+          : new Date(today.getFullYear() - 1, 3, 1);
       setStartDate(fyStart);
       setEndDate(today);
     } else if (dashboardWeeklyFlag) {
-      // Week start from Sunday
+      setActiveRange('thisWeek');
       const weekStart = new Date(today);
-      const dayOfWeek = weekStart.getDay(); // 0 = Sunday
-      weekStart.setDate(weekStart.getDate() - dayOfWeek);
-
+      weekStart.setDate(weekStart.getDate() - weekStart.getDay());
       setStartDate(weekStart);
       setEndDate(today);
     } else if (dashboardMonthlyFlag) {
-      // Month start (1st date)
-      const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
-
-      setStartDate(monthStart);
+      setActiveRange(null);
+      setStartDate(new Date(today.getFullYear(), today.getMonth(), 1));
       setEndDate(today);
     } else if (dashboardTodayFlag) {
-      const today = new Date();
-
+      setActiveRange('today');
       setStartDate(today);
       setEndDate(today);
     }
@@ -301,49 +549,71 @@ const SalesReport = () => {
     dashboardTodayFlag,
   ]);
 
-  const applyThisYear = () => {
+  // ─── Quick-range helpers ──────────────────────────────────────────────────
+  const applyToday = () => {
     const today = new Date();
-    const currentYear = today.getFullYear();
+    setActiveRange('today');
+    setStartDate(today);
+    setEndDate(today);
+  };
+
+  const applyYesterday = () => {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    setActiveRange('yesterday');
+    setStartDate(yesterday);
+    setEndDate(yesterday);
+  };
+
+  const applyThisWeek = () => {
+    const today = new Date();
+    const weekStart = new Date(today);
+    weekStart.setDate(weekStart.getDate() - weekStart.getDay());
+    setActiveRange('thisWeek');
+    setStartDate(weekStart);
+    setEndDate(today);
+  };
+
+  const applyThisYear = () => {
+    setActiveRange(null);
+    const today = new Date();
     const currentMonth = today.getMonth() + 1;
     const fyStart =
       currentMonth >= 4
-        ? new Date(currentYear, 3, 1)
-        : new Date(currentYear - 1, 3, 1);
+        ? new Date(today.getFullYear(), 3, 1)
+        : new Date(today.getFullYear() - 1, 3, 1);
     setStartDate(fyStart);
     setEndDate(today);
   };
 
   const applyThisMonth = () => {
+    setActiveRange(null);
     const today = new Date();
-    const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
-    setStartDate(monthStart);
+    setStartDate(new Date(today.getFullYear(), today.getMonth(), 1));
     setEndDate(today);
   };
 
   const applyPreviousMonth = () => {
+    setActiveRange(null);
     const today = new Date();
-    const prevMonthStart = new Date(
-      today.getFullYear(),
-      today.getMonth() - 1,
-      1,
-    );
-    const prevMonthEnd = new Date(today.getFullYear(), today.getMonth(), 0);
-    setStartDate(prevMonthStart);
-    setEndDate(prevMonthEnd);
+    setStartDate(new Date(today.getFullYear(), today.getMonth() - 1, 1));
+    setEndDate(new Date(today.getFullYear(), today.getMonth(), 0));
   };
 
+  // ─── Totals (always over the FULL fetched dataset) ─────────────────────────
   const totals = useMemo(() => {
     const toNum = v => Number(v || 0);
-    const gstTotal = invoices.reduce((s, r) => s + toNum(r.gstTotal), 0);
+    const all = allInvoicesRef.current;
+    const gstTotal = all.reduce((s, r) => s + toNum(r.gstTotal), 0);
 
     return {
-      count: invoices.length,
-      taxableValue: invoices.reduce((s, r) => s + toNum(r.taxableValue), 0),
+      count: all.length,
+      taxableValue: all.reduce((s, r) => s + toNum(r.taxableValue), 0),
       gstTotal,
       cgstTotal: gstTotal / 2,
       sgstTotal: gstTotal / 2,
-      discountTotal: invoices.reduce((s, r) => s + toNum(r.discountTotal), 0),
-      grandTotal: invoices.reduce((s, r) => s + toNum(r.grandTotal), 0),
+      discountTotal: all.reduce((s, r) => s + toNum(r.discountTotal), 0),
+      grandTotal: all.reduce((s, r) => s + toNum(r.grandTotal), 0),
     };
   }, [invoices]);
 
@@ -368,8 +638,7 @@ const SalesReport = () => {
     const safe = v =>
       v === undefined || v === null || v === '' ? '-' : String(v);
 
-    // Sort invoices by date ascending
-    const sortedInvoices = [...invoices].sort(
+    const sortedInvoices = [...allInvoicesRef.current].sort(
       (a, b) => new Date(a.invoiceDate) - new Date(b.invoiceDate),
     );
 
@@ -380,10 +649,10 @@ const SalesReport = () => {
     <th align="left">Customer</th>
     <th align="left">Mobile</th>
     <th align="left">Address</th>
-   <th align="right">Taxable Value</th>
-<th align="right">CGST Amt</th>
-<th align="right">SGST Amt</th>
-<th align="right">Total GST</th>
+    <th align="right">Taxable Value</th>
+    <th align="right">CGST Amt</th>
+    <th align="right">SGST Amt</th>
+    <th align="right">Total GST</th>
     <th align="right">Discount</th>
     <th align="right">Grand Total</th>
   </tr>`;
@@ -394,7 +663,6 @@ const SalesReport = () => {
           ? new Date(inv.invoiceDate).toLocaleDateString()
           : '-';
 
-        // GST calculation logic
         const gstTotal = Number(inv.gstTotal || 0);
         const cgstAmt = gstTotal / 2;
         const sgstAmt = gstTotal / 2;
@@ -407,9 +675,9 @@ const SalesReport = () => {
       <td>${safe(inv.customerMobile)}</td>
       <td>${safe(inv.customerAddress)}</td>
       <td align="right">${currency(inv.taxableValue)}</td>
-<td align="right">${currency(cgstAmt)}</td>
-<td align="right">${currency(sgstAmt)}</td>
-<td align="right">${currency(gstTotal)}</td>
+      <td align="right">${currency(cgstAmt)}</td>
+      <td align="right">${currency(sgstAmt)}</td>
+      <td align="right">${currency(gstTotal)}</td>
       <td align="right">${currency(inv.discountTotal)}</td>
       <td align="right">${currency(inv.grandTotal)}</td>
     </tr>`;
@@ -519,8 +787,6 @@ const SalesReport = () => {
       .page-content {
         display: table-row-group;
       }
-
-     
     </style>
   </head>
   <body>
@@ -551,8 +817,8 @@ const SalesReport = () => {
           <div class="chip">Taxable Value: ${currency(
             totals.taxableValue,
           )}</div>
-<div class="chip">CGST: ${currency(totals.cgstTotal)}</div>
-<div class="chip">SGST: ${currency(totals.sgstTotal)}</div>
+          <div class="chip">CGST: ${currency(totals.cgstTotal)}</div>
+          <div class="chip">SGST: ${currency(totals.sgstTotal)}</div>
           <div class="chip">Discount: ${currency(totals.discountTotal)}</div>
           <div class="chip">Grand Total: ${currency(totals.grandTotal)}</div>
         </div>
@@ -598,8 +864,6 @@ const SalesReport = () => {
     padding-top: 10px;
   ">
     <div style="display:flex; align-items:center; gap:6px;">
-
-      <!-- App Logo + AMDAANI text -->
       <img src="${APP_LOGO_B64}" width="60" height="60" style="display:block;" />
       <div>
         <div style="font-size:12px; font-weight:700; color:#111; letter-spacing:0.5px;">
@@ -610,10 +874,8 @@ const SalesReport = () => {
         </div>
       </div>
 
-      <!-- Divider -->
       <div style="width:1px; height:36px; background:#e5e7eb; margin:0 4px;"></div>
 
-      <!-- Play Store logo + website URL -->
       <a href="https://www.amdaani.com" style="display:flex; align-items:center; gap:6px; text-decoration:none;">
         <img src="${PLAYSTORE_B64}" width="28" height="28" style="display:block;" />
         <div>
@@ -626,13 +888,11 @@ const SalesReport = () => {
         </div>
       </a>
 
-      <!-- Generated timestamp (pushed to end of the left-aligned group) -->
       <div style="margin-left:16px;">
         <div style="font-size:9px; color:#9ca3af;">
           Generated: ${new Date().toLocaleString('en-IN')}
         </div>
       </div>
-
     </div>
   </div>
       </div>
@@ -643,7 +903,7 @@ const SalesReport = () => {
   };
 
   const exportPDF = async () => {
-    if (!invoices.length) {
+    if (!allInvoicesRef.current.length) {
       Alert.alert('No Data', 'Generate a report first.');
       return;
     }
@@ -676,7 +936,6 @@ const SalesReport = () => {
       }
       await RNFS.copyFile(pdfRes.filePath, finalPath);
 
-      // ✅ Try to open PDF with FileViewer, handle missing app gracefully
       try {
         await FileViewer.open(finalPath, { showOpenWithDialog: true });
       } catch (openErr) {
@@ -699,13 +958,13 @@ const SalesReport = () => {
     const storageOk = await ensureStoragePermission();
     const downloadsOk = await ensureAndroidDownloadPermission();
     if (!storageOk || !downloadsOk) return;
-    if (!invoices.length) {
+    if (!allInvoicesRef.current.length) {
       Alert.alert('No Data', 'No records to export.');
       return;
     }
 
     try {
-      const sortedInvoices = [...invoices].sort(
+      const sortedInvoices = [...allInvoicesRef.current].sort(
         (a, b) => new Date(a.invoiceDate) - new Date(b.invoiceDate),
       );
 
@@ -757,7 +1016,6 @@ const SalesReport = () => {
 
       await RNFS.writeFile(finalPath, wbout, 'base64');
 
-      // ✅ Try to open Excel with FileViewer, handle missing app gracefully
       try {
         await FileViewer.open(finalPath, { showOpenWithDialog: true });
       } catch (openErr) {
@@ -779,153 +1037,158 @@ const SalesReport = () => {
     }
   };
 
-  const renderItem = ({ item }) => {
-    const date = item.invoiceDate
-      ? format(new Date(item.invoiceDate), 'dd MMM yyyy')
-      : '-';
+  const renderItem = useCallback(
+    ({ item }) => {
+      const date = item.invoiceDate
+        ? format(new Date(item.invoiceDate), 'dd MMM yyyy')
+        : '-';
 
-    return (
-      <Card
-        style={styles.card}
-        contentStyle={{
-          paddingHorizontal: 16,
-          paddingTop: 12,
-          paddingBottom: 12,
-        }}
-        mode="outlined"
-        onPress={() =>
-          navigation.navigate('InvoiceDetail', { invoiceId: item._id })
-        }
-      >
-        {/* Header: Customer + Invoice Number */}
-        <View style={styles.cardHeader}>
-          <View style={{ flex: 1 }}>
+      return (
+        <Card
+          style={styles.card}
+          contentStyle={{
+            paddingHorizontal: 16,
+            paddingTop: 12,
+            paddingBottom: 12,
+          }}
+          mode="outlined"
+          onPress={() =>
+            navigation.navigate('InvoiceDetail', { invoiceId: item._id })
+          }
+        >
+          <View style={styles.cardHeader}>
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                {!item?.customerName && (
+                  <Icon
+                    source="phone"
+                    size={16}
+                    color={theme.colors.onSurfaceVariant}
+                  />
+                )}
+                <Text
+                  variant="titleMedium"
+                  style={{ marginLeft: !item?.customerName ? 4 : 0 }}
+                  numberOfLines={1}
+                >
+                  {item.customerName?.trim() || item.customerMobile}
+                </Text>
+              </View>
+              {item.customerName?.trim() ? (
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    marginTop: 2,
+                  }}
+                >
+                  <Icon
+                    source="phone"
+                    size={14}
+                    color={theme.colors.onSurfaceVariant}
+                  />
+                  <Text variant="labelSmall" style={{ marginLeft: 4 }}>
+                    {item.customerMobile}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+            <Text variant="titleSmall">
+              {'#'}
+              {item.invoiceNumber || item._id}
+            </Text>
+          </View>
+
+          <View style={styles.cardMeta}>
+            <View
+              style={[
+                styles.tag,
+                { backgroundColor: theme.colors.primaryContainer },
+              ]}
+            >
+              <Text style={[styles.tagText, { color: theme.colors.primary }]}>
+                {String(item.type || 'SALE').toUpperCase()}
+              </Text>
+            </View>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              {!item?.customerName && (
+              <Icon
+                source="calendar"
+                size={12}
+                color={theme.colors.onSurfaceVariant}
+              />
+              <Text
+                variant="labelSmall"
+                style={{ marginLeft: 4, letterSpacing: 0.4 }}
+              >
+                {date}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.cardDetails}>
+            <View style={styles.detailCol}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <Icon
-                  source="phone"
+                  source="currency-inr"
                   size={16}
                   color={theme.colors.onSurfaceVariant}
                 />
-              )}
-              <Text
-                variant="titleMedium"
-                style={{ marginLeft: !item?.customerName ? 4 : 0 }}
-                numberOfLines={1}
-              >
-                {item.customerName?.trim() || item.customerMobile}
+                <Text variant="labelLarge">Total</Text>
+              </View>
+              <Text variant="labelLarge">
+                {Number(item.grandTotal || 0).toFixed(2)}
               </Text>
             </View>
-            {item.customerName?.trim() ? (
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  marginTop: 2,
-                }}
-              >
+
+            <View style={styles.detailCol}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <Icon
-                  source="phone"
-                  size={14}
+                  source="sale"
+                  size={16}
                   color={theme.colors.onSurfaceVariant}
                 />
-                <Text variant="labelSmall" style={{ marginLeft: 4 }}>
-                  {item.customerMobile}
+                <Text variant="labelLarge" style={{ marginLeft: 4 }}>
+                  GST
                 </Text>
               </View>
-            ) : null}
-          </View>
-          <Text variant="titleSmall">
-            {'#'}
-            {item.invoiceNumber || item._id}
-          </Text>
-        </View>
-
-        {/* Date + Type tag */}
-        <View style={styles.cardMeta}>
-          <View
-            style={[
-              styles.tag,
-              { backgroundColor: theme.colors.primaryContainer },
-            ]}
-          >
-            <Text style={[styles.tagText, { color: theme.colors.primary }]}>
-              {String(item.type || '').toUpperCase()}
-            </Text>
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Icon
-              source="calendar"
-              size={12}
-              color={theme.colors.onSurfaceVariant}
-            />
-            <Text
-              variant="labelSmall"
-              style={{ marginLeft: 4, letterSpacing: 0.4 }}
-            >
-              {date}
-            </Text>
-          </View>
-        </View>
-
-        {/* Totals row */}
-        <View style={styles.cardDetails}>
-          <View style={styles.detailCol}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Icon
-                source="currency-inr"
-                size={16}
-                color={theme.colors.onSurfaceVariant}
-              />
-              <Text variant="labelLarge">Total</Text>
-            </View>
-            <Text variant="labelLarge">
-              {Number(item.grandTotal || 0).toFixed(2)}
-            </Text>
-          </View>
-
-          <View style={styles.detailCol}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Icon
-                source="sale"
-                size={16}
-                color={theme.colors.onSurfaceVariant}
-              />
-              <Text variant="labelLarge" style={{ marginLeft: 4 }}>
-                GST
+              <Text variant="labelLarge">
+                {Number(item.gstTotal || 0).toFixed(2)}
               </Text>
             </View>
-            <Text variant="labelLarge">
-              {Number(item.gstTotal || 0).toFixed(2)}
-            </Text>
-          </View>
 
-          <View style={styles.detailCol}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Icon
-                source="credit-card-outline"
-                size={16}
-                color={theme.colors.onSurfaceVariant}
-              />
-              <Text variant="labelLarge" style={{ marginLeft: 4 }}>
-                Status
+            <View style={styles.detailCol}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <Icon
+                  source="credit-card-outline"
+                  size={16}
+                  color={theme.colors.onSurfaceVariant}
+                />
+                <Text variant="labelLarge" style={{ marginLeft: 4 }}>
+                  Status
+                </Text>
+              </View>
+              <Text
+                variant="labelLarge"
+                style={{
+                  color:
+                    item.paymentStatus === 'paid'
+                      ? 'green'
+                      : item.paymentStatus === 'partial'
+                      ? theme.colors.tertiary ?? '#d97706'
+                      : theme.colors.error,
+                  textTransform: 'capitalize',
+                }}
+              >
+                {item.paymentStatus || '-'}
               </Text>
             </View>
-            <Text
-              variant="labelLarge"
-              style={{
-                color:
-                  item.paymentStatus === 'paid' ? 'green' : theme.colors.error,
-                textTransform: 'capitalize',
-              }}
-            >
-              {item.paymentStatus || '-'}
-            </Text>
           </View>
-        </View>
-      </Card>
-    );
-  };
+        </Card>
+      );
+    },
+    [theme.colors, navigation],
+  );
+
   return (
     <SafeAreaView
       style={[styles.container, { backgroundColor: theme.colors.background }]}
@@ -936,14 +1199,14 @@ const SalesReport = () => {
         rightComponent={
           <>
             <IconButton
-              icon="file-pdf-box" // PDF icon
+              icon="file-pdf-box"
               iconColor="red"
               onPress={exportPDF}
               disabled={!invoices.length || loading}
               accessibilityLabel="Export PDF"
             />
             <IconButton
-              icon="file-excel" // Excel icon
+              icon="file-excel"
               iconColor="green"
               onPress={exportExcel}
               disabled={!invoices.length || loading}
@@ -952,12 +1215,86 @@ const SalesReport = () => {
           </>
         }
       />
+
+      {/* ── Filters ── */}
       <View style={[styles.header, compact && { paddingHorizontal: 12 }]}>
-        {/* First row: Date range selectors */}
+        <View style={{ position: 'relative', zIndex: 10 }}>
+          <TextInput
+            mode="outlined"
+            placeholder="Search invoice no, customer name or mobile"
+            value={searchText}
+            onChangeText={handleSearchChange}
+            onFocus={handleSearchFocus}
+            onSubmitEditing={submitSearch}
+            left={<TextInput.Icon icon="magnify" />}
+            right={
+              searchText ? (
+                <TextInput.Icon icon="close" onPress={clearSearch} />
+              ) : suggestionsLoading ? (
+                <TextInput.Icon icon="progress-clock" />
+              ) : null
+            }
+            dense
+            style={{ backgroundColor: theme.colors.surface }}
+          />
+
+          {showSuggestions && suggestions.length > 0 && (
+            <Card
+              style={{
+                position: 'absolute',
+                top: 48,
+                left: 0,
+                right: 0,
+                zIndex: 20,
+                elevation: 6,
+                maxHeight: 220,
+              }}
+            >
+              <FlatList
+                data={suggestions}
+                keyExtractor={(item, idx) =>
+                  `${item.type}-${item.value}-${idx}`
+                }
+                keyboardShouldPersistTaps="handled"
+                renderItem={({ item }) => (
+                  <Button
+                    mode="text"
+                    onPress={() => selectSuggestion(item.value)}
+                    contentStyle={{ justifyContent: 'flex-start' }}
+                    icon={
+                      item.type === 'invoice'
+                        ? 'receipt'
+                        : item.type === 'mobile'
+                        ? 'phone'
+                        : 'account'
+                    }
+                    style={{ borderRadius: 0 }}
+                    labelStyle={{ fontSize: 12 }}
+                  >
+                    {item.label}
+                  </Button>
+                )}
+                ItemSeparatorComponent={() => (
+                  <View
+                    style={{
+                      height: StyleSheet.hairlineWidth,
+                      backgroundColor: theme.colors.outline,
+                    }}
+                  />
+                )}
+              />
+            </Card>
+          )}
+        </View>
+
+        {/* Date range row */}
         <View style={[styles.row, compact && { gap: 6 }]}>
           <Button
             mode="outlined"
-            onPress={() => setPickerMode('start')}
+            onPress={() => {
+              setActiveRange(null);
+              setPickerMode('start');
+            }}
             style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
             icon="calendar-start"
             contentStyle={{ flexDirection: 'row-reverse' }}
@@ -966,7 +1303,10 @@ const SalesReport = () => {
           </Button>
           <Button
             mode="outlined"
-            onPress={() => setPickerMode('end')}
+            onPress={() => {
+              setActiveRange(null);
+              setPickerMode('end');
+            }}
             style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
             icon="calendar-end"
             contentStyle={{ flexDirection: 'row-reverse' }}
@@ -978,8 +1318,14 @@ const SalesReport = () => {
             mode="contained-tonal"
             size={20}
             onPress={() => {
+              setActiveRange(null);
               setStartDate(null);
               setEndDate(null);
+              setPaymentMethod(null);
+              setPaymentStatusFilter(null);
+              setSaleStatus(null);
+              setActiveDropdown(null);
+              clearSearch();
             }}
             style={styles.iconBtn}
             disabled={loading || (!startDate && !endDate)}
@@ -987,6 +1333,36 @@ const SalesReport = () => {
           />
         </View>
 
+        {/* Quick day/week range */}
+        <SegmentedButtons
+          value={activeRange || ''}
+          onValueChange={value => {
+            if (value === 'today') applyToday();
+            else if (value === 'yesterday') applyYesterday();
+            else if (value === 'thisWeek') applyThisWeek();
+          }}
+          style={styles.segmented}
+          density="small"
+          buttons={[
+            {
+              value: 'today',
+              label: 'Today',
+              labelStyle: { fontSize: compact ? 10 : 11 },
+            },
+            {
+              value: 'yesterday',
+              label: 'Yesterday',
+              labelStyle: { fontSize: compact ? 10 : 11 },
+            },
+            {
+              value: 'thisWeek',
+              label: 'This Week',
+              labelStyle: { fontSize: compact ? 10 : 11 },
+            },
+          ]}
+        />
+
+        {/* Quick range row */}
         <View style={[styles.row, compact && { gap: 4 }]}>
           <Button
             mode="outlined"
@@ -1017,12 +1393,37 @@ const SalesReport = () => {
           </Button>
         </View>
 
-        {/* Second row: Actions */}
+        {/* Dropdown filters — Payment Mode / Payment Status / Sale Status */}
+        <View style={[styles.row, compact && { gap: 4 }]}>
+          {dropdownFilters.map(filter => (
+            <Button
+              key={filter.key}
+              mode={filter.value != null ? 'contained-tonal' : 'outlined'}
+              compact
+              icon="menu-down"
+              contentStyle={{ flexDirection: 'row-reverse' }}
+              onPress={() => setActiveDropdown(filter.key)}
+              style={{ flex: 1 }}
+              labelStyle={{ fontSize: 11 }}
+            >
+              {filter.label}
+            </Button>
+          ))}
+        </View>
+
+        {/* Generate row */}
         <View style={[styles.row, compact && { gap: 6 }]}>
           <Button
             mode="contained"
             onPress={fetchInvoices}
-            disabled={!startDate || !endDate}
+            disabled={
+              !startDate &&
+              !endDate &&
+              !paymentMethod &&
+              !paymentStatusFilter &&
+              !saleStatus &&
+              !invoiceSearch
+            }
             style={{ flex: 1 }}
             labelStyle={[
               styles.submitButtonLabel,
@@ -1037,24 +1438,6 @@ const SalesReport = () => {
           >
             {loading ? 'Loading...' : 'Generate'}
           </Button>
-          {/* <Button
-                        mode="contained-tonal"
-                        onPress={exportPDF}
-                        disabled={!invoices.length || loading}
-                        style={styles.ml8}
-                        icon="file-export-outline"
-                    >
-                        Export PDF
-                    </Button>
-                    <Button
-                        mode="contained-tonal"
-                        onPress={exportExcel}
-                        disabled={!invoices.length || loading}
-                        style={styles.ml8}
-                        icon="file-excel"
-                    >
-                        Export Excel
-                    </Button> */}
         </View>
       </View>
 
@@ -1074,7 +1457,6 @@ const SalesReport = () => {
           <View style={[styles.summaryWrap]}>
             <Card mode="elevated" style={styles.summaryCard}>
               <Card.Content style={styles.summaryContent}>
-                {/* Range Section */}
                 <View style={styles.summaryHeader}>
                   <Text variant="labelSmall" style={styles.summaryLabel}>
                     Range
@@ -1092,7 +1474,6 @@ const SalesReport = () => {
                   style={[styles.hr, { backgroundColor: theme.colors.outline }]}
                 />
 
-                {/* Totals Section */}
                 <View style={styles.summaryRow}>
                   <View style={styles.summaryCol}>
                     <Text variant="labelSmall" style={styles.summaryLabel}>
@@ -1130,6 +1511,17 @@ const SalesReport = () => {
             }
             renderItem={renderItem}
             contentContainerStyle={styles.list}
+            onEndReached={handleEndReached}
+            onEndReachedThreshold={0.5}
+            ListFooterComponent={
+              loadingMore ? (
+                <ActivityIndicator style={{ marginVertical: 12 }} />
+              ) : null
+            }
+            initialNumToRender={15}
+            maxToRenderPerBatch={15}
+            windowSize={7}
+            removeClippedSubviews={true}
           />
         </>
       )}
@@ -1139,12 +1531,63 @@ const SalesReport = () => {
         mode="date"
         maximumDate={new Date()}
         onConfirm={date => {
+          setActiveRange(null);
           if (pickerMode === 'start') setStartDate(date);
           if (pickerMode === 'end') setEndDate(date);
           setPickerMode(null);
         }}
         onCancel={() => setPickerMode(null)}
       />
+
+      {/* ── Filter options dialog (shared by Payment Mode / Payment Status / Sale Status) ── */}
+      <Portal>
+        <Dialog
+          visible={!!activeDropdown}
+          onDismiss={() => setActiveDropdown(null)}
+          style={styles.filterDialog}
+        >
+          <Dialog.Title style={styles.filterDialogTitle}>
+            {activeDropdownConfig ? activeDropdownConfig.title : ''}
+          </Dialog.Title>
+          <Dialog.Content style={styles.filterDialogContent}>
+            <View style={styles.chipWrap}>
+              {(activeDropdownConfig?.options || []).map(opt => {
+                const selected = activeDropdownConfig?.value === opt.value;
+                return (
+                  <Chip
+                    key={String(opt.value)}
+                    selected={selected}
+                    showSelectedCheck
+                    mode={selected ? 'flat' : 'outlined'}
+                    style={[
+                      styles.filterChip,
+                      selected && {
+                        backgroundColor: theme.colors.secondaryContainer,
+                      },
+                    ]}
+                    textStyle={{
+                      color: selected
+                        ? theme.colors.onSecondaryContainer
+                        : theme.colors.onSurfaceVariant,
+                    }}
+                    onPress={() => {
+                      activeDropdownConfig.onSelect(opt.value);
+                      setActiveDropdown(null);
+                    }}
+                  >
+                    {opt.label}
+                  </Chip>
+                );
+              })}
+            </View>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button compact onPress={() => setActiveDropdown(null)}>
+              Close
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
 
       <Portal>
         <Dialog
@@ -1153,7 +1596,7 @@ const SalesReport = () => {
         >
           <Dialog.Title>Saved</Dialog.Title>
           <Dialog.Content>
-            <Text>PDF saved to Downloads.</Text>
+            <Text>File saved to Downloads.</Text>
             {lastSavedPath ? <Text selectable>{lastSavedPath}</Text> : null}
           </Dialog.Content>
           <Dialog.Actions>
@@ -1169,12 +1612,24 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   header: { paddingHorizontal: 16, gap: 12 },
   row: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  segmented: { marginTop: 0 },
   dateBtn: { flex: 1 },
   ml8: { marginLeft: 8 },
-  iconBtn: {
-    margin: 0,
+  iconBtn: { margin: 0 },
+  filterDialog: {
+    borderRadius: 16,
+    marginHorizontal: 32,
+    alignSelf: 'center',
+    width: '86%',
   },
-
+  filterDialogTitle: { fontSize: 16, paddingBottom: 0 },
+  filterDialogContent: { paddingTop: 8, paddingBottom: 4 },
+  chipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  filterChip: { marginBottom: 4 },
   center: {
     flex: 1,
     alignItems: 'center',

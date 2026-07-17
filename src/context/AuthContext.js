@@ -535,6 +535,10 @@ export const AuthProvider = ({ children }) => {
     return authState?.user?.store?.settings?.purchaseOrderManagement === true;
   }, [authState?.user?.store?.settings]);
 
+  const isMrpEnabled = useMemo(() => {
+    return authState?.user?.store?.settings?.mrpManagement === true;
+  }, [authState?.user?.store?.settings]);
+
   const contextValue = useMemo(
     () => ({
       authState,
@@ -557,6 +561,7 @@ export const AuthProvider = ({ children }) => {
       getStoreSetting,
       getUserPreference,
       isStockEnabled,
+      isMrpEnabled,
       isPurchaseOrderEnabled,
       sendEmailOtp,
       verifyEmailOtp,
@@ -570,6 +575,7 @@ export const AuthProvider = ({ children }) => {
       subLoading,
       isStockEnabled,
       isPurchaseOrderEnabled,
+      isMrpEnabled,
     ],
   );
 

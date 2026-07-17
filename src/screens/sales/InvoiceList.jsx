@@ -43,7 +43,7 @@ const InvoiceList = () => {
       setError(null);
 
       try {
-        const res = await api.get(`/invoice?page=${pageToLoad}`); // only page param
+        const res = await api.get(`/invoice?page=${pageToLoad}&limit=30`); // only page param
         // api instance returns response.data directly; structure: { success, data, ... }
 
         if (res?.success && res.data?.docs) {
@@ -91,139 +91,145 @@ const InvoiceList = () => {
     fetchPage(nextPage, { reset: false });
   };
 
-  const renderInvoiceCard = ({ item: t }) => (
-    <Card
-      style={styles.transactionCard}
-      contentStyle={{
-        paddingHorizontal: 16,
-        paddingTop: 12,
-        paddingBottom: 12,
-      }}
-      mode="outlined"
-      onPress={() => navigation.navigate('InvoiceDetail', { invoiceId: t._id })}
-    >
-      {/* Header with Customer + Invoice Number */}
-      <View style={styles.transactionHeader}>
-        <View style={{ flex: 1 }}>
+  const renderInvoiceCard = useCallback(
+    ({ item: t }) => (
+      <Card
+        style={styles.transactionCard}
+        contentStyle={{
+          paddingHorizontal: 16,
+          paddingTop: 12,
+          paddingBottom: 12,
+        }}
+        mode="outlined"
+        onPress={() =>
+          navigation.navigate('InvoiceDetail', { invoiceId: t._id })
+        }
+      >
+        {/* Header with Customer + Invoice Number */}
+        <View style={styles.transactionHeader}>
+          <View style={{ flex: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              {!t?.customerName && (
+                <Icon
+                  source="phone"
+                  size={16}
+                  color={theme.colors.onSurfaceVariant}
+                />
+              )}
+              <Text
+                variant="titleMedium"
+                style={{ marginLeft: !t?.customerName ? 4 : 0 }}
+              >
+                {t.customerName?.trim() || t.customerMobile}
+              </Text>
+            </View>
+
+            {/* Show mobile under name if name exists */}
+            {t.customerName?.trim() ? (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  marginTop: 2,
+                }}
+              >
+                <Icon
+                  source="phone"
+                  size={14}
+                  color={theme.colors.onSurfaceVariant}
+                />
+                <Text variant="labelSmall" style={{ marginLeft: 4 }}>
+                  {t.customerMobile}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+
+          <Text variant="titleSmall" style={[styles.transactionId]}>
+            {'#'}
+            {t.invoiceNumber}
+          </Text>
+        </View>
+
+        {/* Date + Type */}
+        <View style={styles.transactionDatesale}>
+          <View
+            style={[
+              styles.tag,
+              { backgroundColor: theme.colors.primaryContainer },
+            ]}
+          >
+            <Text
+              style={[
+                styles.tagText,
+                { color: theme.colors.primary, fontSize: 12 },
+              ]}
+            >
+              {String(t.type || '').toUpperCase()}
+            </Text>
+          </View>
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            {!t?.customerName && (
+            <Icon
+              source="calendar"
+              size={12}
+              color={theme.colors.onSurfaceVariant}
+            />
+            <Text variant="labelSmall" style={[styles.date]}>
+              {format(new Date(t.invoiceDate), 'dd MMM yyyy')}
+            </Text>
+          </View>
+        </View>
+
+        {/* Totals and Status */}
+        <View style={styles.transactionDetails}>
+          <View style={styles.transactionAmount}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <Icon
-                source="phone"
+                source="currency-inr"
                 size={16}
                 color={theme.colors.onSurfaceVariant}
               />
-            )}
-            <Text
-              variant="titleMedium"
-              style={{ marginLeft: !t?.customerName ? 4 : 0 }}
-            >
-              {t.customerName?.trim() || t.customerMobile}
+              <Text variant="labelLarge">Total</Text>
+            </View>
+            <Text variant="labelLarge">
+              {Number(t.grandTotal || 0).toFixed(2)}
             </Text>
           </View>
 
-          {/* Show mobile under name if name exists */}
-          {t.customerName?.trim() ? (
-            <View
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                marginTop: 2,
-              }}
-            >
+          <View style={styles.transactionAmount}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <Icon
-                source="phone"
-                size={14}
+                source="credit-card-outline"
+                size={16}
                 color={theme.colors.onSurfaceVariant}
               />
-              <Text variant="labelSmall" style={{ marginLeft: 4 }}>
-                {t.customerMobile}
+              <Text variant="labelLarge" style={{ marginLeft: 4 }}>
+                Status
               </Text>
             </View>
-          ) : null}
-        </View>
-
-        <Text variant="titleSmall" style={[styles.transactionId]}>
-          {'#'}
-          {t.invoiceNumber}
-        </Text>
-      </View>
-
-      {/* Date + Type */}
-      <View style={styles.transactionDatesale}>
-        <View
-          style={[
-            styles.tag,
-            { backgroundColor: theme.colors.primaryContainer },
-          ]}
-        >
-          <Text
-            style={[
-              styles.tagText,
-              { color: theme.colors.primary, fontSize: 12 },
-            ]}
-          >
-            {String(t.type || '').toUpperCase()}
-          </Text>
-        </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <Icon
-            source="calendar"
-            size={12}
-            color={theme.colors.onSurfaceVariant}
-          />
-          <Text variant="labelSmall" style={[styles.date]}>
-            {format(new Date(t.invoiceDate), 'dd MMM yyyy')}
-          </Text>
-        </View>
-      </View>
-
-      {/* Totals and Status */}
-      <View style={styles.transactionDetails}>
-        <View style={styles.transactionAmount}>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Icon
-              source="currency-inr"
-              size={16}
-              color={theme.colors.onSurfaceVariant}
-            />
-            <Text variant="labelLarge">Total</Text>
-          </View>
-          <Text variant="labelLarge">
-            {Number(t.grandTotal || 0).toFixed(2)}
-          </Text>
-        </View>
-
-        <View style={styles.transactionAmount}>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Icon
-              source="credit-card-outline"
-              size={16}
-              color={theme.colors.onSurfaceVariant}
-            />
-            <Text variant="labelLarge" style={{ marginLeft: 4 }}>
-              Status
+            <Text
+              variant="labelLarge"
+              style={{
+                color:
+                  t.paymentStatus === 'paid' ? 'green' : theme.colors.error,
+                textTransform: 'capitalize',
+              }}
+            >
+              {t.paymentStatus}
             </Text>
           </View>
-          <Text
-            variant="labelLarge"
-            style={{
-              color: t.paymentStatus === 'paid' ? 'green' : theme.colors.error,
-              textTransform: 'capitalize',
-            }}
-          >
-            {t.paymentStatus}
-          </Text>
         </View>
-      </View>
 
-      {/* <Divider style={styles.divider} />
+        {/* <Divider style={styles.divider} />
 
       <View style={styles.transactionActions}>
         <IconButton icon="printer" size={20} iconColor={theme.colors.primary} />
         <IconButton icon="share-variant" size={20} iconColor={theme.colors.primary} />
         <IconButton icon="dots-vertical" size={20} iconColor={theme.colors.primary} />
       </View> */}
-    </Card>
+      </Card>
+    ),
+    [navigation, theme.colors],
   );
 
   const EmptyInvoiceList = () => (
@@ -263,7 +269,9 @@ const InvoiceList = () => {
 
       <FlatList
         data={invoices}
-        keyExtractor={item => item._id}
+        keyExtractor={(item, index) =>
+          item?._id ? String(item._id) : `invoice-${index}`
+        }
         renderItem={renderInvoiceCard}
         contentContainerStyle={styles.transactionsList}
         showsVerticalScrollIndicator={false}

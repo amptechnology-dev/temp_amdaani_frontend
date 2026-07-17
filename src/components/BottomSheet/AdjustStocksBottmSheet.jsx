@@ -23,6 +23,7 @@ import { Formik } from 'formik';
 import * as Yup from 'yup';
 import { parseISO, format, isValid } from 'date-fns';
 import DateTimePickerModal from 'react-native-modal-datetime-picker';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import BaseBottomSheet from './BaseBottomSheet';
 import api from '../../utils/api';
 import Toast from 'react-native-toast-message';
@@ -81,6 +82,7 @@ const AdjustStockBottomSheet = React.forwardRef(
     ref,
   ) => {
     const theme = useTheme();
+    const insets = useSafeAreaInsets();
     const [isDatePickerVisible, setDatePickerVisible] = useState(false);
     const [reason, setReason] = useState('');
     const formikRef = useRef(null);
@@ -220,6 +222,9 @@ const AdjustStockBottomSheet = React.forwardRef(
                 />
                 <ScrollView
                   style={styles.container}
+                  contentContainerStyle={{
+                    paddingBottom: insets.bottom,
+                  }}
                   showsVerticalScrollIndicator={false}
                   keyboardShouldPersistTaps="handled"
                 >
@@ -365,7 +370,12 @@ const AdjustStockBottomSheet = React.forwardRef(
                   )}
 
                   {/* Submit */}
-                  <View style={styles.actions}>
+                  <View
+                    style={[
+                      styles.actions,
+                      { paddingBottom: insets.bottom + 16 },
+                    ]}
+                  >
                     <Button
                       mode="contained"
                       onPress={formikSubmit}
@@ -422,7 +432,6 @@ const styles = StyleSheet.create({
   },
   actions: {
     paddingVertical: 16,
-    marginBottom: 30,
   },
   submitButton: {
     borderRadius: 10,

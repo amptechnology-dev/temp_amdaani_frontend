@@ -17,6 +17,7 @@ import {
   Divider,
   Icon,
 } from 'react-native-paper';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import BaseBottomSheet from './BaseBottomSheet';
 import * as Yup from 'yup';
 import api from '../../utils/api';
@@ -26,6 +27,7 @@ import CustomAlert from '../CustomAlert';
 const ReceivePaymentBottomSheet = forwardRef(
   ({ invoiceData = {}, onPaymentSuccess }, ref) => {
     const theme = useTheme();
+    const insets = useSafeAreaInsets();
     const [loading, setLoading] = useState(false);
     const [snackbar, setSnackbar] = useState({ visible: false, message: '' });
     const [alert, setAlert] = useState({
@@ -200,6 +202,9 @@ const ReceivePaymentBottomSheet = forwardRef(
           showHeader
           initialSnapIndex={-1}
           contentType="scroll"
+          keyboardBehavior="interactive"
+          keyboardBlurBehavior="restore"
+          android_keyboardInputMode="adjustResize"
           contentContainerStyle={{ backgroundColor: theme.colors.surface }}
           footerComponent={
             <View
@@ -208,6 +213,7 @@ const ReceivePaymentBottomSheet = forwardRef(
                 {
                   backgroundColor: theme.colors.surface,
                   borderTopColor: theme.colors.outline,
+                  paddingBottom: insets.bottom + 16,
                 },
               ]}
             >
@@ -427,7 +433,14 @@ const ReceivePaymentBottomSheet = forwardRef(
                   {errors.note}
                 </Text>
               )}
+
+              {/* short breathing room below the note field */}
+              <View style={styles.noteSpacer} />
             </View>
+
+            {/* extra scroll room so the note field clears the keyboard
+                instead of being hidden behind it */}
+            <View style={styles.keyboardSpacer} />
           </KeyboardAvoidingView>
         </BaseBottomSheet>
 
@@ -514,10 +527,17 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 10,
   },
+  noteSpacer: {
+    height: 12,
+  },
+  keyboardSpacer: {
+    height: Platform.OS === 'ios' ? 140 : 100,
+  },
   footer: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingTop: 16,
     borderTopWidth: 1,
     gap: 12,
   },

@@ -459,28 +459,33 @@ export default function PrintPreference() {
       return;
     }
 
-    await AsyncStorage.setItem('printMode', mode);
+    try {
+      await AsyncStorage.setItem('printMode', mode);
 
-    if (mode === 'a4' || mode === 'a5') {
-      await AsyncStorage.removeItem('selectedPrinter');
-      route.params?.onPrinterSelected?.({ mode });
-    } else {
-      const payload = connectedPrinter
-        ? { mode, selectedPrinter: connectedPrinter }
-        : { mode };
+      if (mode === 'a4' || mode === 'a5') {
+        await AsyncStorage.removeItem('selectedPrinter');
+        await route.params?.onPrinterSelected?.({ mode }); // ← now awaited
+      } else {
+        const payload = connectedPrinter
+          ? { mode, selectedPrinter: connectedPrinter }
+          : { mode };
 
-      if (connectedPrinter) {
-        await AsyncStorage.setItem(
-          'selectedPrinter',
-          JSON.stringify(connectedPrinter),
-        );
+        if (connectedPrinter) {
+          await AsyncStorage.setItem(
+            'selectedPrinter',
+            JSON.stringify(connectedPrinter),
+          );
+        }
+        await route.params?.onPrinterSelected?.(payload); // ← now awaited
       }
-      route.params?.onPrinterSelected?.(payload);
+    } catch (e) {
+      console.error('Save print preference error:', e);
+      Toast.show({ type: 'error', text1: 'Failed to save print preference' });
+      return; // don't pop if saving failed — user stays and can retry
     }
 
     nav.pop();
   };
-
   const onUserRefresh = useCallback(async () => {
     setUserRefreshing(true);
     await performThermalScan();

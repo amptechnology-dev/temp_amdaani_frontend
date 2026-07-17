@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useRef } from 'react';
 import { format } from 'date-fns';
 import { Icon } from 'react-native-paper';
 import {
@@ -66,6 +66,12 @@ const SundryDebtorsReport = () => {
   const [lastSavedPath, setLastSavedPath] = useState(null);
   const [expandedCustomers, setExpandedCustomers] = useState({});
 
+  const allCustomersRef = useRef([]); // full dataset lives here, doesn't trigger re-render
+  //const [customers, setCustomers] = useState([]); // only the "revealed" slice feeds FlatList
+  const cursorRef = useRef(0);
+  const CHUNK_SIZE = 25;
+  const [loadingMore, setLoadingMore] = useState(false);
+
   // ── Helpers ───────────────────────────────────────────────────────────────
   const formatDate = date => {
     if (!date) return 'All';
@@ -115,21 +121,24 @@ const SundryDebtorsReport = () => {
       setLoading(true);
       let url = '/invoice/customer-wise-report';
       const params = [];
-
       if (startDate) params.push(`startDate=${startDate.getTime()}`);
       if (endDate) {
         const endOfDay = new Date(endDate);
         endOfDay.setHours(23, 59, 59, 999);
         params.push(`endDate=${endOfDay.getTime()}`);
       }
-
       if (params.length) url += `?${params.join('&')}`;
 
       const res = await api.get(url);
       if (res?.success) {
-        setCustomers(res.data || []);
+        allCustomersRef.current = res.data || []; // keep full list out of state
+        cursorRef.current = 0;
+        setCustomers([]); // reset visible slice
+        loadNextChunk(); // reveal first batch
+
+        // expand only the first chunk's customers, not all of them upfront
         const expanded = {};
-        (res.data || []).forEach(c => {
+        (res.data || []).slice(0, CHUNK_SIZE).forEach(c => {
           expanded[c._id ?? c.customerName ?? Math.random()] = true;
         });
         setExpandedCustomers(expanded);
@@ -142,6 +151,103 @@ const SundryDebtorsReport = () => {
     } finally {
       setLoading(false);
     }
+  };
+
+  const loadNextChunk = useCallback(() => {
+    const start = cursorRef.current;
+    const end = start + CHUNK_SIZE;
+    const nextSlice = allCustomersRef.current.slice(start, end);
+    if (nextSlice.length === 0) return;
+
+    setCustomers(prev => [...prev, ...nextSlice]);
+    cursorRef.current = end;
+  }, []);
+
+  const handleEndReached = useCallback(() => {
+    if (loadingMore) return;
+    if (cursorRef.current >= allCustomersRef.current.length) return;
+
+    setLoadingMore(true);
+    setTimeout(() => {
+      loadNextChunk();
+      setLoadingMore(false);
+    }, 0);
+  }, [loadNextChunk, loadingMore]);
+
+  // ── Summary totals ────────────────────────────────────────────────────────
+  const totals = useMemo(() => {
+    return allCustomersRef.current.reduce(
+      (acc, c) => ({
+        customerCount: acc.customerCount + 1,
+        invoiceCount:
+          acc.invoiceCount + (c.totalInvoices || c.invoices?.length || 0),
+        totalSale:
+          acc.totalSale +
+          Number(
+            c.totalSaleAmount ??
+              c.invoices?.reduce((s, i) => s + Number(i.grandTotal || 0), 0) ??
+              0,
+          ),
+        totalPaid:
+          acc.totalPaid +
+          Number(
+            c.totalPaidAmount ??
+              c.invoices?.reduce((s, i) => s + Number(i.amountPaid || 0), 0) ??
+              0,
+          ),
+        totalDue:
+          acc.totalDue +
+          Number(
+            c.totalDueAmount ??
+              c.invoices?.reduce((s, i) => s + Number(i.amountDue || 0), 0) ??
+              0,
+          ),
+      }),
+      {
+        customerCount: 0,
+        invoiceCount: 0,
+        totalSale: 0,
+        totalPaid: 0,
+        totalDue: 0,
+      },
+    );
+  }, [customers]); // still depends on `customers` so it recalculates as chunks load in,
+  // but the actual sum is always taken over the FULL fetched dataset
+
+  // ── Android permission ────────────────────────────────────────────────────
+  const ensureAndroidDownloadPermission = async () => {
+    if (Platform.OS !== 'android') return true;
+    if (Platform.Version < 29) {
+      const granted = await PermissionsAndroid.request(
+        PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
+        {
+          title: 'Storage Permission',
+          message: 'Allow saving reports',
+          buttonPositive: 'OK',
+        },
+      );
+      return granted === PermissionsAndroid.RESULTS.GRANTED;
+    }
+    return true;
+  };
+
+  // ── Helpers for per-customer derived values ───────────────────────────────
+  const getCustomerTotals = c => {
+    if (c.totalSaleAmount !== undefined) {
+      return {
+        totalSale: c.totalSaleAmount,
+        totalPaid: c.totalPaidAmount,
+        totalDue: c.totalDueAmount,
+        totalInvoices: c.totalInvoices,
+      };
+    }
+    const invoices = c.invoices || [];
+    return {
+      totalSale: invoices.reduce((s, i) => s + Number(i.grandTotal || 0), 0),
+      totalPaid: invoices.reduce((s, i) => s + Number(i.amountPaid || 0), 0),
+      totalDue: invoices.reduce((s, i) => s + Number(i.amountDue || 0), 0),
+      totalInvoices: invoices.length,
+    };
   };
 
   const APP_LOGO_B64 = `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 576 576" version="1.1" viewBox="0 0 576 576" width="36" height="36">
@@ -280,81 +386,6 @@ const SundryDebtorsReport = () => {
   const PLAYSTORE_B64 = `data:image/svg+xml;base64,${btoa(
     `<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 576 576" version="1.1" viewBox="0 0 576 576"><style type="text/css">.st0{fill:#66BE69;} .st1{fill:#FCD306;} .st2{fill:#3BC5F3;} .st3{fill:#EF364D;}</style><g><path class="st0" d="m45.6 533.1v-496.3c0-17 18.3-27.6 33.1-19.2l440.1 251.3c15.1 8.6 15 30.4-0.1 38.9l-437 246.4c-16.2 9.1-36.1-2.6-36.1-21.1z"/><path class="st1" d="m518.8 268.9-119.2-68.1-346.8 349.5c7.3 7.1 18.8 9.5 28.9 3.9l437-246.4c15.1-8.6 15.2-30.3 0.1-38.9z"/><path class="st2" d="M52.3,21c-4.1,3.9-6.7,9.4-6.7,15.9v496.3c0,18.5,19.9,30.1,36,21l316.3-178.3L52.3,21z"/><path class="st3" d="m312.7 288.3-259 262.9c7.3 6.5 18.3 8.5 28 3l318.3-179.4-87.3-86.5z"/></g></svg>`,
   )}`;
-
-  // ── Summary totals ────────────────────────────────────────────────────────
-  const totals = useMemo(() => {
-    return customers.reduce(
-      (acc, c) => ({
-        customerCount: acc.customerCount + 1,
-        invoiceCount:
-          acc.invoiceCount + (c.totalInvoices || c.invoices?.length || 0),
-        totalSale:
-          acc.totalSale +
-          Number(
-            c.totalSaleAmount ??
-              c.invoices?.reduce((s, i) => s + Number(i.grandTotal || 0), 0) ??
-              0,
-          ),
-        totalPaid:
-          acc.totalPaid +
-          Number(
-            c.totalPaidAmount ??
-              c.invoices?.reduce((s, i) => s + Number(i.amountPaid || 0), 0) ??
-              0,
-          ),
-        totalDue:
-          acc.totalDue +
-          Number(
-            c.totalDueAmount ??
-              c.invoices?.reduce((s, i) => s + Number(i.amountDue || 0), 0) ??
-              0,
-          ),
-      }),
-      {
-        customerCount: 0,
-        invoiceCount: 0,
-        totalSale: 0,
-        totalPaid: 0,
-        totalDue: 0,
-      },
-    );
-  }, [customers]);
-
-  // ── Android permission ────────────────────────────────────────────────────
-  const ensureAndroidDownloadPermission = async () => {
-    if (Platform.OS !== 'android') return true;
-    if (Platform.Version < 29) {
-      const granted = await PermissionsAndroid.request(
-        PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
-        {
-          title: 'Storage Permission',
-          message: 'Allow saving reports',
-          buttonPositive: 'OK',
-        },
-      );
-      return granted === PermissionsAndroid.RESULTS.GRANTED;
-    }
-    return true;
-  };
-
-  // ── Helpers for per-customer derived values ───────────────────────────────
-  const getCustomerTotals = c => {
-    if (c.totalSaleAmount !== undefined) {
-      return {
-        totalSale: c.totalSaleAmount,
-        totalPaid: c.totalPaidAmount,
-        totalDue: c.totalDueAmount,
-        totalInvoices: c.totalInvoices,
-      };
-    }
-    const invoices = c.invoices || [];
-    return {
-      totalSale: invoices.reduce((s, i) => s + Number(i.grandTotal || 0), 0),
-      totalPaid: invoices.reduce((s, i) => s + Number(i.amountPaid || 0), 0),
-      totalDue: invoices.reduce((s, i) => s + Number(i.amountDue || 0), 0),
-      totalInvoices: invoices.length,
-    };
-  };
 
   const getCustomerId = c => c._id ?? c.customerName ?? String(Math.random());
 
@@ -1215,6 +1246,17 @@ const SundryDebtorsReport = () => {
             keyExtractor={(item, idx) => getCustomerId(item) || String(idx)}
             renderItem={renderCustomerCard}
             contentContainerStyle={styles.list}
+            onEndReached={handleEndReached}
+            onEndReachedThreshold={0.5}
+            ListFooterComponent={
+              loadingMore ? (
+                <ActivityIndicator style={{ marginVertical: 12 }} />
+              ) : null
+            }
+            initialNumToRender={15}
+            maxToRenderPerBatch={15}
+            windowSize={7}
+            removeClippedSubviews={true}
           />
         </>
       )}

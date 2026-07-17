@@ -4,7 +4,7 @@ import React, {
   useMemo,
   useImperativeHandle,
 } from 'react';
-import { View, StyleSheet, Platform } from 'react-native';
+import { View, StyleSheet, Platform, Keyboard } from 'react-native';
 import { useTheme, Text, IconButton } from 'react-native-paper';
 import {
   BottomSheetView,
@@ -57,10 +57,14 @@ const BaseBottomSheet = forwardRef(
       enableDismissOnClose = true,
       backdropbehavior = 'close',
       keyboardBehavior = 'interactive',
-      keyboardBlurBehavior = 'restore',
+      keyboardBlurBehavior = 'none',
 
       enableHandlePanningGesture = true,
       enableContentPanningGesture = false,
+      // ✅ FIX: this default ('adjustPan') is now actually applied below —
+      // previously it was destructured but ignored because the JSX had a
+      // hardcoded "adjustResize" instead of referencing this variable.
+      android_keyboardInputMode = 'adjustPan',
 
       // Style Props
       backgroundStyle,
@@ -82,16 +86,64 @@ const BaseBottomSheet = forwardRef(
     const insets = useSafeAreaInsets();
     const bottomSheetRef = React.useRef(null);
 
+    // ✅ FIX: safeClose no longer has two independent triggers
+    // (keyboardDidHide listener + setTimeout) that could both fire and
+    // call the close method — that race caused the sheet to briefly
+    // collide with the still-animating keyboard-interactive reposition,
+    // producing the "shrunk modal" glitch. Now there's a single
+    // idempotent `finish()` guarded by a `done` flag, and it calls
+    // `close()` (animated) instead of `forceClose()` (instant/abrupt),
+    // which composes correctly with gorhom's own keyboard animation.
+    const safeClose = useCallback(() => {
+      const doClose = () => bottomSheetRef.current?.close?.();
+
+      if (Keyboard.isVisible?.()) {
+        try {
+          const TextInputState = require('react-native/Libraries/Components/TextInput/TextInputState');
+          const currentlyFocused =
+            TextInputState.currentlyFocusedInput?.() ??
+            TextInputState.currentlyFocusedField?.();
+          if (currentlyFocused?.blur) {
+            currentlyFocused.blur();
+          } else if (typeof currentlyFocused === 'number') {
+            // some RN versions return a node tag instead of the instance
+            TextInputState.blurTextInput?.(currentlyFocused);
+          }
+        } catch (e) {
+          // TextInputState internals vary across RN versions — safe to ignore
+        }
+
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          hideSub.remove();
+          doClose();
+        };
+
+        const hideSub = Keyboard.addListener('keyboardDidHide', finish);
+        Keyboard.dismiss();
+
+        // Single fallback — only runs if keyboardDidHide never fires
+        // (e.g. keyboard was already closing, or the event is dropped).
+        setTimeout(finish, 400);
+      } else {
+        doClose();
+      }
+    }, []);
+
     // Expose methods through ref
     useImperativeHandle(ref, () => ({
       present: () => bottomSheetRef.current?.snapToIndex(0),
-      dismiss: () => bottomSheetRef.current?.dismiss(),
-      close: () => bottomSheetRef.current?.close(),
+      dismiss: () => safeClose(),
+      close: () => safeClose(),
       expand: () => bottomSheetRef.current?.expand?.(),
       collapse: () => bottomSheetRef.current?.collapse?.(),
       snapToIndex: index => bottomSheetRef.current?.snapToIndex?.(index),
       snapToPosition: position =>
         bottomSheetRef.current?.snapToPosition?.(position),
+      // Kept available for hard resets (e.g. unmount cleanup), but the
+      // normal close path above no longer uses this — see comment above.
       forceClose: () => bottomSheetRef.current?.forceClose?.(),
     }));
 
@@ -180,7 +232,7 @@ const BaseBottomSheet = forwardRef(
               <IconButton
                 icon="close"
                 size={24}
-                onPress={() => bottomSheetRef.current?.close()}
+                onPress={() => safeClose()}
                 style={styles.closeButton}
               />
             )}
@@ -338,7 +390,10 @@ const BaseBottomSheet = forwardRef(
         enableBlurKeyboardOnGesture={true}
         keyboardBehavior={keyboardBehavior}
         keyboardBlurBehavior={keyboardBlurBehavior}
-        android_keyboardInputMode="adjustResize"
+        // ✅ FIX: was hardcoded to "adjustResize", which silently ignored
+        // the android_keyboardInputMode prop/default above and fought with
+        // gorhom's own keyboard-interactive handling on Android.
+        android_keyboardInputMode={android_keyboardInputMode}
         enableHandlePanningGesture={enableHandlePanningGesture}
         enableContentPanningGesture={enableContentPanningGesture}
         backgroundStyle={[

@@ -21,6 +21,11 @@ import Toast from 'react-native-toast-message';
 import LottieView from 'lottie-react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import TermsBottomSheet from '../../components/BottomSheet/TermsBottomSheet';
+import {
+  startOtpListener,
+  removeListener,
+  getHash,
+} from 'react-native-otp-verify';
 
 const { width, height } = Dimensions.get('window');
 
@@ -90,6 +95,55 @@ const LoginScreen = ({ navigation }) => {
       }),
     ]).start();
   }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    if (step !== STEP_OTP && step !== STEP_EMAIL_OTP) return;
+
+    let isMounted = true;
+
+    getHash()
+      .then(hashes => console.log('[OTP] App hash(es):', hashes))
+      .catch(err => console.log('[OTP] getHash error:', err));
+
+    startOtpListener(message => {
+      console.log('[OTP] SMS received by listener:', message);
+      const match = /(\d{6})/.exec(message);
+      if (!match) {
+        console.log('[OTP] No 6-digit code found in message');
+        return;
+      }
+      const code = match[1];
+      if (!isMounted) return;
+
+      if (step === STEP_OTP) {
+        setOtp(code);
+        otpRef.current?.setValue(code);
+      } else if (step === STEP_EMAIL_OTP) {
+        setEmailOtp(code);
+        emailOtpRef.current?.setValue(code);
+      }
+    }).catch(err => console.log('[OTP] startOtpListener error:', err));
+
+    return () => {
+      isMounted = false;
+      removeListener();
+    };
+  }, [step]);
+
+  useEffect(() => {
+    if (Platform.OS === 'android' && step === STEP_EMAIL_OTP) {
+      startOtpListener(message => {
+        const match = /(\d{6})/.exec(message);
+        if (match) {
+          const code = match[1];
+          setEmailOtp(code);
+          emailOtpRef.current?.setValue(code);
+        }
+      });
+      return () => removeListener();
+    }
+  }, [step]);
 
   useEffect(() => {
     const showSub = Keyboard.addListener(

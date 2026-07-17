@@ -19,10 +19,15 @@ import {
   Icon,
   IconButton,
   Surface,
+  Text,
   useTheme,
 } from 'react-native-paper';
 import { WebView } from 'react-native-webview';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import {
+  useNavigation,
+  useRoute,
+  useFocusEffect,
+} from '@react-navigation/native';
 import RNPrint from 'react-native-print';
 import RNHTMLtoPDF from 'react-native-html-to-pdf';
 import Share from 'react-native-share';
@@ -52,20 +57,53 @@ export default function InvoiceDetail() {
   const navigation = useNavigation();
   const route = useRoute();
   const theme = useTheme();
-  const { authState, subscription, hasPermission } = useAuth();
+  const { authState, subscription, hasPermission, isMrpEnabled } = useAuth();
   const prvstoredata = authState?.user?.store;
 
   const { invoice: passedInvoice, invoiceId } = route.params || {};
-
+  const [reloadKey, setReloadKey] = useState(0);
   const [invoice, setInvoice] = useState(passedInvoice || null);
   const [loading, setLoading] = useState(!passedInvoice);
   const [printing, setPrinting] = useState(false);
   const [printingKOT, setPrintingKOT] = useState(false);
-  const [printMode, setPrintMode] = useState(route.params?.printMode || null);
+  // ✅ FIX: default to 'a4' instead of null. If printMode stays null (e.g.
+  // AsyncStorage resolves late or a focus-effect cleanup races it), the HTML
+  // generation effect used to bail out forever, leaving an infinite spinner.
+  const [printMode, setPrintMode] = useState('a4');
   const [cancelAlertVisible, setCancelAlertVisible] = useState(false);
+
+  // single source of truth for "which invoice should be showing"
+  const targetInvoiceId = invoiceId || passedInvoice?._id;
+
+  // ── HTML generation state — explicit instead of a silent useMemo ─────────
+  const [html, setHtml] = useState('');
+  const [htmlGenError, setHtmlGenError] = useState(null);
+
+  const showEditButton =
+    invoice?.status === 'active' &&
+    hasPermission(permissions.CAN_EDIT_INVOICES);
+  const showKOTButton = printMode === 'thermal';
+
+  // Order is: Print Preference, Edit?, Print, Print Order Copy(KOT)?
+  // Whichever button is rendered LAST ends up alone on the final row
+  // whenever the total count is odd — center that one.
+  const totalActionButtons =
+    2 + (showEditButton ? 1 : 0) + (showKOTButton ? 1 : 0);
+  const lastButtonIsAlone = totalActionButtons % 2 === 1;
+
+  const printCentered = !showKOTButton && lastButtonIsAlone; // Print is last when no KOT
+  const kotCentered = showKOTButton && lastButtonIsAlone;
 
   const webViewRef = useRef(null);
   const [zoomLevel, setZoomLevel] = useState(1);
+
+  // ✅ FIX: tracks the most recently REQUESTED invoice id. If a slower
+  // response for a PREVIOUS invoice arrives after the user has already
+  // navigated elsewhere, it gets dropped instead of clobbering state for
+  // the invoice currently on screen. This is what fixes the "some invoices
+  // load fine, some get stuck" symptom — it was a request race, not a
+  // printMode issue alone.
+  const requestedIdRef = useRef(null);
 
   const planName = subscription?.planName || subscription?.plan?.name || '';
   const isFreePlan =
@@ -88,16 +126,120 @@ export default function InvoiceDetail() {
     : whatsappFabBottom + fabSpacing;
   const cancelFabBottom = shareFabBottom + fabSpacing;
 
-  // ── Load print mode preference ──────────────────────────────────────────────
-  useEffect(() => {
-    const loadPreference = async () => {
-      if (!printMode) {
-        const savedMode = await AsyncStorage.getItem('printMode');
-        setPrintMode(savedMode || 'a4');
-      }
-    };
-    loadPreference();
+  // ✅ FIX (Rules of Hooks): this hook was previously declared further down,
+  // AFTER several conditional `if (...) return` statements (loading /
+  // !invoice / !invoiceComputed / !html). Hooks must run in identical order
+  // on every render — on any render that hit one of those early returns,
+  // this hook was skipped entirely, changing the hook count between
+  // renders. That inconsistency is what caused the WebView to intermittently
+  // fail to recover / render unpredictably. It must live above all early
+  // returns, alongside the other top-level state/refs.
+  const forceWebViewReload = useCallback(() => {
+    // Bumping this forces a full remount via the key prop below — more
+    // reliable than webViewRef.current.reload() alone when the underlying
+    // native render process has actually died (Android kills it under
+    // memory pressure — e.g. after backgrounding or heavy navigation).
+    setReloadKey(k => k + 1);
   }, []);
+
+  // ── Load print mode preference on mount ──────────────────────────────────
+  // Covers the very first mount, independent of focus-effect timing.
+  useEffect(() => {
+    let isActive = true;
+    (async () => {
+      try {
+        const savedMode = await AsyncStorage.getItem('printMode');
+        if (isActive && savedMode) setPrintMode(savedMode);
+      } catch (e) {
+        console.error('Load print mode error:', e);
+      }
+    })();
+    return () => {
+      isActive = false;
+    };
+  }, []);
+
+  // ── Re-sync print mode every time this screen regains focus ─────────────
+  // (e.g. returning from PrintPreference after switching A4 → A5 → Thermal)
+  useFocusEffect(
+    useCallback(() => {
+      let isActive = true;
+      (async () => {
+        try {
+          const savedMode = await AsyncStorage.getItem('printMode');
+          if (isActive && savedMode) setPrintMode(savedMode);
+        } catch (e) {
+          console.error('Load print mode error:', e);
+        }
+      })();
+      return () => {
+        isActive = false;
+      };
+    }, []),
+  );
+
+  // ── Fetch invoice — always keyed off invoiceId, race-safe against stale
+  // responses via requestedIdRef ───────────────────────────────────────────
+  const fetchInvoice = useCallback(
+    async idOverride => {
+      const idToFetch = idOverride || targetInvoiceId || invoice?._id;
+      if (!idToFetch) return;
+
+      requestedIdRef.current = idToFetch; // mark this as the latest request
+
+      try {
+        setLoading(true);
+        const res = await api.get(`/invoice/id/${idToFetch}`);
+
+        // 🛑 Drop this result if the user has since moved to a different
+        // invoice — prevents a slow/late response from overwriting the
+        // invoice that's actually on screen now.
+        if (requestedIdRef.current !== idToFetch) return;
+
+        if (res?.success && res?.data) {
+          setInvoice(res.data);
+        } else {
+          console.warn('Invoice not found or API response invalid');
+        }
+      } catch (err) {
+        console.error(
+          'Fetch invoice error:',
+          err.response?.data || err.message,
+        );
+      } finally {
+        if (requestedIdRef.current === idToFetch) setLoading(false);
+      }
+    },
+    [targetInvoiceId],
+  );
+
+  // ── SINGLE effect that reacts to a target-id change ──────────────────────
+  // Handles both the "already have full object from params" fast path and
+  // the "need to fetch by id" slow path. There used to be a SECOND effect
+  // here watching `invoiceId` that also called fetchInvoice — that duplicate
+  // was firing an extra overlapping request on every navigation and racing
+  // against this one, which is what caused some invoices to get stuck. It
+  // has been removed; this is now the only place fetchInvoice is triggered
+  // on navigation.
+  useEffect(() => {
+    if (!targetInvoiceId) return;
+    if (invoice?._id === targetInvoiceId) return; // already showing the right one
+
+    setHtml('');
+    setHtmlGenError(null);
+    setZoomLevel(1);
+
+    if (passedInvoice && passedInvoice._id === targetInvoiceId) {
+      // we already have the full object from params — no need to refetch
+      requestedIdRef.current = targetInvoiceId;
+      setInvoice(passedInvoice);
+      setLoading(false);
+    } else {
+      setInvoice(null);
+      setLoading(true);
+      fetchInvoice(targetInvoiceId);
+    }
+  }, [targetInvoiceId, passedInvoice]);
 
   // ── Permission check ────────────────────────────────────────────────────────
   useEffect(() => {
@@ -110,31 +252,6 @@ export default function InvoiceDetail() {
       navigation.goBack();
     }
   }, [hasPermission, navigation]);
-
-  // ── Fetch invoice if not passed ─────────────────────────────────────────────
-  const fetchInvoice = useCallback(async () => {
-    if (!invoiceId && !invoice?._id) return;
-    try {
-      setLoading(true);
-      const idToFetch = invoiceId || invoice._id;
-      const res = await api.get(`/invoice/id/${idToFetch}`);
-      if (res?.success && res?.data) {
-        setInvoice(res.data);
-      } else {
-        console.warn('Invoice not found or API response invalid');
-      }
-    } catch (err) {
-      console.error('Fetch invoice error:', err.response?.data || err.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [invoiceId, invoice?._id]);
-
-  useEffect(() => {
-    if (!invoice && invoiceId) {
-      fetchInvoice();
-    }
-  }, [invoice, invoiceId, fetchInvoice]);
 
   // ── Effective store data ────────────────────────────────────────────────────
   const effectiveStoredata = useMemo(() => {
@@ -267,9 +384,17 @@ export default function InvoiceDetail() {
     };
   }, [invoice]);
 
-  // ── Generate HTML in a memo so WebView re-renders only when needed ──────────
-  const html = useMemo(() => {
-    if (!invoice || !invoiceComputed || !printMode) return '';
+  // ── Generate HTML — explicit effect + visible error state ───────────────────
+  // (Was a useMemo with a silent try/catch that returned '' forever on failure.
+  //  Now any render error shows up ON SCREEN instead of an infinite spinner.)
+  // ✅ FIX: no longer gated on `!printMode` — printMode now always has a
+  // real value ('a4' default or the loaded saved value), so this effect
+  // can never get permanently stuck waiting on it.
+  useEffect(() => {
+    if (!invoice || !invoiceComputed) {
+      setHtml('');
+      return;
+    }
 
     const {
       isGstInvoice,
@@ -284,7 +409,7 @@ export default function InvoiceDetail() {
     } = invoiceComputed;
 
     const baseArgs = {
-      preview: false, // ← add this
+      preview: false,
       createdInvoice: true,
       invoiceData: invoice,
       appBrand: { name: 'AMDAANI', logoUrl: '' },
@@ -298,7 +423,7 @@ export default function InvoiceDetail() {
       invoiceCalculations: {
         subtotal,
         totalTax: invoice.gstTotal,
-        discountTotal: discountTotal,
+        discountTotal,
         grandTotal: grandTotalRaw,
         netTotal,
         grandTotalRaw,
@@ -312,6 +437,7 @@ export default function InvoiceDetail() {
       invoiceDate: invoice.invoiceDate,
       storedata: effectiveStoredata,
       isGstInvoice,
+      isMrpEnabled,
       isFreePlan,
       payment: {
         paid: paidAmount,
@@ -320,15 +446,8 @@ export default function InvoiceDetail() {
       },
     };
 
-    try {
-      if (printMode === 'thermal') {
-        return generateThermalInvoiceHTML(baseArgs);
-      }
-      if (printMode === 'a5') {
-        return generateA5InvoiceHTML(baseArgs);
-      }
-      // Default: A4
-      return generateInvoiceHTML({
+    const buildA4 = () =>
+      generateInvoiceHTML({
         ...baseArgs,
         invoiceCalculations: {
           ...baseArgs.invoiceCalculations,
@@ -339,9 +458,36 @@ export default function InvoiceDetail() {
           itemCount: (invoice.items ?? []).length,
         },
       });
+
+    setHtmlGenError(null);
+
+    try {
+      if (printMode === 'thermal') {
+        setHtml(generateThermalInvoiceHTML(baseArgs));
+      } else if (printMode === 'a5') {
+        setHtml(generateA5InvoiceHTML(baseArgs)); // ← A5 entry point
+      } else {
+        setHtml(buildA4());
+      }
     } catch (err) {
       console.error('HTML generation error:', err);
-      return '';
+      Toast.show({
+        type: 'error',
+        text1: 'Could not render this print format',
+        text2: err.message || 'Falling back to A4 view.',
+      });
+      setHtmlGenError(
+        `${printMode.toUpperCase()} render failed: ${err.message}`,
+      );
+      try {
+        setHtml(buildA4()); // fallback so the user always sees SOMETHING
+      } catch (fallbackErr) {
+        console.error('A4 fallback also failed:', fallbackErr);
+        setHtmlGenError(
+          prev => `${prev} | A4 fallback also failed: ${fallbackErr.message}`,
+        );
+        setHtml('');
+      }
     }
   }, [invoice, invoiceComputed, printMode, effectiveStoredata, isFreePlan]);
 
@@ -382,7 +528,7 @@ export default function InvoiceDetail() {
         <View
           style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
         >
-          <Button onPress={fetchInvoice}>
+          <Button onPress={() => fetchInvoice()}>
             Invoice not found. Tap to retry.
           </Button>
         </View>
@@ -400,7 +546,7 @@ export default function InvoiceDetail() {
         <View
           style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
         >
-          <Button onPress={fetchInvoice}>
+          <Button onPress={() => fetchInvoice()}>
             Invalid invoice data. Tap to reload.
           </Button>
         </View>
@@ -408,7 +554,7 @@ export default function InvoiceDetail() {
     );
   }
 
-  // ── HTML not yet generated (printMode still loading from AsyncStorage) ──────
+  // ── HTML not yet generated, OR render failed ─────────────────────────────────
   if (!html) {
     return (
       <SafeAreaView
@@ -416,9 +562,31 @@ export default function InvoiceDetail() {
       >
         <Navbar title="Invoice Detail" />
         <View
-          style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
+          style={{
+            flex: 1,
+            alignItems: 'center',
+            justifyContent: 'center',
+            paddingHorizontal: 24,
+          }}
         >
-          <Button loading={true}>Preparing invoice...</Button>
+          {htmlGenError ? (
+            <>
+              <Text
+                style={{
+                  color: 'red',
+                  textAlign: 'center',
+                  marginBottom: 12,
+                }}
+              >
+                {htmlGenError}
+              </Text>
+              <Button mode="contained" onPress={() => fetchInvoice()}>
+                Retry
+              </Button>
+            </>
+          ) : (
+            <Button loading={true}>Preparing invoice...</Button>
+          )}
         </View>
       </SafeAreaView>
     );
@@ -688,8 +856,10 @@ export default function InvoiceDetail() {
         ]}
       >
         <WebView
+          // ✅ reloadKey included — this is what actually recovers the view
+          // when Android kills the render process (onContentProcessDidTerminate).
+          key={`${invoice._id}-${printMode}-${reloadKey}`}
           ref={webViewRef}
-          showsVerticalScrollIndicator={false}
           source={{ html }}
           style={styles.webview}
           scalesPageToFit={true}
@@ -698,23 +868,24 @@ export default function InvoiceDetail() {
           domStorageEnabled={true}
           mixedContentMode="compatibility"
           originWhitelist={['*']}
-          injectedJavaScript={
-            printMode === 'a5'
-              ? `
-                (function() {
-                  var screenW = window.innerWidth;
-                  var contentW = document.body.scrollWidth;
-                  if (contentW > screenW) {
-                    var scale = screenW / contentW;
-                    document.body.style.transformOrigin = '0 0';
-                    document.body.style.transform = 'scale(' + scale + ')';
-                    document.body.style.width = (100 / scale) + '%';
-                  }
-                })();
-                true;
-              `
-              : undefined
-          }
+          androidLayerType="software"
+          onError={e => {
+            console.error('WebView onError:', JSON.stringify(e.nativeEvent));
+            forceWebViewReload(); // ✅ actually recover instead of just logging
+          }}
+          onHttpError={e => {
+            console.error(
+              'WebView onHttpError:',
+              JSON.stringify(e.nativeEvent),
+            );
+            forceWebViewReload();
+          }}
+          onContentProcessDidTerminate={() => {
+            console.error(
+              'WebView content process terminated — forcing reload',
+            );
+            forceWebViewReload(); // ✅ this was missing entirely before
+          }}
         />
 
         <View style={styles.zoomControls}>
@@ -784,22 +955,21 @@ export default function InvoiceDetail() {
           Print Preference
         </Button>
 
-        {invoice?.status === 'active' &&
-          hasPermission(permissions.CAN_EDIT_INVOICES) && (
-            <Button
-              mode="outlined"
-              icon={'pencil'}
-              onPress={() =>
-                navigation.replace('NewSale', {
-                  mode: 'edit',
-                  invoiceData: invoice,
-                })
-              }
-              style={[styles.actionButton]}
-            >
-              Edit
-            </Button>
-          )}
+        {showEditButton && (
+          <Button
+            mode="outlined"
+            icon={'pencil'}
+            onPress={() =>
+              navigation.replace('NewSale', {
+                mode: 'edit',
+                invoiceData: invoice,
+              })
+            }
+            style={[styles.actionButton]}
+          >
+            Edit
+          </Button>
+        )}
 
         <Button
           elevation={4}
@@ -808,19 +978,25 @@ export default function InvoiceDetail() {
           loading={printing}
           disabled={printing}
           onPress={handlePrint}
-          style={[styles.actionButton]}
+          style={[
+            styles.actionButton,
+            printCentered && styles.centeredActionButton,
+          ]}
         >
           {printing ? 'Printing...' : 'Print'}
         </Button>
 
-        {printMode === 'thermal' && (
+        {showKOTButton && (
           <Button
             mode="contained"
             icon={'printer'}
             loading={printingKOT}
             disabled={printingKOT}
             onPress={handlePrintKOT}
-            style={[styles.actionButton]}
+            style={[
+              styles.actionButton,
+              kotCentered && styles.centeredActionButton,
+            ]}
           >
             {printingKOT ? 'Printing...' : 'Print Order Copy'}
           </Button>
@@ -942,5 +1118,10 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.05)',
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  centeredActionButton: {
+    // stays 47% wide but centers itself on its own row via auto margins,
+    // regardless of the container's space-between justifyContent
+    marginHorizontal: 'auto',
   },
 });

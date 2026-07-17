@@ -1,4 +1,10 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, {
+  useState,
+  useMemo,
+  useEffect,
+  useCallback,
+  useRef,
+} from 'react';
 import {
   View,
   StyleSheet,
@@ -125,160 +131,7 @@ const generateLocalFYOptions = () => {
   return opts;
 };
 
-// ─── unified fetch ────────────────────────────────────────────────────────────
-
-const fetchStockData = async (financialYear, txType, itemName) => {
-  const params = {};
-  if (financialYear) params.financialYear = financialYear;
-  if (txType) params.transactionType = txType;
-  if (itemName) params.itemName = itemName;
-  return api.get('/invoice/stock-report', { params });
-};
-
-// ─── component ────────────────────────────────────────────────────────────────
-
-const StockReport = () => {
-  const theme = useTheme();
-  const { width } = useWindowDimensions();
-  const compact = width < 380;
-
-  const [records, setRecords] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [financialYear, setFinancialYear] = useState(currentFinancialYear());
-  const [activeType, setActiveType] = useState(null);
-  const [dialogVisible, setDialogVisible] = useState(false);
-  const [lastSavedPath, setLastSavedPath] = useState(null);
-  const [hasFetched, setHasFetched] = useState(false);
-  const [menuVisible, setMenuVisible] = useState(false);
-  const [productSearch, setProductSearch] = useState('');
-
-  const [fyOptions, setFyOptions] = useState([]);
-  const [fyLoading, setFyLoading] = useState(false);
-
-  const [suggestions, setSuggestions] = useState([]);
-  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
-  const [showSuggestions, setShowSuggestions] = useState(false);
-  const [selectedProduct, setSelectedProduct] = useState(null);
-  const searchDebounceRef = useRef(null);
-
-  const fyRef = useRef(financialYear);
-  const typeRef = useRef(activeType);
-  const searchRef = useRef(productSearch);
-
-  useEffect(() => {
-    fyRef.current = financialYear;
-  }, [financialYear]);
-  useEffect(() => {
-    typeRef.current = activeType;
-  }, [activeType]);
-  useEffect(() => {
-    searchRef.current = productSearch;
-  }, [productSearch]);
-
-  // ── fetch financial years ──────────────────────────────────────────────────
-
-  useEffect(() => {
-    const fetchFinancialYears = async () => {
-      try {
-        setFyLoading(true);
-        const res = await api.get('/store/financial-years');
-        const list = Array.isArray(res?.data)
-          ? res.data
-          : res?.data?.data || [];
-        const years = list
-          .map(item => item.financialYear ?? item)
-          .filter(Boolean);
-        if (years.length > 0) {
-          setFyOptions(years);
-          const current = currentFinancialYear();
-          setFinancialYear(years.includes(current) ? current : years[0]);
-        } else {
-          setFyOptions(generateLocalFYOptions());
-        }
-      } catch (e) {
-        console.error('Financial year fetch error:', e?.message);
-        setFyOptions(generateLocalFYOptions());
-      } finally {
-        setFyLoading(false);
-      }
-    };
-    fetchFinancialYears();
-  }, []);
-
-  const { authState } = useAuth();
-  const route = useRoute();
-
-  const dashboardFlag = route?.params?.dashboardFlag || false;
-  const dashboardWeeklyFlag = route?.params?.dashboardWeeklyFlag || false;
-  const dashboardMonthlyFlag = route?.params?.dashboardMonthlyFlag || false;
-  const dashboardTodayFlag = route?.params?.dashboardTodayFlag || false;
-
-  // ── core fetch ────────────────────────────────────────────────────────────
-
-  const runFetch = async (fy, txType, itemName) => {
-    if (!fy) {
-      Alert.alert('Missing Filter', 'Please select a financial year.');
-      return;
-    }
-    try {
-      setLoading(true);
-      const res = await fetchStockData(fy, txType, itemName);
-      const rows = Array.isArray(res?.data) ? res.data : res?.data?.data || [];
-      setRecords(rows);
-      setHasFetched(true);
-    } catch (e) {
-      console.error('Stock report fetch error:', e?.message);
-      Alert.alert('Error', 'Failed to fetch stock report data.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (
-      dashboardFlag ||
-      dashboardWeeklyFlag ||
-      dashboardMonthlyFlag ||
-      dashboardTodayFlag
-    ) {
-      runFetch(financialYear, null);
-    }
-  }, [
-    dashboardFlag,
-    dashboardWeeklyFlag,
-    dashboardMonthlyFlag,
-    dashboardTodayFlag,
-    financialYear,
-  ]);
-
-  // ── suggestions ──────────────────────────────────────────────────────────
-
-  const fetchSuggestions = async query => {
-    if (!query || query.length < 1) {
-      setSuggestions([]);
-      setShowSuggestions(false);
-      return;
-    }
-    try {
-      setSuggestionsLoading(true);
-      const res = await api.get('/product/suggestions', {
-        params: { search: query },
-      });
-      const list = Array.isArray(res?.data)
-        ? res.data
-        : res?.data?.data || res?.data?.suggestions || [];
-
-      setSuggestions(list);
-      setShowSuggestions(list.length > 0);
-    } catch (e) {
-      console.error('Suggestion fetch error:', e?.message);
-      setSuggestions([]);
-    } finally {
-      setSuggestionsLoading(false);
-    }
-  };
-
-  const APP_LOGO_B64 = `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 576 576" version="1.1" viewBox="0 0 576 576" width="36" height="36">
+const APP_LOGO_B64 = `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 576 576" version="1.1" viewBox="0 0 576 576" width="36" height="36">
 <path d="M0 0 C-35 19.38 -35 19.38 -35 14.76 -35 10 C-30 12 -30 12 -27.5 13.625 C-24.61462544 15.21195601 -23.24593239 15.31774941 -20 15 C-17.88168766 13.90890414 -17.88168766 13.90890414 -16 12.3125 C-15.31292969 11.76464844 -14.62585938 11.21679688 -13.91796875 10.65234375 C-11.48290544 8.55451935 -9.2415019 6.30208304 -7 4 C-2.35135135 0 -2.35135135 0 0 0 Z " fill="#FAF8F6" transform="translate(393,280)"/>
 <path d="M0 0 C4.37412918 0.39764811 7.65021811 1.10464673 11 4 C11.77626545 7.00787264 11.68257145 9.98194899 11.64697266 13.07373047 C11.65573425 14.00247986 11.66449585 14.93122925 11.67352295 15.88812256 C11.69556803 18.96494986 11.68094346 22.04034502 11.6640625 25.1171875 C11.66742973 27.25326819 11.67228157 29.38934702 11.67855835 31.52542114 C11.6859371 36.00622771 11.67519373 40.4865364 11.65185547 44.96728516 C11.623402 50.71000867 11.63974423 56.45156215 11.66971779 62.19424248 C11.68779286 66.60723673 11.68203107 71.01995406 11.66907883 75.4329567 C11.66574363 77.55005151 11.66983586 79.66717147 11.68147659 81.78423691 C11.69418451 84.74599416 11.6748068 87.70586371 11.64697266 90.66748047 C11.65709381 91.54246185 11.66721497 92.41744324 11.67764282 93.31893921 C11.60080499 97.73491927 11.44630564 99.44876319 8.57479858 102.99539185 C4.4033526 106.24306904 4.4033526 106.24306904 2.5 107.5 C-0.69152257 109.70367035 -3.28945188 112.21812166 -6 115 C-8.94949375 117.94949375 -10.09297764 118.98288637 -14.3125 119.0625 C-22.9488475 116.57406089 -22.9488475 116.57406089 -26 113 C-27.1761336 108.0066243 -26.97402592 103.05284587 -26.859375 97.9609375 C-26.85673543 96.47311569 -26.85820052 94.98528144 -26.86358643 93.49746704 C-26.86935704 89.58854394 -26.8309461 85.68143507 -26.77972412 81.77288818 C-26.7020988 75.51074012 -26.67826355 69.24871103 -26.6798172 62.98613358 C-26.67196698 60.79906191 -26.63711189 58.61358676 -26.59954834 56.42684937 C-26.59247282 55.08844445 -26.58626139 53.75003459 -26.58105469 52.41162109 C-26.5658075 51.24311615 -26.5505603 50.07461121 -26.53485107 48.87069702 C-26.7047424 45.88394939 -26.7047424 45.88394939 -28.99102783 44.26724243 C-29.65398865 43.84905243 -30.31694946 43.43086243 -31 43 C-31.85036048 38.9371666 -30.89753167 36.40656727 -28.875 32.9375 C-25.65599113 28.15471125 -21.78581457 25.19054305 -17 22 C-16.01 22 -15.02 22 -14 22 C-14.07734375 21.26265625 -14.1546875 20.5253125 -14.234375 19.765625 C-13.93168605 16.19389544 -12.80891316 15.19684397 -10.25 12.75 C-9.55390625 12.06421875 -8.8578125 11.3784375 -8.140625 10.671875 C-6.00865856 9.00676253 -4.6417269 8.4045888 -2 8 C-1.855625 6.865625 -1.71125 5.73125 -1.5625 4.5625 C-1 1 -1 1 0 0 Z " fill="#199B9D" transform="translate(384,177)"/>
 <path d="M0 0 C2.3671875 1.3984375 2.3671875 1.3984375 4.875 3.375 C10.03986933 7.31882685 15.34486942 10.94381651 20.78466797 14.49755859 C21.38939941 14.89539551 21.99413086 15.29323242 22.6171875 15.703125 C23.14940918 16.05020508 23.68163086 16.39728516 24.22998047 16.75488281 C24.81408691 17.16577148 25.39819336 17.57666016 26 18 C26.84619904 18.54986069 27.69239807 19.09972137 28.5642395 19.66624451 C31 22 31 22 31.67529297 25.01545715 C31.69736816 26.19347397 31.71944336 27.37149078 31.7421875 28.58520508 C31.76058685 29.23778793 31.77898621 29.89037079 31.79794312 30.56272888 C31.8504406 32.71544182 31.86516035 34.86622691 31.875 37.01953125 C31.89361676 38.52162912 31.9128315 40.02371969 31.93261719 41.52580261 C31.96705053 44.67402494 31.98032708 47.82156984 31.98144531 50.9699707 C31.98652152 54.99347455 32.06508174 59.01184808 32.1625061 63.03403187 C32.22581084 66.13731376 32.23892489 69.2393698 32.23834229 72.34323692 C32.24605962 73.82530573 32.27164697 75.30739852 32.31585693 76.7888279 C32.44055248 81.36598401 32.37180557 85.58112144 31 90 C27.71843163 93.30620417 24.19405219 95.07033848 20 97 C18.62115392 97.92303187 17.25932845 98.87328021 15.93359375 99.87109375 C15.34642578 100.29970703 14.75925781 100.72832031 14.15429688 101.16992188 C12.97394649 102.04142062 11.79429742 102.91386976 10.61523438 103.78710938 C6.20799731 107 6.20799731 107 4 107 C4 107.66 4 108.32 4 109 C2.68 108.67 1.36 108.34 0 108 C0.66 108 1.32 108 2 108 C2 86.22 2 64.44 2 42 C0.68 41.34 -0.64 40.68 -2 40 C-4.18226724 38.64451958 -6.34571276 37.27343848 -8.5 35.875 C-9.11077393 35.48046631 -9.72154785 35.08593262 -10.35083008 34.67944336 C-16.27262008 30.84418239 -22.1427841 26.93310633 -28 23 C-28.99 22.34 -29.98 21.68 -31 21 C-30.828125 19.23046875 -30.828125 19.23046875 -30 17 C-27.734375 15.17578125 -27.734375 15.17578125 -24.75 13.3125 C-23.67105469 12.62800781 -22.59210938 11.94351563 -21.48046875 11.23828125 C-20.91118652 10.87814941 -20.3419043 10.51801758 -19.75537109 10.14697266 C-17.95973934 8.97369338 -16.22269675 7.74225723 -14.48828125 6.48046875 C-13.91561523 6.06692139 -13.34294922 5.65337402 -12.75292969 5.22729492 C-11.13488893 4.0525562 -9.52238593 2.87020133 -7.91015625 1.6875 C-4.80343082 -0.11398374 -3.49946325 -0.66495437 0 0 Z " fill="#F69904" transform="translate(290,240)"/>
@@ -411,9 +264,195 @@ const StockReport = () => {
 <path d="M0 0 C0.99 0 1.98 0 3 0 C1.95125002 2.62187494 1.35068687 3.79371361 -1.125 5.25 C-1.74375 5.4975 -2.3625 5.745 -3 6 C-1.125 1.125 -1.125 1.125 0 0 Z " fill="#EFC83E" transform="translate(372,124)"/>
 </svg>`)}`;
 
-  const PLAYSTORE_B64 = `data:image/svg+xml;base64,${btoa(
-    `<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 576 576" version="1.1" viewBox="0 0 576 576"><style type="text/css">.st0{fill:#66BE69;} .st1{fill:#FCD306;} .st2{fill:#3BC5F3;} .st3{fill:#EF364D;}</style><g><path class="st0" d="m45.6 533.1v-496.3c0-17 18.3-27.6 33.1-19.2l440.1 251.3c15.1 8.6 15 30.4-0.1 38.9l-437 246.4c-16.2 9.1-36.1-2.6-36.1-21.1z"/><path class="st1" d="m518.8 268.9-119.2-68.1-346.8 349.5c7.3 7.1 18.8 9.5 28.9 3.9l437-246.4c15.1-8.6 15.2-30.3 0.1-38.9z"/><path class="st2" d="M52.3,21c-4.1,3.9-6.7,9.4-6.7,15.9v496.3c0,18.5,19.9,30.1,36,21l316.3-178.3L52.3,21z"/><path class="st3" d="m312.7 288.3-259 262.9c7.3 6.5 18.3 8.5 28 3l318.3-179.4-87.3-86.5z"/></g></svg>`,
-  )}`;
+const PLAYSTORE_B64 = `data:image/svg+xml;base64,${btoa(
+  `<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 576 576" version="1.1" viewBox="0 0 576 576"><style type="text/css">.st0{fill:#66BE69;} .st1{fill:#FCD306;} .st2{fill:#3BC5F3;} .st3{fill:#EF364D;}</style><g><path class="st0" d="m45.6 533.1v-496.3c0-17 18.3-27.6 33.1-19.2l440.1 251.3c15.1 8.6 15 30.4-0.1 38.9l-437 246.4c-16.2 9.1-36.1-2.6-36.1-21.1z"/><path class="st1" d="m518.8 268.9-119.2-68.1-346.8 349.5c7.3 7.1 18.8 9.5 28.9 3.9l437-246.4c15.1-8.6 15.2-30.3 0.1-38.9z"/><path class="st2" d="M52.3,21c-4.1,3.9-6.7,9.4-6.7,15.9v496.3c0,18.5,19.9,30.1,36,21l316.3-178.3L52.3,21z"/><path class="st3" d="m312.7 288.3-259 262.9c7.3 6.5 18.3 8.5 28 3l318.3-179.4-87.3-86.5z"/></g></svg>`,
+)}`;
+
+// ─── unified fetch ────────────────────────────────────────────────────────────
+
+const fetchStockData = async (financialYear, txType, itemName) => {
+  const params = {};
+  if (financialYear) params.financialYear = financialYear;
+  if (txType) params.transactionType = txType;
+  if (itemName) params.itemName = itemName;
+  return api.get('/invoice/stock-report', { params });
+};
+
+// ─── component ────────────────────────────────────────────────────────────────
+
+const StockReport = () => {
+  const theme = useTheme();
+  const { width } = useWindowDimensions();
+  const compact = width < 380;
+
+  const [records, setRecords] = useState([]); // only the "revealed" slice feeds FlatList
+  const [loading, setLoading] = useState(false);
+  const [financialYear, setFinancialYear] = useState(currentFinancialYear());
+  const [activeType, setActiveType] = useState(null);
+  const [dialogVisible, setDialogVisible] = useState(false);
+  const [lastSavedPath, setLastSavedPath] = useState(null);
+  const [hasFetched, setHasFetched] = useState(false);
+  const [menuVisible, setMenuVisible] = useState(false);
+  const [productSearch, setProductSearch] = useState('');
+
+  const [fyOptions, setFyOptions] = useState([]);
+  const [fyLoading, setFyLoading] = useState(false);
+
+  const [suggestions, setSuggestions] = useState([]);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [selectedProduct, setSelectedProduct] = useState(null);
+  const searchDebounceRef = useRef(null);
+
+  const fyRef = useRef(financialYear);
+  const typeRef = useRef(activeType);
+  const searchRef = useRef(productSearch);
+
+  // ── Chunked-loading refs/state (same pattern as SundryDebtorsReport) ───────
+  const allRecordsRef = useRef([]); // full dataset lives here, doesn't trigger re-render
+  const cursorRef = useRef(0);
+  const CHUNK_SIZE = 25;
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  useEffect(() => {
+    fyRef.current = financialYear;
+  }, [financialYear]);
+  useEffect(() => {
+    typeRef.current = activeType;
+  }, [activeType]);
+  useEffect(() => {
+    searchRef.current = productSearch;
+  }, [productSearch]);
+
+  // ── fetch financial years ──────────────────────────────────────────────────
+
+  useEffect(() => {
+    const fetchFinancialYears = async () => {
+      try {
+        setFyLoading(true);
+        const res = await api.get('/store/financial-years');
+        const list = Array.isArray(res?.data)
+          ? res.data
+          : res?.data?.data || [];
+        const years = list
+          .map(item => item.financialYear ?? item)
+          .filter(Boolean);
+        if (years.length > 0) {
+          setFyOptions(years);
+          const current = currentFinancialYear();
+          setFinancialYear(years.includes(current) ? current : years[0]);
+        } else {
+          setFyOptions(generateLocalFYOptions());
+        }
+      } catch (e) {
+        console.error('Financial year fetch error:', e?.message);
+        setFyOptions(generateLocalFYOptions());
+      } finally {
+        setFyLoading(false);
+      }
+    };
+    fetchFinancialYears();
+  }, []);
+
+  const { authState } = useAuth();
+  const route = useRoute();
+
+  const dashboardFlag = route?.params?.dashboardFlag || false;
+  const dashboardWeeklyFlag = route?.params?.dashboardWeeklyFlag || false;
+  const dashboardMonthlyFlag = route?.params?.dashboardMonthlyFlag || false;
+  const dashboardTodayFlag = route?.params?.dashboardTodayFlag || false;
+
+  // ── Chunk helpers (same pattern as SundryDebtorsReport) ─────────────────────
+  const loadNextChunk = useCallback(() => {
+    const start = cursorRef.current;
+    const end = start + CHUNK_SIZE;
+    const nextSlice = allRecordsRef.current.slice(start, end);
+    if (nextSlice.length === 0) return;
+
+    setRecords(prev => [...prev, ...nextSlice]);
+    cursorRef.current = end;
+  }, []);
+
+  const handleEndReached = useCallback(() => {
+    if (loadingMore) return;
+    if (cursorRef.current >= allRecordsRef.current.length) return;
+
+    setLoadingMore(true);
+    setTimeout(() => {
+      loadNextChunk();
+      setLoadingMore(false);
+    }, 0);
+  }, [loadNextChunk, loadingMore]);
+
+  // ── core fetch ────────────────────────────────────────────────────────────
+
+  const runFetch = async (fy, txType, itemName) => {
+    if (!fy) {
+      Alert.alert('Missing Filter', 'Please select a financial year.');
+      return;
+    }
+    try {
+      setLoading(true);
+      const res = await fetchStockData(fy, txType, itemName);
+      const rows = Array.isArray(res?.data) ? res.data : res?.data?.data || [];
+
+      allRecordsRef.current = rows; // keep full list out of state
+      cursorRef.current = 0;
+      setRecords([]); // reset visible slice
+      loadNextChunk(); // reveal first batch
+
+      setHasFetched(true);
+    } catch (e) {
+      console.error('Stock report fetch error:', e?.message);
+      Alert.alert('Error', 'Failed to fetch stock report data.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (
+      dashboardFlag ||
+      dashboardWeeklyFlag ||
+      dashboardMonthlyFlag ||
+      dashboardTodayFlag
+    ) {
+      runFetch(financialYear, null);
+    }
+  }, [
+    dashboardFlag,
+    dashboardWeeklyFlag,
+    dashboardMonthlyFlag,
+    dashboardTodayFlag,
+    financialYear,
+  ]);
+
+  // ── suggestions ──────────────────────────────────────────────────────────
+
+  const fetchSuggestions = async query => {
+    if (!query || query.length < 1) {
+      setSuggestions([]);
+      setShowSuggestions(false);
+      return;
+    }
+    try {
+      setSuggestionsLoading(true);
+      const res = await api.get('/product/suggestions', {
+        params: { search: query },
+      });
+      const list = Array.isArray(res?.data)
+        ? res.data
+        : res?.data?.data || res?.data?.suggestions || [];
+
+      setSuggestions(list);
+      setShowSuggestions(list.length > 0);
+    } catch (e) {
+      console.error('Suggestion fetch error:', e?.message);
+      setSuggestions([]);
+    } finally {
+      setSuggestionsLoading(false);
+    }
+  };
 
   const handleSearchChange = text => {
     setProductSearch(text);
@@ -440,12 +479,16 @@ const StockReport = () => {
     setSelectedProduct(null);
     setSuggestions([]);
     setShowSuggestions(false);
+    allRecordsRef.current = [];
+    cursorRef.current = 0;
     setRecords([]);
     setHasFetched(false);
   };
 
   const handleTypeSelect = type => {
     setActiveType(type);
+    allRecordsRef.current = [];
+    cursorRef.current = 0;
     setRecords([]);
     setHasFetched(false);
     runFetch(fyRef.current, type, searchRef.current);
@@ -461,52 +504,51 @@ const StockReport = () => {
   const isAsOnDate = activeType && AS_ON_DATE_TYPES.has(activeType);
   const activeTypeMeta = TRANSACTION_TYPES.find(t => t.key === activeType);
 
+  // Totals are always computed over the FULL fetched dataset (allRecordsRef),
+  // not just the chunk currently rendered in the FlatList. The `records`
+  // dependency just makes this re-run as each chunk streams in.
   // ✅ expiredQty added to totals
-  const totals = useMemo(
-    () => ({
-      count: records.length,
+  const totals = useMemo(() => {
+    const all = allRecordsRef.current;
+    return {
+      count: all.length,
       openingQty: parseFloat(
-        records.reduce((s, r) => s + num(r.openingQty), 0).toFixed(2),
+        all.reduce((s, r) => s + num(r.openingQty), 0).toFixed(2),
       ),
       purchaseQty: parseFloat(
-        records.reduce((s, r) => s + num(r.purchaseQty), 0).toFixed(2),
+        all.reduce((s, r) => s + num(r.purchaseQty), 0).toFixed(2),
       ),
       returnInQty: parseFloat(
-        records.reduce((s, r) => s + num(r.returnInQty), 0).toFixed(2),
+        all.reduce((s, r) => s + num(r.returnInQty), 0).toFixed(2),
       ),
       saleQty: parseFloat(
-        records.reduce((s, r) => s + num(r.saleQty), 0).toFixed(2),
+        all.reduce((s, r) => s + num(r.saleQty), 0).toFixed(2),
       ),
       returnOutQty: parseFloat(
-        records.reduce((s, r) => s + num(r.returnOutQty), 0).toFixed(2),
+        all.reduce((s, r) => s + num(r.returnOutQty), 0).toFixed(2),
       ),
       damageQty: parseFloat(
-        records.reduce((s, r) => s + num(r.damageQty), 0).toFixed(2),
+        all.reduce((s, r) => s + num(r.damageQty), 0).toFixed(2),
       ),
       expiredQty: parseFloat(
-        records.reduce((s, r) => s + num(r.expiredQty), 0).toFixed(2),
+        all.reduce((s, r) => s + num(r.expiredQty), 0).toFixed(2),
       ), // ✅
       adjustmentQty: parseFloat(
-        records.reduce((s, r) => s + num(r.adjustmentQty), 0).toFixed(2),
+        all.reduce((s, r) => s + num(r.adjustmentQty), 0).toFixed(2),
       ),
       closingStock: parseFloat(
-        records.reduce((s, r) => s + num(r.closingStock), 0).toFixed(2),
+        all.reduce((s, r) => s + num(r.closingStock), 0).toFixed(2),
       ),
       stockValue: parseFloat(
-        records.reduce((s, r) => s + num(r.currentStockValue), 0).toFixed(2),
+        all.reduce((s, r) => s + num(r.currentStockValue), 0).toFixed(2),
       ),
       averageStockValue: parseFloat(
-        records.reduce((s, r) => s + num(r.averageStockValue), 0).toFixed(2),
+        all.reduce((s, r) => s + num(r.averageStockValue), 0).toFixed(2),
       ),
-      totalIn: parseFloat(
-        records.reduce((s, r) => s + totalIn(r), 0).toFixed(2),
-      ),
-      totalOut: parseFloat(
-        records.reduce((s, r) => s + totalOut(r), 0).toFixed(2),
-      ),
-    }),
-    [records],
-  );
+      totalIn: parseFloat(all.reduce((s, r) => s + totalIn(r), 0).toFixed(2)),
+      totalOut: parseFloat(all.reduce((s, r) => s + totalOut(r), 0).toFixed(2)),
+    };
+  }, [records]);
 
   // ── permissions ───────────────────────────────────────────────────────────
 
@@ -529,6 +571,7 @@ const StockReport = () => {
   // ── HTML for PDF ──────────────────────────────────────────────────────────
   // ✅ expiredQty column added after Damage
   // ✅ Styled to match SalesReport with store header, summary chips, and repeating header
+  // ✅ Exports always use the FULL fetched dataset, not just the visible chunk
 
   const buildHTML = () => {
     // Extract store info from authState
@@ -548,9 +591,10 @@ const StockReport = () => {
     const gstin = store?.gstNumber || store?.gstin || 'N/A';
 
     const txLabel = activeTypeMeta?.label || 'All';
-    const currency = n => `₹${Number(n || 0).toFixed(2)}`;
 
-    const bodyRows = records
+    const allRecords = allRecordsRef.current;
+
+    const bodyRows = allRecords
       .map(
         (r, i) => `
     <tr>
@@ -784,7 +828,7 @@ const StockReport = () => {
   // ── export PDF ────────────────────────────────────────────────────────────
 
   const exportPDF = async () => {
-    if (!records.length) {
+    if (!allRecordsRef.current.length) {
       Alert.alert('No Data', 'Generate a report first.');
       return;
     }
@@ -821,9 +865,10 @@ const StockReport = () => {
 
   // ── export Excel ──────────────────────────────────────────────────────────
   // ✅ expiredQty column added after Damage
+  // ✅ Exports always use the FULL fetched dataset, not just the visible chunk
 
   const exportExcel = async () => {
-    if (!records.length) {
+    if (!allRecordsRef.current.length) {
       Alert.alert('No Data', 'No records to export.');
       return;
     }
@@ -831,7 +876,9 @@ const StockReport = () => {
     const ok2 = await ensureAndroidDownloadPermission();
     if (!ok1 || !ok2) return;
     try {
-      const data = records.map((r, i) => ({
+      const allRecords = allRecordsRef.current;
+
+      const data = allRecords.map((r, i) => ({
         'SL no': i + 1,
         Item: safe(r.itemDescription),
         'Opening Stock': num(r.openingQty),
@@ -895,306 +942,317 @@ const StockReport = () => {
 
   // ── card renderer ─────────────────────────────────────────────────────────
   // ✅ expiredQty shown after Damage in outward section
+  // ✅ wrapped in useCallback (same pattern as SundryDebtorsReport/SalesReport)
 
-  const renderItem = ({ item: r, index }) => {
-    const tIn = totalIn(r);
-    const tOut = totalOut(r);
-    return (
-      <Card mode="outlined" style={styles.card}>
-        <Card.Content style={styles.cardContent}>
-          <View style={styles.cardHeader}>
-            <Text variant="titleMedium" style={{ flex: 1 }} numberOfLines={2}>
-              {index + 1}. {safe(r.itemDescription)}
-            </Text>
-            <View style={{ alignItems: 'flex-end' }}>
-              <Text variant="labelSmall" style={styles.mutedText}>
-                Current Stock Value
+  const renderItem = useCallback(
+    ({ item: r, index }) => {
+      const tIn = totalIn(r);
+      const tOut = totalOut(r);
+      return (
+        <Card mode="outlined" style={styles.card}>
+          <Card.Content style={styles.cardContent}>
+            <View style={styles.cardHeader}>
+              <Text variant="titleMedium" style={{ flex: 1 }} numberOfLines={2}>
+                {index + 1}. {safe(r.itemDescription)}
               </Text>
-              <Text
-                variant="titleMedium"
-                style={{ color: theme.colors.primary, fontWeight: '700' }}
-              >
-                {fmt(r.currentStockValue)}
-              </Text>
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text variant="labelSmall" style={styles.mutedText}>
+                  Current Stock Value
+                </Text>
+                <Text
+                  variant="titleMedium"
+                  style={{ color: theme.colors.primary, fontWeight: '700' }}
+                >
+                  {fmt(r.currentStockValue)}
+                </Text>
+              </View>
             </View>
-          </View>
 
-          <View style={styles.tagRow}>
-            <View
-              style={[
-                styles.tag,
-                { backgroundColor: theme.colors.primaryContainer },
-              ]}
-            >
-              <Text style={[styles.tagText, { color: theme.colors.primary }]}>
-                Closing Stock: {fmt(r.closingStock)}
-              </Text>
-            </View>
-            <View
-              style={[
-                styles.tag,
-                { backgroundColor: theme.colors.surfaceVariant },
-              ]}
-            >
-              <Text
+            <View style={styles.tagRow}>
+              <View
                 style={[
-                  styles.tagText,
-                  { color: theme.colors.onSurfaceVariant },
+                  styles.tag,
+                  { backgroundColor: theme.colors.primaryContainer },
                 ]}
               >
-                Avg Stock Value: {fmt(r.avgStockValue)}
-              </Text>
+                <Text style={[styles.tagText, { color: theme.colors.primary }]}>
+                  Closing Stock: {fmt(r.closingStock)}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.tag,
+                  { backgroundColor: theme.colors.surfaceVariant },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.tagText,
+                    { color: theme.colors.onSurfaceVariant },
+                  ]}
+                >
+                  Avg Stock Value: {fmt(r.avgStockValue)}
+                </Text>
+              </View>
             </View>
-          </View>
 
-          <Divider style={{ marginVertical: 10 }} />
+            <Divider style={{ marginVertical: 10 }} />
 
-          {/* Row 1: Opening | Purchase | Purch.Return */}
-          <View style={styles.centeredGrid}>
-            <CenteredCol label="Opening Stock" value={fmt(r.openingQty)} />
-            <CenteredCol
-              label="Purchase"
-              value={fmt(r.purchaseQty)}
-              color="#16a34a"
-            />
-            <CenteredCol
-              label="Purch. Return"
-              value={fmt(r.returnInQty)}
-              color="#16a34a"
-            />
-          </View>
-
-          {/* Row 2: Sale | Sales Return | Damage */}
-          <View style={[styles.centeredGrid, { marginTop: 8 }]}>
-            <CenteredCol
-              label="Sale"
-              value={fmt(r.saleQty)}
-              color={theme.colors.error}
-            />
-            <CenteredCol
-              label="Sales Return"
-              value={fmt(r.returnOutQty)}
-              color={theme.colors.error}
-            />
-            <CenteredCol
-              label="Damage"
-              value={fmt(r.damageQty)}
-              color={theme.colors.error}
-            />
-          </View>
-
-          {/* Row 3: Expired | Adjustment | Total In / Total Out */}
-          <View style={[styles.centeredGrid, { marginTop: 8 }]}>
-            <CenteredCol
-              label="Expired"
-              value={fmt(r.expiredQty)}
-              color={theme.colors.error}
-            />
-            <CenteredCol label="Adjustment" value={fmt(r.adjustmentQty)} />
-            <CenteredCol label="Total In" value={fmt(tIn)} color="#16a34a" />
-          </View>
-
-          <View style={[styles.centeredGrid, { marginTop: 8 }]}>
-            <CenteredCol
-              label="Total Out"
-              value={fmt(tOut)}
-              color={theme.colors.error}
-            />
-            <View style={styles.centeredCol} />
-            <View style={styles.centeredCol} />
-          </View>
-
-          <Divider style={{ marginVertical: 10 }} />
-
-          <View style={styles.valueRow}>
-            <View style={styles.valueCol}>
-              <Text
-                variant="labelSmall"
-                style={[styles.mutedText, { textAlign: 'right' }]}
-              >
-                Current Stock Value
-              </Text>
-              <Text
-                variant="titleSmall"
-                style={{
-                  fontWeight: '700',
-                  color: theme.colors.primary,
-                  textAlign: 'right',
-                }}
-              >
-                {fmt(r.currentStockValue)}
-              </Text>
+            {/* Row 1: Opening | Purchase | Purch.Return */}
+            <View style={styles.centeredGrid}>
+              <CenteredCol label="Opening Stock" value={fmt(r.openingQty)} />
+              <CenteredCol
+                label="Purchase"
+                value={fmt(r.purchaseQty)}
+                color="#16a34a"
+              />
+              <CenteredCol
+                label="Purch. Return"
+                value={fmt(r.returnInQty)}
+                color="#16a34a"
+              />
             </View>
-            <View
-              style={[
-                styles.vDividerThin,
-                { backgroundColor: theme.colors.outline },
-              ]}
-            />
-            <View style={styles.valueCol}>
-              <Text
-                variant="labelSmall"
-                style={[styles.mutedText, { textAlign: 'right' }]}
-              >
-                Avg Stock Value
-              </Text>
-              <Text
-                variant="titleSmall"
-                style={{ fontWeight: '700', textAlign: 'right' }}
-              >
-                {fmt(r.avgStockValue)}
-              </Text>
+
+            {/* Row 2: Sale | Sales Return | Damage */}
+            <View style={[styles.centeredGrid, { marginTop: 8 }]}>
+              <CenteredCol
+                label="Sale"
+                value={fmt(r.saleQty)}
+                color={theme.colors.error}
+              />
+              <CenteredCol
+                label="Sales Return"
+                value={fmt(r.returnOutQty)}
+                color={theme.colors.error}
+              />
+              <CenteredCol
+                label="Damage"
+                value={fmt(r.damageQty)}
+                color={theme.colors.error}
+              />
             </View>
-          </View>
-        </Card.Content>
-      </Card>
-    );
-  };
+
+            {/* Row 3: Expired | Adjustment | Total In / Total Out */}
+            <View style={[styles.centeredGrid, { marginTop: 8 }]}>
+              <CenteredCol
+                label="Expired"
+                value={fmt(r.expiredQty)}
+                color={theme.colors.error}
+              />
+              <CenteredCol label="Adjustment" value={fmt(r.adjustmentQty)} />
+              <CenteredCol label="Total In" value={fmt(tIn)} color="#16a34a" />
+            </View>
+
+            <View style={[styles.centeredGrid, { marginTop: 8 }]}>
+              <CenteredCol
+                label="Total Out"
+                value={fmt(tOut)}
+                color={theme.colors.error}
+              />
+              <View style={styles.centeredCol} />
+              <View style={styles.centeredCol} />
+            </View>
+
+            <Divider style={{ marginVertical: 10 }} />
+
+            <View style={styles.valueRow}>
+              <View style={styles.valueCol}>
+                <Text
+                  variant="labelSmall"
+                  style={[styles.mutedText, { textAlign: 'right' }]}
+                >
+                  Current Stock Value
+                </Text>
+                <Text
+                  variant="titleSmall"
+                  style={{
+                    fontWeight: '700',
+                    color: theme.colors.primary,
+                    textAlign: 'right',
+                  }}
+                >
+                  {fmt(r.currentStockValue)}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.vDividerThin,
+                  { backgroundColor: theme.colors.outline },
+                ]}
+              />
+              <View style={styles.valueCol}>
+                <Text
+                  variant="labelSmall"
+                  style={[styles.mutedText, { textAlign: 'right' }]}
+                >
+                  Avg Stock Value
+                </Text>
+                <Text
+                  variant="titleSmall"
+                  style={{ fontWeight: '700', textAlign: 'right' }}
+                >
+                  {fmt(r.avgStockValue)}
+                </Text>
+              </View>
+            </View>
+          </Card.Content>
+        </Card>
+      );
+    },
+    [theme.colors],
+  );
 
   // ── totals footer card ────────────────────────────────────────────────────
   // ✅ expiredQty shown after Damage in footer
+  // ✅ totals here always reflect the FULL fetched dataset (see `totals` above)
 
-  const renderFooter = () => {
+  const renderFooter = useCallback(() => {
     if (!records.length) return null;
     return (
-      <Card
-        mode="elevated"
-        style={[
-          styles.card,
-          { backgroundColor: theme.colors.primaryContainer },
-        ]}
-      >
-        <Card.Content style={styles.cardContent}>
-          <Text
-            variant="titleSmall"
-            style={{
-              fontWeight: '700',
-              marginBottom: 10,
-              color: theme.colors.primary,
-            }}
-          >
-            TOTALS — {totals.count} Items
-          </Text>
+      <>
+        <Card
+          mode="elevated"
+          style={[
+            styles.card,
+            { backgroundColor: theme.colors.primaryContainer },
+          ]}
+        >
+          <Card.Content style={styles.cardContent}>
+            <Text
+              variant="titleSmall"
+              style={{
+                fontWeight: '700',
+                marginBottom: 10,
+                color: theme.colors.primary,
+              }}
+            >
+              TOTALS — {totals.count} Items
+            </Text>
 
-          <View style={styles.centeredGrid}>
-            <CenteredCol
-              label="Opening Stock(+)"
-              value={fmt(totals.openingQty)}
-              bold
-            />
-            <CenteredCol
-              label="Purchase"
-              value={fmt(totals.purchaseQty)}
-              color="#16a34a"
-              bold
-            />
-            <CenteredCol
-              label="Purch. Return"
-              value={fmt(totals.returnInQty)}
-              color="#16a34a"
-              bold
-            />
-          </View>
-
-          <View style={[styles.centeredGrid, { marginTop: 8 }]}>
-            <CenteredCol
-              label="Sale"
-              value={fmt(totals.saleQty)}
-              color={theme.colors.error}
-              bold
-            />
-            <CenteredCol
-              label="Sales Return"
-              value={fmt(totals.returnOutQty)}
-              color={theme.colors.error}
-              bold
-            />
-            <CenteredCol
-              label="Damage"
-              value={fmt(totals.damageQty)}
-              color={theme.colors.error}
-              bold
-            />
-          </View>
-
-          {/* ✅ expiredQty in footer totals */}
-          <View style={[styles.centeredGrid, { marginTop: 8 }]}>
-            <CenteredCol
-              label="Expired"
-              value={fmt(totals.expiredQty)}
-              color={theme.colors.error}
-              bold
-            />
-            <CenteredCol
-              label="Adjustment"
-              value={fmt(totals.adjustmentQty)}
-              bold
-            />
-            <CenteredCol
-              label="Total In"
-              value={fmt(totals.totalIn)}
-              color="#16a34a"
-              bold
-            />
-          </View>
-
-          <View style={[styles.centeredGrid, { marginTop: 8 }]}>
-            <CenteredCol
-              label="Total Out"
-              value={fmt(totals.totalOut)}
-              color={theme.colors.error}
-              bold
-            />
-            <View style={styles.centeredCol} />
-            <View style={styles.centeredCol} />
-          </View>
-
-          <Divider style={{ marginVertical: 10 }} />
-
-          <View style={styles.valueRow}>
-            <View style={styles.valueCol}>
-              <Text
-                variant="labelSmall"
-                style={[styles.mutedText, { textAlign: 'right' }]}
-              >
-                Current Stock Value
-              </Text>
-              <Text
-                variant="titleMedium"
-                style={{
-                  fontWeight: '700',
-                  color: theme.colors.primary,
-                  textAlign: 'right',
-                }}
-              >
-                {fmt(totals.stockValue)}
-              </Text>
+            <View style={styles.centeredGrid}>
+              <CenteredCol
+                label="Opening Stock(+)"
+                value={fmt(totals.openingQty)}
+                bold
+              />
+              <CenteredCol
+                label="Purchase"
+                value={fmt(totals.purchaseQty)}
+                color="#16a34a"
+                bold
+              />
+              <CenteredCol
+                label="Purch. Return"
+                value={fmt(totals.returnInQty)}
+                color="#16a34a"
+                bold
+              />
             </View>
-            <View
-              style={[
-                styles.vDividerThin,
-                { backgroundColor: theme.colors.outline },
-              ]}
-            />
-            <View style={styles.valueCol}>
-              <Text
-                variant="labelSmall"
-                style={[styles.mutedText, { textAlign: 'right' }]}
-              >
-                Avg Stock Value
-              </Text>
-              <Text
-                variant="titleMedium"
-                style={{ fontWeight: '700', textAlign: 'right' }}
-              >
-                {fmt(totals.avgStockValue)}
-              </Text>
+
+            <View style={[styles.centeredGrid, { marginTop: 8 }]}>
+              <CenteredCol
+                label="Sale"
+                value={fmt(totals.saleQty)}
+                color={theme.colors.error}
+                bold
+              />
+              <CenteredCol
+                label="Sales Return"
+                value={fmt(totals.returnOutQty)}
+                color={theme.colors.error}
+                bold
+              />
+              <CenteredCol
+                label="Damage"
+                value={fmt(totals.damageQty)}
+                color={theme.colors.error}
+                bold
+              />
             </View>
-          </View>
-        </Card.Content>
-      </Card>
+
+            {/* ✅ expiredQty in footer totals */}
+            <View style={[styles.centeredGrid, { marginTop: 8 }]}>
+              <CenteredCol
+                label="Expired"
+                value={fmt(totals.expiredQty)}
+                color={theme.colors.error}
+                bold
+              />
+              <CenteredCol
+                label="Adjustment"
+                value={fmt(totals.adjustmentQty)}
+                bold
+              />
+              <CenteredCol
+                label="Total In"
+                value={fmt(totals.totalIn)}
+                color="#16a34a"
+                bold
+              />
+            </View>
+
+            <View style={[styles.centeredGrid, { marginTop: 8 }]}>
+              <CenteredCol
+                label="Total Out"
+                value={fmt(totals.totalOut)}
+                color={theme.colors.error}
+                bold
+              />
+              <View style={styles.centeredCol} />
+              <View style={styles.centeredCol} />
+            </View>
+
+            <Divider style={{ marginVertical: 10 }} />
+
+            <View style={styles.valueRow}>
+              <View style={styles.valueCol}>
+                <Text
+                  variant="labelSmall"
+                  style={[styles.mutedText, { textAlign: 'right' }]}
+                >
+                  Current Stock Value
+                </Text>
+                <Text
+                  variant="titleMedium"
+                  style={{
+                    fontWeight: '700',
+                    color: theme.colors.primary,
+                    textAlign: 'right',
+                  }}
+                >
+                  {fmt(totals.stockValue)}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.vDividerThin,
+                  { backgroundColor: theme.colors.outline },
+                ]}
+              />
+              <View style={styles.valueCol}>
+                <Text
+                  variant="labelSmall"
+                  style={[styles.mutedText, { textAlign: 'right' }]}
+                >
+                  Avg Stock Value
+                </Text>
+                <Text
+                  variant="titleMedium"
+                  style={{ fontWeight: '700', textAlign: 'right' }}
+                >
+                  {fmt(totals.avgStockValue)}
+                </Text>
+              </View>
+            </View>
+          </Card.Content>
+        </Card>
+
+        {loadingMore ? (
+          <ActivityIndicator style={{ marginVertical: 12 }} />
+        ) : null}
+      </>
     );
-  };
+  }, [records.length, totals, theme.colors, loadingMore]);
 
   // ── empty state ───────────────────────────────────────────────────────────
 
@@ -1545,6 +1603,12 @@ const StockReport = () => {
             ListFooterComponent={renderFooter}
             contentContainerStyle={styles.list}
             showsVerticalScrollIndicator={false}
+            onEndReached={handleEndReached}
+            onEndReachedThreshold={0.5}
+            initialNumToRender={15}
+            maxToRenderPerBatch={15}
+            windowSize={7}
+            removeClippedSubviews={true}
           />
         </>
       )}

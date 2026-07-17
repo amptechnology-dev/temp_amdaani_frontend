@@ -14,6 +14,7 @@ export const generateInvoiceHTML = ({
   storedata,
   invoiceDate,
   isGstInvoice,
+  isMrpEnabled = false,
   isFreePlan = true,
   appBrand = { name: 'AMDAANI', logoUrl: '' },
   pageFormat = 'a4',
@@ -45,7 +46,7 @@ export const generateInvoiceHTML = ({
     totalAmount += total;
   });
 
-  console.log('store', storedata.contactNo);
+  //console.log('store', storedata.contactNo);
 
   const itemsHTML = cartItems
     .map((item, index) => {
@@ -80,6 +81,13 @@ export const generateInvoiceHTML = ({
         </td>
         <td class="qty">${qty}</td>
         <td class="unit">${item.unit || 'PCS'}</td>
+        ${
+          isMrpEnabled
+            ? `<td class="mrp" style="text-align:right;">&#8377;${Number(
+                item.mrp || 0,
+              ).toFixed(2)}</td>`
+            : ''
+        }
         <td class="rate">&#8377;${baseRate.toFixed(2)}</td>
         <td class="discount">
           ${
@@ -115,6 +123,8 @@ export const generateInvoiceHTML = ({
 
   let gstTotals = { taxableValue: 0, cgst: 0, sgst: 0, igst: 0 };
   let gstBreakdownHTML = '';
+
+  console.log("mrf",)
 
   const isA5 = pageFormat === 'a5';
   const pageSize = isA5 ? 'A5' : 'A4';
@@ -217,8 +227,8 @@ export const generateInvoiceHTML = ({
   );
 
   // ✅ colspan: 5 base cols + discount(1) + if GST: taxable(1) + gst(1)
-  const colspanCount = isGstInvoice ? 7 : 5;
-
+  const colspanCount = (isGstInvoice ? 7 : 5) + (isMrpEnabled ? 1 : 0);
+  console.log("mrf",)
   return /*html*/ `
   <!DOCTYPE html>
   <html>
@@ -230,6 +240,11 @@ export const generateInvoiceHTML = ({
       * { margin: 0; padding: 0; box-sizing: border-box; }
       body { font-family: 'Arial', sans-serif; font-size: 11px; line-height: 1.3; color: #000; background: #fff; padding: 8px; }
       .invoice-container { max-width: ${invoiceContainerWidth}; margin: 0 auto; border: 1px solid #000; background: #fff; }
+
+       .page-footer-text {
+        text-align: center; font-size: 9px; color: #999;
+        font-style: italic; padding: 6px 8px; margin-top: 8px;
+      }
       .invoice-info { display: flex; border-bottom: 1px solid #000; }
       .invoice-info-left, .invoice-info-right { flex: 1; padding: 10px; }
       .invoice-info-left { border-right: 1px solid #000; }
@@ -462,6 +477,7 @@ export const generateInvoiceHTML = ({
                       <th>Item Description</th>
                       <th>Qty</th>
                       <th>Unit</th>
+                      ${isMrpEnabled ? `<th>MRP(&#8377;)</th>` : ''}
                       <th>Price/Unit(&#8377;)</th>
                       <th>Discount(&#8377;)</th>
                       ${
@@ -481,6 +497,7 @@ export const generateInvoiceHTML = ({
                       <td style="text-align:left;">Total</td>
                       <td>${totalQty}</td>
                       <td></td>
+                      ${isMrpEnabled ? `<td></td>` : ''}
                       <td></td>
                       <td class="discount">&#8377;${totalDiscount.toFixed(
                         2,
@@ -789,6 +806,12 @@ export const generateInvoiceHTML = ({
       <div style="padding-left:10px; font-size:8px;">${storedata.settings.invoiceTerms}</div>
     </div>`
         : ''
+    }
+
+    ${
+      preview
+        ? ''
+        : `<div class="page-footer-text">Invoice generated using amdaani billing app</div>`
     }
   </body>
   </html>`;

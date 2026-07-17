@@ -1,4 +1,10 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, {
+  useState,
+  useMemo,
+  useEffect,
+  useCallback,
+  useRef,
+} from 'react';
 import { Icon } from 'react-native-paper';
 import {
   View,
@@ -36,13 +42,20 @@ const ProfitLossReport = () => {
   const { width } = useWindowDimensions();
   const compact = width < 380;
 
-  const [records, setRecords] = useState([]);
+  // ── State ─────────────────────────────────────────────────────────────────
+  const [records, setRecords] = useState([]); // only the "revealed" slice feeds FlatList
   const [loading, setLoading] = useState(false);
   const [startDate, setStartDate] = useState(null);
   const [endDate, setEndDate] = useState(null);
   const [pickerMode, setPickerMode] = useState(null);
   const [dialogVisible, setDialogVisible] = useState(false);
   const [lastSavedPath, setLastSavedPath] = useState(null);
+
+  // ── Chunked-loading refs/state (same pattern as SalesReport) ───────────────
+  const allRecordsRef = useRef([]); // full dataset lives here, doesn't trigger re-render
+  const cursorRef = useRef(0);
+  const CHUNK_SIZE = 25;
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const { authState } = useAuth();
   const store = authState?.user?.store || authState?.store || null;
@@ -80,128 +93,27 @@ const ProfitLossReport = () => {
     return `${s} - ${e}`;
   }, [startDate, endDate]);
 
-  const fetchRecords = async () => {
-    try {
-      setLoading(true);
-      const res = await api.get('/invoice/profit-loss');
-      let rows = res?.data?.invoices || [];
+  // ── Chunk helpers (same pattern as SalesReport) ─────────────────────────────
+  const loadNextChunk = useCallback(() => {
+    const start = cursorRef.current;
+    const end = start + CHUNK_SIZE;
+    const nextSlice = allRecordsRef.current.slice(start, end);
+    if (nextSlice.length === 0) return;
 
-      console.log('Profit-Loss API response:', rows);
+    setRecords(prev => [...prev, ...nextSlice]);
+    cursorRef.current = end;
+  }, []);
 
-      console.log('Fetched profit-loss records:', res);
-      console.log(res);
-      if (startDate && endDate) {
-        const sDate = new Date(startDate);
-        sDate.setHours(0, 0, 0, 0);
-        const eDate = new Date(endDate);
-        eDate.setHours(23, 59, 59, 999);
-        rows = rows.filter(rec => {
-          const recDate = new Date(rec.invoiceDate);
-          return recDate >= sDate && recDate <= eDate;
-        });
-      }
-      setRecords(rows);
-    } catch (e) {
-      console.error('Profit Loss report fetch error:', e?.message);
-      Alert.alert('Error', 'Failed to fetch profit-loss report data.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const handleEndReached = useCallback(() => {
+    if (loadingMore) return;
+    if (cursorRef.current >= allRecordsRef.current.length) return;
 
-  useEffect(() => {
-    if (startDate && endDate) {
-      fetchRecords();
-    }
-  }, [startDate, endDate]);
-
-  useEffect(() => {
-    const today = new Date();
-    if (dashboardFlag) {
-      const currentYear = today.getFullYear();
-      const currentMonth = today.getMonth() + 1;
-      const fyStart =
-        currentMonth >= 4
-          ? new Date(currentYear, 3, 1)
-          : new Date(currentYear - 1, 3, 1);
-      setStartDate(fyStart);
-      setEndDate(today);
-    } else if (dashboardWeeklyFlag) {
-      const weekStart = new Date(today);
-      const dayOfWeek = weekStart.getDay();
-      weekStart.setDate(weekStart.getDate() - dayOfWeek);
-      setStartDate(weekStart);
-      setEndDate(today);
-    } else if (dashboardMonthlyFlag) {
-      const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
-      setStartDate(monthStart);
-      setEndDate(today);
-    } else if (dashboardTodayFlag) {
-      setStartDate(today);
-      setEndDate(today);
-    }
-  }, [
-    dashboardFlag,
-    dashboardWeeklyFlag,
-    dashboardMonthlyFlag,
-    dashboardTodayFlag,
-  ]);
-
-  const applyThisYear = () => {
-    const today = new Date();
-    const currentYear = today.getFullYear();
-    const currentMonth = today.getMonth() + 1;
-    const fyStart =
-      currentMonth >= 4
-        ? new Date(currentYear, 3, 1)
-        : new Date(currentYear - 1, 3, 1);
-    setStartDate(fyStart);
-    setEndDate(today);
-  };
-
-  const applyThisMonth = () => {
-    const today = new Date();
-    const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
-    setStartDate(monthStart);
-    setEndDate(today);
-  };
-
-  const applyPreviousMonth = () => {
-    const today = new Date();
-    const prevMonthStart = new Date(
-      today.getFullYear(),
-      today.getMonth() - 1,
-      1,
-    );
-    const prevMonthEnd = new Date(today.getFullYear(), today.getMonth(), 0);
-    setStartDate(prevMonthStart);
-    setEndDate(prevMonthEnd);
-  };
-
-  const totals = useMemo(() => {
-    const toNum = v => Number(v || 0);
-    return {
-      count: records.length,
-      totalSales: records.reduce((sum, rec) => sum + toNum(rec.totalSales), 0),
-      profitLoss: records.reduce((sum, rec) => sum + toNum(rec.profitLoss), 0),
-    };
-  }, [records]);
-
-  const ensureAndroidDownloadPermission = async () => {
-    if (Platform.OS !== 'android') return true;
-    if (Platform.Version < 29) {
-      const granted = await PermissionsAndroid.request(
-        PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
-        {
-          title: 'Storage Permission',
-          message: 'Allow saving reports to Downloads folder',
-          buttonPositive: 'OK',
-        },
-      );
-      return granted === PermissionsAndroid.RESULTS.GRANTED;
-    }
-    return true;
-  };
+    setLoadingMore(true);
+    setTimeout(() => {
+      loadNextChunk();
+      setLoadingMore(false);
+    }, 0);
+  }, [loadNextChunk, loadingMore]);
 
   const APP_LOGO_B64 = `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 576 576" version="1.1" viewBox="0 0 576 576" width="36" height="36">
 <path d="M0 0 C-35 19.38 -35 19.38 -35 14.76 -35 10 C-30 12 -30 12 -27.5 13.625 C-24.61462544 15.21195601 -23.24593239 15.31774941 -20 15 C-17.88168766 13.90890414 -17.88168766 13.90890414 -16 12.3125 C-15.31292969 11.76464844 -14.62585938 11.21679688 -13.91796875 10.65234375 C-11.48290544 8.55451935 -9.2415019 6.30208304 -7 4 C-2.35135135 0 -2.35135135 0 0 0 Z " fill="#FAF8F6" transform="translate(393,280)"/>
@@ -340,11 +252,145 @@ const ProfitLossReport = () => {
     `<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 576 576" version="1.1" viewBox="0 0 576 576"><style type="text/css">.st0{fill:#66BE69;} .st1{fill:#FCD306;} .st2{fill:#3BC5F3;} .st3{fill:#EF364D;}</style><g><path class="st0" d="m45.6 533.1v-496.3c0-17 18.3-27.6 33.1-19.2l440.1 251.3c15.1 8.6 15 30.4-0.1 38.9l-437 246.4c-16.2 9.1-36.1-2.6-36.1-21.1z"/><path class="st1" d="m518.8 268.9-119.2-68.1-346.8 349.5c7.3 7.1 18.8 9.5 28.9 3.9l437-246.4c15.1-8.6 15.2-30.3 0.1-38.9z"/><path class="st2" d="M52.3,21c-4.1,3.9-6.7,9.4-6.7,15.9v496.3c0,18.5,19.9,30.1,36,21l316.3-178.3L52.3,21z"/><path class="st3" d="m312.7 288.3-259 262.9c7.3 6.5 18.3 8.5 28 3l318.3-179.4-87.3-86.5z"/></g></svg>`,
   )}`;
 
+  const fetchRecords = async () => {
+    try {
+      setLoading(true);
+      const res = await api.get('/invoice/profit-loss');
+      let rows = res?.data?.invoices || [];
+
+      if (startDate && endDate) {
+        const sDate = new Date(startDate);
+        sDate.setHours(0, 0, 0, 0);
+        const eDate = new Date(endDate);
+        eDate.setHours(23, 59, 59, 999);
+        rows = rows.filter(rec => {
+          const recDate = new Date(rec.invoiceDate);
+          return recDate >= sDate && recDate <= eDate;
+        });
+      }
+
+      // Sort once up-front (latest first) so chunking + exports stay consistent
+      rows = [...rows].sort(
+        (a, b) => new Date(b.invoiceDate) - new Date(a.invoiceDate),
+      );
+
+      allRecordsRef.current = rows; // keep full list out of state
+      cursorRef.current = 0;
+      setRecords([]); // reset visible slice
+      loadNextChunk(); // reveal first batch
+    } catch (e) {
+      console.error('Profit Loss report fetch error:', e?.message);
+      Alert.alert('Error', 'Failed to fetch profit-loss report data.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (startDate && endDate) {
+      fetchRecords();
+    }
+  }, [startDate, endDate]);
+
+  useEffect(() => {
+    const today = new Date();
+    if (dashboardFlag) {
+      const currentYear = today.getFullYear();
+      const currentMonth = today.getMonth() + 1;
+      const fyStart =
+        currentMonth >= 4
+          ? new Date(currentYear, 3, 1)
+          : new Date(currentYear - 1, 3, 1);
+      setStartDate(fyStart);
+      setEndDate(today);
+    } else if (dashboardWeeklyFlag) {
+      const weekStart = new Date(today);
+      const dayOfWeek = weekStart.getDay();
+      weekStart.setDate(weekStart.getDate() - dayOfWeek);
+      setStartDate(weekStart);
+      setEndDate(today);
+    } else if (dashboardMonthlyFlag) {
+      const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+      setStartDate(monthStart);
+      setEndDate(today);
+    } else if (dashboardTodayFlag) {
+      setStartDate(today);
+      setEndDate(today);
+    }
+  }, [
+    dashboardFlag,
+    dashboardWeeklyFlag,
+    dashboardMonthlyFlag,
+    dashboardTodayFlag,
+  ]);
+
+  const applyThisYear = () => {
+    const today = new Date();
+    const currentYear = today.getFullYear();
+    const currentMonth = today.getMonth() + 1;
+    const fyStart =
+      currentMonth >= 4
+        ? new Date(currentYear, 3, 1)
+        : new Date(currentYear - 1, 3, 1);
+    setStartDate(fyStart);
+    setEndDate(today);
+  };
+
+  const applyThisMonth = () => {
+    const today = new Date();
+    const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+    setStartDate(monthStart);
+    setEndDate(today);
+  };
+
+  const applyPreviousMonth = () => {
+    const today = new Date();
+    const prevMonthStart = new Date(
+      today.getFullYear(),
+      today.getMonth() - 1,
+      1,
+    );
+    const prevMonthEnd = new Date(today.getFullYear(), today.getMonth(), 0);
+    setStartDate(prevMonthStart);
+    setEndDate(prevMonthEnd);
+  };
+
+  // Totals are always computed over the FULL fetched dataset (allRecordsRef),
+  // not just the chunk currently rendered in the FlatList. The `records`
+  // dependency just makes this re-run as each chunk streams in.
+  const totals = useMemo(() => {
+    const toNum = v => Number(v || 0);
+    const all = allRecordsRef.current;
+    return {
+      count: all.length,
+      totalSales: all.reduce((sum, rec) => sum + toNum(rec.totalSales), 0),
+      profitLoss: all.reduce((sum, rec) => sum + toNum(rec.profitLoss), 0),
+    };
+  }, [records]);
+
+  const ensureAndroidDownloadPermission = async () => {
+    if (Platform.OS !== 'android') return true;
+    if (Platform.Version < 29) {
+      const granted = await PermissionsAndroid.request(
+        PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
+        {
+          title: 'Storage Permission',
+          message: 'Allow saving reports to Downloads folder',
+          buttonPositive: 'OK',
+        },
+      );
+      return granted === PermissionsAndroid.RESULTS.GRANTED;
+    }
+    return true;
+  };
+
   const buildHTML = () => {
     const currency = n => `₹${Number(n || 0).toFixed(2)}`;
     const safe = v =>
       v === undefined || v === null || v === '' ? '-' : String(v);
-    const sorted = [...records].sort(
+
+    // Exports always use the FULL fetched dataset, not just the visible chunk
+    const sorted = [...allRecordsRef.current].sort(
       (a, b) => new Date(a.invoiceDate) - new Date(b.invoiceDate),
     );
 
@@ -582,7 +628,7 @@ const ProfitLossReport = () => {
   };
 
   const exportPDF = async () => {
-    if (!records.length) {
+    if (!allRecordsRef.current.length) {
       Alert.alert('No Data', 'Generate a report first.');
       return;
     }
@@ -631,7 +677,7 @@ const ProfitLossReport = () => {
   };
 
   const exportExcel = async () => {
-    if (!records.length) {
+    if (!allRecordsRef.current.length) {
       Alert.alert('No Data', 'No records to export.');
       return;
     }
@@ -640,7 +686,8 @@ const ProfitLossReport = () => {
     if (!storageOk || !downloadsOk) return;
 
     try {
-      const sorted = [...records].sort(
+      // Exports always use the FULL fetched dataset, not just the visible chunk
+      const sorted = [...allRecordsRef.current].sort(
         (a, b) => new Date(a.invoiceDate) - new Date(b.invoiceDate),
       );
       const data = sorted.map(rec => ({
@@ -693,133 +740,136 @@ const ProfitLossReport = () => {
     }
   };
 
-  const renderItem = ({ item }) => {
-    const date = item.invoiceDate
-      ? new Date(item.invoiceDate).toLocaleDateString()
-      : '-';
+  const renderItem = useCallback(
+    ({ item }) => {
+      const date = item.invoiceDate
+        ? new Date(item.invoiceDate).toLocaleDateString()
+        : '-';
 
-    const isLoss = Number(item.profitLoss || 0) < 0;
+      const isLoss = Number(item.profitLoss || 0) < 0;
 
-    return (
-      <Card
-        mode="outlined"
-        style={styles.card}
-        contentStyle={{
-          paddingHorizontal: 16,
-          paddingTop: 12,
-          paddingBottom: 12,
-        }}
-      >
-        {/* Header: Invoice number + Amount */}
-        <View style={styles.cardHeader}>
-          <View style={{ flex: 1 }}>
-            <Text variant="titleMedium" numberOfLines={1}>
-              {item.invoiceNumber || '-'}
-            </Text>
-            <Text variant="labelSmall" style={styles.muted} numberOfLines={1}>
-              {item.customerDescription || '-'}
-            </Text>
-          </View>
-          <Text variant="titleMedium">
-            ₹{Number(item.totalSales || 0).toFixed(2)}
-          </Text>
-        </View>
-
-        {/* Meta: Date + Profit/Loss tag */}
-        <View style={styles.cardMeta}>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Icon
-              source="calendar"
-              size={12}
-              color={theme.colors.onSurfaceVariant}
-            />
-            <Text
-              variant="labelSmall"
-              style={{ marginLeft: 4, letterSpacing: 0.4 }}
-            >
-              {date}
-            </Text>
-          </View>
-          <View
-            style={[
-              styles.tag,
-              {
-                backgroundColor: isLoss
-                  ? theme.colors.errorContainer
-                  : '#dcfce7',
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.tagText,
-                { color: isLoss ? theme.colors.error : '#16a34a' },
-              ]}
-            >
-              {isLoss ? '▼ Loss' : '▲ Profit'}
-            </Text>
-          </View>
-        </View>
-
-        {/* Details row */}
-        <View style={styles.cardDetails}>
-          <View style={styles.detailCol}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Icon
-                source="currency-inr"
-                size={14}
-                color={theme.colors.onSurfaceVariant}
-              />
-              <Text variant="labelSmall">Invoice Amt</Text>
+      return (
+        <Card
+          mode="outlined"
+          style={styles.card}
+          contentStyle={{
+            paddingHorizontal: 16,
+            paddingTop: 12,
+            paddingBottom: 12,
+          }}
+        >
+          {/* Header: Invoice number + Amount */}
+          <View style={styles.cardHeader}>
+            <View style={{ flex: 1 }}>
+              <Text variant="titleMedium" numberOfLines={1}>
+                {item.invoiceNumber || '-'}
+              </Text>
+              <Text variant="labelSmall" style={styles.muted} numberOfLines={1}>
+                {item.customerDescription || '-'}
+              </Text>
             </View>
-            <Text variant="labelLarge">
+            <Text variant="titleMedium">
               ₹{Number(item.totalSales || 0).toFixed(2)}
             </Text>
           </View>
 
-          <View style={styles.detailCol}>
+          {/* Meta: Date + Profit/Loss tag */}
+          <View style={styles.cardMeta}>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <Icon
-                source="cash"
-                size={14}
+                source="calendar"
+                size={12}
                 color={theme.colors.onSurfaceVariant}
               />
-              <Text variant="labelSmall" style={{ marginLeft: 4 }}>
-                Purchase Amt
+              <Text
+                variant="labelSmall"
+                style={{ marginLeft: 4, letterSpacing: 0.4 }}
+              >
+                {date}
               </Text>
             </View>
-            <Text variant="labelLarge">
-              ₹{Number(item.totalPurchase || 0).toFixed(2)}
-            </Text>
-          </View>
-        </View>
-
-        <View style={[styles.cardDetails, { marginTop: 12 }]}>
-          <View style={styles.detailCol}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Icon
-                source={isLoss ? 'trending-down' : 'trending-up'}
-                size={14}
-                color={isLoss ? theme.colors.error : '#16a34a'}
-              />
-              <Text variant="labelSmall" style={{ marginLeft: 4 }}>
-                Profit/Loss
-              </Text>
-            </View>
-            <Text
-              variant="labelLarge"
-              style={{
-                fontWeight: '700',
-                color: isLoss ? theme.colors.error : '#16a34a',
-              }}
+            <View
+              style={[
+                styles.tag,
+                {
+                  backgroundColor: isLoss
+                    ? theme.colors.errorContainer
+                    : '#dcfce7',
+                },
+              ]}
             >
-              ₹{Number(item.profitLoss || 0).toFixed(2)}
-            </Text>
+              <Text
+                style={[
+                  styles.tagText,
+                  { color: isLoss ? theme.colors.error : '#16a34a' },
+                ]}
+              >
+                {isLoss ? '▼ Loss' : '▲ Profit'}
+              </Text>
+            </View>
           </View>
-        </View>
-      </Card>
-    );
-  };
+
+          {/* Details row */}
+          <View style={styles.cardDetails}>
+            <View style={styles.detailCol}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <Icon
+                  source="currency-inr"
+                  size={14}
+                  color={theme.colors.onSurfaceVariant}
+                />
+                <Text variant="labelSmall">Invoice Amt</Text>
+              </View>
+              <Text variant="labelLarge">
+                ₹{Number(item.totalSales || 0).toFixed(2)}
+              </Text>
+            </View>
+
+            <View style={styles.detailCol}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <Icon
+                  source="cash"
+                  size={14}
+                  color={theme.colors.onSurfaceVariant}
+                />
+                <Text variant="labelSmall" style={{ marginLeft: 4 }}>
+                  Purchase Amt
+                </Text>
+              </View>
+              <Text variant="labelLarge">
+                ₹{Number(item.totalPurchase || 0).toFixed(2)}
+              </Text>
+            </View>
+          </View>
+
+          <View style={[styles.cardDetails, { marginTop: 12 }]}>
+            <View style={styles.detailCol}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <Icon
+                  source={isLoss ? 'trending-down' : 'trending-up'}
+                  size={14}
+                  color={isLoss ? theme.colors.error : '#16a34a'}
+                />
+                <Text variant="labelSmall" style={{ marginLeft: 4 }}>
+                  Profit/Loss
+                </Text>
+              </View>
+              <Text
+                variant="labelLarge"
+                style={{
+                  fontWeight: '700',
+                  color: isLoss ? theme.colors.error : '#16a34a',
+                }}
+              >
+                ₹{Number(item.profitLoss || 0).toFixed(2)}
+              </Text>
+            </View>
+          </View>
+        </Card>
+      );
+    },
+    [theme.colors],
+  );
 
   return (
     <SafeAreaView
@@ -1009,6 +1059,17 @@ const ProfitLossReport = () => {
             }
             renderItem={renderItem}
             contentContainerStyle={styles.list}
+            onEndReached={handleEndReached}
+            onEndReachedThreshold={0.5}
+            ListFooterComponent={
+              loadingMore ? (
+                <ActivityIndicator style={{ marginVertical: 12 }} />
+              ) : null
+            }
+            initialNumToRender={15}
+            maxToRenderPerBatch={15}
+            windowSize={7}
+            removeClippedSubviews={true}
           />
         </>
       )}

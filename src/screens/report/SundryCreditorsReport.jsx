@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useRef } from 'react';
 import { format } from 'date-fns';
 import { Icon } from 'react-native-paper';
 import {
@@ -57,7 +57,7 @@ const SundryCreditorsReport = () => {
   const gstin = store?.gstNumber || store?.gstin || 'N/A';
 
   // ── State ─────────────────────────────────────────────────────────────────
-  const [vendors, setVendors] = useState([]); // raw API data array
+  const [vendors, setVendors] = useState([]); // only the "revealed" slice feeds FlatList
   const [loading, setLoading] = useState(false);
   const [startDate, setStartDate] = useState(null);
   const [endDate, setEndDate] = useState(null);
@@ -66,6 +66,12 @@ const SundryCreditorsReport = () => {
   const [lastSavedPath, setLastSavedPath] = useState(null);
   // Track which vendor cards are expanded
   const [expandedVendors, setExpandedVendors] = useState({});
+
+  // ── Chunked-loading refs/state (same pattern as SalesReport) ───────────────
+  const allVendorsRef = useRef([]); // full dataset lives here, doesn't trigger re-render
+  const cursorRef = useRef(0);
+  const CHUNK_SIZE = 25;
+  const [loadingMore, setLoadingMore] = useState(false);
 
   // ── Helpers ───────────────────────────────────────────────────────────────
   const formatDate = date => {
@@ -110,6 +116,35 @@ const SundryCreditorsReport = () => {
     setEndDate(new Date(today.getFullYear(), today.getMonth(), 0));
   };
 
+  // ── Chunk helpers (same pattern as SalesReport) ─────────────────────────────
+  const loadNextChunk = useCallback(() => {
+    const start = cursorRef.current;
+    const end = start + CHUNK_SIZE;
+    const nextSlice = allVendorsRef.current.slice(start, end);
+    if (nextSlice.length === 0) return;
+
+    setVendors(prev => [...prev, ...nextSlice]);
+    setExpandedVendors(prev => {
+      const next = { ...prev };
+      nextSlice.forEach(v => {
+        next[v._id] = true;
+      });
+      return next;
+    });
+    cursorRef.current = end;
+  }, []);
+
+  const handleEndReached = useCallback(() => {
+    if (loadingMore) return;
+    if (cursorRef.current >= allVendorsRef.current.length) return;
+
+    setLoadingMore(true);
+    setTimeout(() => {
+      loadNextChunk();
+      setLoadingMore(false);
+    }, 0);
+  }, [loadNextChunk, loadingMore]);
+
   // ── Fetch ─────────────────────────────────────────────────────────────────
   const fetchReport = async () => {
     try {
@@ -128,12 +163,13 @@ const SundryCreditorsReport = () => {
 
       const res = await api.get(url);
       if (res?.success) {
-        setVendors(res.data || []);
-        const expanded = {};
-        (res.data || []).forEach(v => {
-          expanded[v._id] = true;
-        });
-        setExpandedVendors(expanded);
+        const rows = res.data || [];
+
+        allVendorsRef.current = rows; // keep full list out of state
+        cursorRef.current = 0;
+        setVendors([]); // reset visible slice
+        setExpandedVendors({});
+        loadNextChunk(); // reveal first batch
       } else {
         Alert.alert('Error', res?.message || 'Failed to fetch report.');
       }
@@ -143,43 +179,6 @@ const SundryCreditorsReport = () => {
     } finally {
       setLoading(false);
     }
-  };
-
-  // ── Summary totals across all vendors ────────────────────────────────────
-  const totals = useMemo(() => {
-    return vendors.reduce(
-      (acc, v) => ({
-        vendorCount: acc.vendorCount + 1,
-        invoiceCount: acc.invoiceCount + (v.totalInvoices || 0),
-        totalPurchase: acc.totalPurchase + Number(v.totalPurchaseAmount || 0),
-        totalPaid: acc.totalPaid + Number(v.totalPaidAmount || 0),
-        totalDue: acc.totalDue + Number(v.totalDueAmount || 0),
-      }),
-      {
-        vendorCount: 0,
-        invoiceCount: 0,
-        totalPurchase: 0,
-        totalPaid: 0,
-        totalDue: 0,
-      },
-    );
-  }, [vendors]);
-
-  // ── Android permission ────────────────────────────────────────────────────
-  const ensureAndroidDownloadPermission = async () => {
-    if (Platform.OS !== 'android') return true;
-    if (Platform.Version < 29) {
-      const granted = await PermissionsAndroid.request(
-        PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
-        {
-          title: 'Storage Permission',
-          message: 'Allow saving reports',
-          buttonPositive: 'OK',
-        },
-      );
-      return granted === PermissionsAndroid.RESULTS.GRANTED;
-    }
-    return true;
   };
 
   const APP_LOGO_B64 = `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 576 576" version="1.1" viewBox="0 0 576 576" width="36" height="36">
@@ -319,12 +318,53 @@ const SundryCreditorsReport = () => {
     `<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 576 576" version="1.1" viewBox="0 0 576 576"><style type="text/css">.st0{fill:#66BE69;} .st1{fill:#FCD306;} .st2{fill:#3BC5F3;} .st3{fill:#EF364D;}</style><g><path class="st0" d="m45.6 533.1v-496.3c0-17 18.3-27.6 33.1-19.2l440.1 251.3c15.1 8.6 15 30.4-0.1 38.9l-437 246.4c-16.2 9.1-36.1-2.6-36.1-21.1z"/><path class="st1" d="m518.8 268.9-119.2-68.1-346.8 349.5c7.3 7.1 18.8 9.5 28.9 3.9l437-246.4c15.1-8.6 15.2-30.3 0.1-38.9z"/><path class="st2" d="M52.3,21c-4.1,3.9-6.7,9.4-6.7,15.9v496.3c0,18.5,19.9,30.1,36,21l316.3-178.3L52.3,21z"/><path class="st3" d="m312.7 288.3-259 262.9c7.3 6.5 18.3 8.5 28 3l318.3-179.4-87.3-86.5z"/></g></svg>`,
   )}`;
 
+  // ── Summary totals across ALL vendors (full ref dataset, not just visible chunk) ──
+  const totals = useMemo(() => {
+    const all = allVendorsRef.current;
+    return all.reduce(
+      (acc, v) => ({
+        vendorCount: acc.vendorCount + 1,
+        invoiceCount: acc.invoiceCount + (v.totalInvoices || 0),
+        totalPurchase: acc.totalPurchase + Number(v.totalPurchaseAmount || 0),
+        totalPaid: acc.totalPaid + Number(v.totalPaidAmount || 0),
+        totalDue: acc.totalDue + Number(v.totalDueAmount || 0),
+      }),
+      {
+        vendorCount: 0,
+        invoiceCount: 0,
+        totalPurchase: 0,
+        totalPaid: 0,
+        totalDue: 0,
+      },
+    );
+  }, [vendors]);
+
+  // ── Android permission ────────────────────────────────────────────────────
+  const ensureAndroidDownloadPermission = async () => {
+    if (Platform.OS !== 'android') return true;
+    if (Platform.Version < 29) {
+      const granted = await PermissionsAndroid.request(
+        PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
+        {
+          title: 'Storage Permission',
+          message: 'Allow saving reports',
+          buttonPositive: 'OK',
+        },
+      );
+      return granted === PermissionsAndroid.RESULTS.GRANTED;
+    }
+    return true;
+  };
+
   // ── PDF HTML builder ──────────────────────────────────────────────────────
   const buildHTML = () => {
     const safe = v =>
       v === undefined || v === null || v === '' ? '-' : String(v);
 
-    const vendorBlocks = vendors
+    // Exports always use the FULL fetched dataset, not just the visible chunk
+    const allVendors = allVendorsRef.current;
+
+    const vendorBlocks = allVendors
       .map(vendor => {
         const invoiceRows = (vendor.invoices || [])
           .sort((a, b) => new Date(a.date) - new Date(b.date))
@@ -511,7 +551,7 @@ const SundryCreditorsReport = () => {
 
   // ── Export PDF ────────────────────────────────────────────────────────────
   const exportPDF = async () => {
-    if (!vendors.length) {
+    if (!allVendorsRef.current.length) {
       Alert.alert('No Data', 'Generate a report first.');
       return;
     }
@@ -555,7 +595,7 @@ const SundryCreditorsReport = () => {
 
   // ── Export Excel ──────────────────────────────────────────────────────────
   const exportExcel = async () => {
-    if (!vendors.length) {
+    if (!allVendorsRef.current.length) {
       Alert.alert('No Data', 'No records to export.');
       return;
     }
@@ -564,10 +604,13 @@ const SundryCreditorsReport = () => {
     if (!storageOk || !dlOk) return;
 
     try {
+      // Exports always use the FULL fetched dataset, not just the visible chunk
+      const allVendors = allVendorsRef.current;
+
       const wb = XLSX.utils.book_new();
 
       // Sheet 1: Summary
-      const summaryData = vendors.map(v => ({
+      const summaryData = allVendors.map(v => ({
         'Vendor Name': v.vendorName || '-',
         Mobile: v.vendorMobile || '-',
         'GST Number': v.vendorGstNumber || '-',
@@ -584,7 +627,7 @@ const SundryCreditorsReport = () => {
 
       // Sheet 2: All invoices (flat, with vendor name per row)
       const invoiceRows = [];
-      vendors.forEach(v => {
+      allVendors.forEach(v => {
         (v.invoices || [])
           .sort((a, b) => new Date(a.date) - new Date(b.date))
           .forEach(inv => {
@@ -1187,6 +1230,17 @@ const SundryCreditorsReport = () => {
             keyExtractor={item => item._id}
             renderItem={renderVendorCard}
             contentContainerStyle={styles.list}
+            onEndReached={handleEndReached}
+            onEndReachedThreshold={0.5}
+            ListFooterComponent={
+              loadingMore ? (
+                <ActivityIndicator style={{ marginVertical: 12 }} />
+              ) : null
+            }
+            initialNumToRender={15}
+            maxToRenderPerBatch={15}
+            windowSize={7}
+            removeClippedSubviews={true}
           />
         </>
       )}

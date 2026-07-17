@@ -1,4 +1,10 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, {
+  useState,
+  useMemo,
+  useEffect,
+  useCallback,
+  useRef,
+} from 'react';
 import { format } from 'date-fns';
 import { Icon } from 'react-native-paper';
 import {
@@ -19,6 +25,9 @@ import {
   Portal,
   Dialog,
   IconButton,
+  SegmentedButtons,
+  Chip,
+  TextInput,
 } from 'react-native-paper';
 import DateTimePickerModal from 'react-native-modal-datetime-picker';
 import RNHTMLtoPDF from 'react-native-html-to-pdf';
@@ -41,20 +50,49 @@ const PurchaseReport = () => {
   const { width } = useWindowDimensions();
   const compact = width < 380;
 
-  const [purchases, setPurchases] = useState([]);
+  // ── State ─────────────────────────────────────────────────────────────────
+  const [purchases, setPurchases] = useState([]); // only the "revealed" slice feeds FlatList
   const [loading, setLoading] = useState(false);
 
   const [startDate, setStartDate] = useState(null);
   const [endDate, setEndDate] = useState(null);
   const [pickerMode, setPickerMode] = useState(null);
 
+  // ✅ Quick "range" filter (today / yesterday / thisWeek). When set, the
+  // fetch uses `?range=<value>` instead of building startDate/endDate params.
+  // startDate/endDate are still set alongside it purely for the UI label.
+  const [activeRange, setActiveRange] = useState(null);
+
+  // ✅ Dropdown filters — Payment Mode / Payment Status / Purchase Status
+  const [paymentMethod, setPaymentMethod] = useState(null); // 'cash' | 'upi' | null (All)
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState(null); // 'paid' | 'unpaid' | 'partial' | null (All)
+  const [purchaseStatus, setPurchaseStatus] = useState(null); // 'active' | 'cancelled' | null (All)
+  // Key of the dropdown currently open ('paymentMethod' | 'paymentStatus' | 'purchaseStatus' | null).
+  // A single shared Dialog renders whichever one is active — Dialog is portal-rendered
+  // centered on screen, so (unlike an anchored Menu) it always shows up reliably.
+  const [activeDropdown, setActiveDropdown] = useState(null);
+
   const [dialogVisible, setDialogVisible] = useState(false);
   const [lastSavedPath, setLastSavedPath] = useState(null);
   const navigation = useNavigation();
 
+  // ✅ Invoice/Vendor/Mobile search with debounced suggestions
+  const [searchText, setSearchText] = useState(''); // raw input, drives suggestions
+  const [invoiceSearch, setInvoiceSearch] = useState(''); // committed value sent to report API
+  const [suggestions, setSuggestions] = useState([]);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const debounceTimerRef = useRef(null);
+
   const { authState } = useAuth();
   const store = authState?.user?.store || authState?.store || null;
   const route = useRoute();
+
+  // ── Chunked-loading refs/state (same pattern as SalesReport) ───────────────
+  const allPurchasesRef = useRef([]); // full dataset lives here, doesn't trigger re-render
+  const cursorRef = useRef(0);
+  const CHUNK_SIZE = 25;
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const dashboardFlag = route?.params?.dashboardFlag || false;
   const dashboardWeeklyFlag = route?.params?.dashboardWeeklyFlag || false;
@@ -75,8 +113,27 @@ const PurchaseReport = () => {
   const contactNo = store?.contactNo || store?.contactNumber || 'N/A';
   const gstin = store?.gstNumber || store?.gstin || 'N/A';
 
-  // ─── SVG Assets ───────────────────────────────────────────────────────────
-  // ─── SVG Assets as Base64 Data URIs ───────────────────────────────────────
+  const fetchDefaultSuggestions = async () => {
+    try {
+      setSuggestionsLoading(true);
+      const res = await api.get('/purchase/report/suggestions'); // no `q` → backend returns defaults
+      const list = res?.data?.data ?? res?.data ?? [];
+      setSuggestions(Array.isArray(list) ? list : []);
+    } catch (e) {
+      console.error('Default suggestion fetch error:', e?.message);
+      setSuggestions([]);
+    } finally {
+      setSuggestionsLoading(false);
+    }
+  };
+
+  const handleSearchFocus = () => {
+    setShowSuggestions(true);
+    if (!searchText.trim()) {
+      fetchDefaultSuggestions();
+    }
+  };
+
   const APP_LOGO_B64 = `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 576 576" version="1.1" viewBox="0 0 576 576" width="36" height="36">
 <path d="M0 0 C-35 19.38 -35 19.38 -35 14.76 -35 10 C-30 12 -30 12 -27.5 13.625 C-24.61462544 15.21195601 -23.24593239 15.31774941 -20 15 C-17.88168766 13.90890414 -17.88168766 13.90890414 -16 12.3125 C-15.31292969 11.76464844 -14.62585938 11.21679688 -13.91796875 10.65234375 C-11.48290544 8.55451935 -9.2415019 6.30208304 -7 4 C-2.35135135 0 -2.35135135 0 0 0 Z " fill="#FAF8F6" transform="translate(393,280)"/>
 <path d="M0 0 C4.37412918 0.39764811 7.65021811 1.10464673 11 4 C11.77626545 7.00787264 11.68257145 9.98194899 11.64697266 13.07373047 C11.65573425 14.00247986 11.66449585 14.93122925 11.67352295 15.88812256 C11.69556803 18.96494986 11.68094346 22.04034502 11.6640625 25.1171875 C11.66742973 27.25326819 11.67228157 29.38934702 11.67855835 31.52542114 C11.6859371 36.00622771 11.67519373 40.4865364 11.65185547 44.96728516 C11.623402 50.71000867 11.63974423 56.45156215 11.66971779 62.19424248 C11.68779286 66.60723673 11.68203107 71.01995406 11.66907883 75.4329567 C11.66574363 77.55005151 11.66983586 79.66717147 11.68147659 81.78423691 C11.69418451 84.74599416 11.6748068 87.70586371 11.64697266 90.66748047 C11.65709381 91.54246185 11.66721497 92.41744324 11.67764282 93.31893921 C11.60080499 97.73491927 11.44630564 99.44876319 8.57479858 102.99539185 C4.4033526 106.24306904 4.4033526 106.24306904 2.5 107.5 C-0.69152257 109.70367035 -3.28945188 112.21812166 -6 115 C-8.94949375 117.94949375 -10.09297764 118.98288637 -14.3125 119.0625 C-22.9488475 116.57406089 -22.9488475 116.57406089 -26 113 C-27.1761336 108.0066243 -26.97402592 103.05284587 -26.859375 97.9609375 C-26.85673543 96.47311569 -26.85820052 94.98528144 -26.86358643 93.49746704 C-26.86935704 89.58854394 -26.8309461 85.68143507 -26.77972412 81.77288818 C-26.7020988 75.51074012 -26.67826355 69.24871103 -26.6798172 62.98613358 C-26.67196698 60.79906191 -26.63711189 58.61358676 -26.59954834 56.42684937 C-26.59247282 55.08844445 -26.58626139 53.75003459 -26.58105469 52.41162109 C-26.5658075 51.24311615 -26.5505603 50.07461121 -26.53485107 48.87069702 C-26.7047424 45.88394939 -26.7047424 45.88394939 -28.99102783 44.26724243 C-29.65398865 43.84905243 -30.31694946 43.43086243 -31 43 C-31.85036048 38.9371666 -30.89753167 36.40656727 -28.875 32.9375 C-25.65599113 28.15471125 -21.78581457 25.19054305 -17 22 C-16.01 22 -15.02 22 -14 22 C-14.07734375 21.26265625 -14.1546875 20.5253125 -14.234375 19.765625 C-13.93168605 16.19389544 -12.80891316 15.19684397 -10.25 12.75 C-9.55390625 12.06421875 -8.8578125 11.3784375 -8.140625 10.671875 C-6.00865856 9.00676253 -4.6417269 8.4045888 -2 8 C-1.855625 6.865625 -1.71125 5.73125 -1.5625 4.5625 C-1 1 -1 1 0 0 Z " fill="#199B9D" transform="translate(384,177)"/>
@@ -214,6 +271,67 @@ const PurchaseReport = () => {
     `<svg xmlns="http://www.w3.org/2000/svg" enable-background="new 0 0 576 576" version="1.1" viewBox="0 0 576 576"><style type="text/css">.st0{fill:#66BE69;} .st1{fill:#FCD306;} .st2{fill:#3BC5F3;} .st3{fill:#EF364D;}</style><g><path class="st0" d="m45.6 533.1v-496.3c0-17 18.3-27.6 33.1-19.2l440.1 251.3c15.1 8.6 15 30.4-0.1 38.9l-437 246.4c-16.2 9.1-36.1-2.6-36.1-21.1z"/><path class="st1" d="m518.8 268.9-119.2-68.1-346.8 349.5c7.3 7.1 18.8 9.5 28.9 3.9l437-246.4c15.1-8.6 15.2-30.3 0.1-38.9z"/><path class="st2" d="M52.3,21c-4.1,3.9-6.7,9.4-6.7,15.9v496.3c0,18.5,19.9,30.1,36,21l316.3-178.3L52.3,21z"/><path class="st3" d="m312.7 288.3-259 262.9c7.3 6.5 18.3 8.5 28 3l318.3-179.4-87.3-86.5z"/></g></svg>`,
   )}`;
 
+  // ─── SVG Assets ───────────────────────────────────────────────────────────
+  // ─── SVG Assets as Base64 Data URIs ───────────────────────────────────────
+
+  const handleSearchChange = text => {
+    setSearchText(text);
+    setShowSuggestions(true);
+
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+
+    if (!text.trim()) {
+      fetchDefaultSuggestions(); // ✅ back to empty → show defaults again
+      return;
+    }
+
+    if (text.trim().length < 2) {
+      setSuggestions([]);
+      return;
+    }
+
+    debounceTimerRef.current = setTimeout(async () => {
+      try {
+        setSuggestionsLoading(true);
+        const res = await api.get(
+          `/purchase/report/suggestions?q=${encodeURIComponent(text.trim())}`,
+        );
+        const list = res?.data?.data ?? res?.data ?? [];
+        setSuggestions(Array.isArray(list) ? list : []);
+      } catch (e) {
+        console.error('Suggestion fetch error:', e?.message);
+        setSuggestions([]);
+      } finally {
+        setSuggestionsLoading(false);
+      }
+    }, 400);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    };
+  }, []);
+
+  const selectSuggestion = value => {
+    setSearchText(value);
+    setShowSuggestions(false);
+    setSuggestions([]);
+    setInvoiceSearch(value); // triggers fetchPurchases via the effect below
+  };
+
+  const submitSearch = () => {
+    setShowSuggestions(false);
+    setInvoiceSearch(searchText.trim());
+  };
+
+  const clearSearch = () => {
+    setSearchText('');
+    setInvoiceSearch('');
+    setSuggestions([]);
+    setShowSuggestions(false);
+  };
+
   const formatDate = date => {
     if (!date) return 'All';
     const day = String(date.getDate()).padStart(2, '0');
@@ -228,33 +346,145 @@ const PurchaseReport = () => {
     return `${s} - ${e}`;
   }, [startDate, endDate]);
 
+  // ── Labels for the three dropdown filters ───────────────────────────────
+  const paymentMethodLabel =
+    {
+      cash: 'Cash',
+      card: 'Card',
+      upi: 'UPI',
+      bank_transfer: 'Bank Transfer',
+      cheque: 'Cheque',
+    }[paymentMethod] || 'Payment Mode';
+  const paymentStatusLabel =
+    { paid: 'Paid', unpaid: 'Unpaid', partial: 'Partial' }[
+      paymentStatusFilter
+    ] || 'Payment Status';
+  const purchaseStatusLabel =
+    { active: 'Active', cancelled: 'Cancelled' }[purchaseStatus] ||
+    'Purchase Status';
+
+  // ── Config-driven dropdown filters ───────────────────────────────────────
+  // Each entry fully describes one dropdown: its current label, the options
+  // shown when it's opened, and the setter to call on select. Adding a new
+  // dropdown filter later just means pushing another entry here.
+  const dropdownFilters = [
+    {
+      key: 'paymentMethod',
+      title: 'Payment Mode',
+      label: paymentMethodLabel,
+      value: paymentMethod,
+      onSelect: setPaymentMethod,
+      options: [
+        { label: 'All', value: null },
+        { label: 'Cash', value: 'cash' },
+        { label: 'Card', value: 'card' },
+        { label: 'UPI', value: 'upi' },
+        { label: 'Bank Transfer', value: 'bank_transfer' },
+        { label: 'Cheque', value: 'cheque' },
+      ],
+    },
+    {
+      key: 'paymentStatus',
+      title: 'Payment Status',
+      label: paymentStatusLabel,
+      value: paymentStatusFilter,
+      onSelect: setPaymentStatusFilter,
+      options: [
+        { label: 'All', value: null },
+        { label: 'Paid', value: 'paid' },
+        { label: 'Unpaid', value: 'unpaid' },
+        { label: 'Partial', value: 'partial' },
+      ],
+    },
+    {
+      key: 'purchaseStatus',
+      title: 'Purchase Status',
+      label: purchaseStatusLabel,
+      value: purchaseStatus,
+      onSelect: setPurchaseStatus,
+      options: [
+        { label: 'All', value: null },
+        { label: 'Active', value: 'active' },
+        { label: 'Cancelled', value: 'cancelled' },
+      ],
+    },
+  ];
+
+  // Which config object the open Dialog should render (null if none open)
+  const activeDropdownConfig = dropdownFilters.find(
+    f => f.key === activeDropdown,
+  );
+
+  // ── Chunk helpers (same pattern as SalesReport) ─────────────────────────────
+  const loadNextChunk = useCallback(() => {
+    const start = cursorRef.current;
+    const end = start + CHUNK_SIZE;
+    const nextSlice = allPurchasesRef.current.slice(start, end);
+    if (nextSlice.length === 0) return;
+
+    setPurchases(prev => [...prev, ...nextSlice]);
+    cursorRef.current = end;
+  }, []);
+
+  const handleEndReached = useCallback(() => {
+    if (loadingMore) return;
+    if (cursorRef.current >= allPurchasesRef.current.length) return;
+
+    setLoadingMore(true);
+    setTimeout(() => {
+      loadNextChunk();
+      setLoadingMore(false);
+    }, 0);
+  }, [loadNextChunk, loadingMore]);
+
   // ─── Fetch ────────────────────────────────────────────────────────────────
   const fetchPurchases = async () => {
     try {
       setLoading(true);
-      const params = [];
-      if (startDate) {
-        const s = new Date(startDate);
-        s.setHours(0, 0, 0, 0);
-        params.push(`startDate=${s.getTime()}`); // ✅ plain number, no encoding issues
+
+      let query = '';
+      if (activeRange) {
+        // ✅ Quick filters hit the dedicated range endpoint
+        query = `?range=${activeRange}`;
+      } else {
+        const params = [];
+        if (startDate) {
+          const s = new Date(startDate);
+          s.setHours(0, 0, 0, 0);
+          params.push(`startDate=${s.getTime()}`); // ✅ plain number, no encoding issues
+        }
+        if (endDate) {
+          const e = new Date(endDate);
+          e.setHours(23, 59, 59, 999);
+          params.push(`endDate=${e.getTime()}`); // ✅ plain number, no encoding issues
+        }
+        query = params.length ? `?${params.join('&')}` : '';
       }
-      if (endDate) {
-        const e = new Date(endDate);
-        e.setHours(23, 59, 59, 999);
-        params.push(`endDate=${e.getTime()}`); // ✅ plain number, no encoding issues
+
+      // ✅ Extra dropdown filters — stack on top of range/date query
+      const extraParams = [];
+      if (paymentMethod) extraParams.push(`paymentMethod=${paymentMethod}`);
+      if (paymentStatusFilter)
+        extraParams.push(`paymentStatus=${paymentStatusFilter}`);
+      if (purchaseStatus) extraParams.push(`status=${purchaseStatus}`);
+      if (invoiceSearch)
+        extraParams.push(`invoiceSearch=${encodeURIComponent(invoiceSearch)}`);
+      if (extraParams.length) {
+        query += query
+          ? `&${extraParams.join('&')}`
+          : `?${extraParams.join('&')}`;
       }
-      const query = params.length ? `?${params.join('&')}` : '';
+
       const res = await api.get(`/purchase/report${query}`);
 
-      console.log('purchse res', res);
       // api utility may return axios response (res.data) or already-unwrapped ({ success, data })
-      console.log('res88', res);
       let rows = res?.data?.data ?? res?.data ?? [];
-      console.log('res', res);
       // ensure it's always an array
       if (!Array.isArray(rows)) rows = [];
-      // client-side date filter fallback (if API doesn't filter)
-      if (startDate && endDate) {
+
+      // client-side date filter fallback (only for explicit start/end selections,
+      // the range endpoints already return the correct window from the server)
+      if (!activeRange && startDate && endDate) {
         const sDate = new Date(startDate);
         sDate.setHours(0, 0, 0, 0);
         const eDate = new Date(endDate);
@@ -264,7 +494,17 @@ const PurchaseReport = () => {
           return d >= sDate && d <= eDate;
         });
       }
-      setPurchases(rows);
+
+      // Sort once up-front (latest first) so chunking + exports stay consistent
+      rows = [...rows].sort(
+        (a, b) =>
+          new Date(b.date || b.createdAt) - new Date(a.date || a.createdAt),
+      );
+
+      allPurchasesRef.current = rows; // keep full list out of state
+      cursorRef.current = 0;
+      setPurchases([]); // reset visible slice
+      loadNextChunk(); // reveal first batch
     } catch (e) {
       console.error('Purchase report fetch error:', e?.message);
       Alert.alert('Error', 'Failed to fetch purchase report data.');
@@ -273,14 +513,29 @@ const PurchaseReport = () => {
     }
   };
 
+  // Fetch whenever a date range is picked, OR — even with no date range —
+  // whenever any of the dropdown filters change, so Payment Mode / Payment
+  // Status / Purchase Status work on their own too.
   useEffect(() => {
-    if (startDate && endDate) fetchPurchases();
-  }, [startDate, endDate]);
+    const hasDateRange = startDate && endDate;
+    const hasDropdownFilter =
+      paymentMethod || paymentStatusFilter || purchaseStatus || invoiceSearch;
+    if (hasDateRange || hasDropdownFilter) fetchPurchases();
+  }, [
+    startDate,
+    endDate,
+    activeRange,
+    paymentMethod,
+    paymentStatusFilter,
+    purchaseStatus,
+    invoiceSearch,
+  ]);
 
   // ─── Dashboard flags ──────────────────────────────────────────────────────
   useEffect(() => {
     const today = new Date();
     if (dashboardFlag) {
+      setActiveRange(null);
       const currentMonth = today.getMonth() + 1;
       const fyStart =
         currentMonth >= 4
@@ -289,14 +544,17 @@ const PurchaseReport = () => {
       setStartDate(fyStart);
       setEndDate(today);
     } else if (dashboardWeeklyFlag) {
+      setActiveRange('thisWeek');
       const weekStart = new Date(today);
       weekStart.setDate(weekStart.getDate() - weekStart.getDay());
       setStartDate(weekStart);
       setEndDate(today);
     } else if (dashboardMonthlyFlag) {
+      setActiveRange(null);
       setStartDate(new Date(today.getFullYear(), today.getMonth(), 1));
       setEndDate(today);
     } else if (dashboardTodayFlag) {
+      setActiveRange('today');
       setStartDate(today);
       setEndDate(today);
     }
@@ -308,7 +566,32 @@ const PurchaseReport = () => {
   ]);
 
   // ─── Quick-range helpers ──────────────────────────────────────────────────
+  const applyToday = () => {
+    const today = new Date();
+    setActiveRange('today');
+    setStartDate(today);
+    setEndDate(today);
+  };
+
+  const applyYesterday = () => {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    setActiveRange('yesterday');
+    setStartDate(yesterday);
+    setEndDate(yesterday);
+  };
+
+  const applyThisWeek = () => {
+    const today = new Date();
+    const weekStart = new Date(today);
+    weekStart.setDate(weekStart.getDate() - weekStart.getDay());
+    setActiveRange('thisWeek');
+    setStartDate(weekStart);
+    setEndDate(today);
+  };
+
   const applyThisYear = () => {
+    setActiveRange(null);
     const today = new Date();
     const currentMonth = today.getMonth() + 1;
     const fyStart =
@@ -320,30 +603,34 @@ const PurchaseReport = () => {
   };
 
   const applyThisMonth = () => {
+    setActiveRange(null);
     const today = new Date();
     setStartDate(new Date(today.getFullYear(), today.getMonth(), 1));
     setEndDate(today);
   };
 
   const applyPreviousMonth = () => {
+    setActiveRange(null);
     const today = new Date();
     setStartDate(new Date(today.getFullYear(), today.getMonth() - 1, 1));
     setEndDate(new Date(today.getFullYear(), today.getMonth(), 0));
   };
 
-  // ─── Totals ───────────────────────────────────────────────────────────────
+  // ─── Totals (always over the FULL fetched dataset, not just the visible chunk) ──
+  // The `purchases` dependency just makes this re-run as each chunk streams in.
   const totals = useMemo(() => {
     const toNum = v => Number(v || 0);
+    const all = allPurchasesRef.current;
     return {
-      count: purchases.length,
-      subTotal: purchases.reduce(
+      count: all.length,
+      subTotal: all.reduce(
         (s, r) => s + toNum(r.taxableValue ?? r.subTotal),
         0,
       ),
-      gstTotal: purchases.reduce((s, r) => s + toNum(r.gstTotal), 0),
-      discountTotal: purchases.reduce((s, r) => s + toNum(r.discountTotal), 0),
-      grandTotal: purchases.reduce((s, r) => s + toNum(r.grandTotal), 0),
-      totalQty: purchases.reduce(
+      gstTotal: all.reduce((s, r) => s + toNum(r.gstTotal), 0),
+      discountTotal: all.reduce((s, r) => s + toNum(r.discountTotal), 0),
+      grandTotal: all.reduce((s, r) => s + toNum(r.grandTotal), 0),
+      totalQty: all.reduce(
         (s, r) =>
           s +
           (r.totalItemsQty != null
@@ -423,7 +710,8 @@ const PurchaseReport = () => {
   const buildHTML = () => {
     const currency = n => `₹${Number(n || 0).toFixed(2)}`;
 
-    const sorted = [...purchases].sort(
+    // Exports always use the FULL fetched dataset, not just the visible chunk
+    const sorted = [...allPurchasesRef.current].sort(
       (a, b) =>
         new Date(a.date || a.createdAt) - new Date(b.date || b.createdAt),
     );
@@ -625,7 +913,7 @@ const PurchaseReport = () => {
 
   // ─── Export PDF ───────────────────────────────────────────────────────────
   const exportPDF = async () => {
-    if (!purchases.length) {
+    if (!allPurchasesRef.current.length) {
       Alert.alert('No Data', 'Generate a report first.');
       return;
     }
@@ -679,13 +967,14 @@ const PurchaseReport = () => {
     const storageOk = await ensureStoragePermission();
     const downloadsOk = await ensureAndroidDownloadPermission();
     if (!storageOk || !downloadsOk) return;
-    if (!purchases.length) {
+    if (!allPurchasesRef.current.length) {
       Alert.alert('No Data', 'No records to export.');
       return;
     }
 
     try {
-      const sorted = [...purchases].sort(
+      // Exports always use the FULL fetched dataset, not just the visible chunk
+      const sorted = [...allPurchasesRef.current].sort(
         (a, b) =>
           new Date(a.date || a.createdAt) - new Date(b.date || b.createdAt),
       );
@@ -752,165 +1041,163 @@ const PurchaseReport = () => {
   };
 
   // ─── List item card ───────────────────────────────────────────────────────
-  const renderItem = ({ item, index }) => {
-    const billDate = item.date
-      ? format(new Date(item.date), 'dd MMM yyyy')
-      : '-';
+  const renderItem = useCallback(
+    ({ item }) => {
+      const billDate = item.date
+        ? format(new Date(item.date), 'dd MMM yyyy')
+        : '-';
 
-    const totalQty = (item.items || []).reduce(
-      (s, it) => s + Number(it.quantity || 0),
-      0,
-    );
+      const totalQty = (item.items || []).reduce(
+        (s, it) => s + Number(it.quantity || 0),
+        0,
+      );
 
-    const discountPct =
-      item.grandTotal > 0
-        ? ((Number(item.discountTotal || 0) / item.grandTotal) * 100).toFixed(1)
-        : '0.0';
+      return (
+        <Card
+          style={styles.card}
+          contentStyle={{
+            paddingHorizontal: 16,
+            paddingTop: 12,
+            paddingBottom: 12,
+          }}
+          mode="outlined"
+          onPress={() =>
+            navigation.navigate('PurchaseDetail', { purchaseId: item._id })
+          }
+        >
+          {/* Header: Supplier + Invoice Number */}
+          <View style={styles.cardHeader}>
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                {!item?.vendorName && (
+                  <Icon
+                    source="phone"
+                    size={16}
+                    color={theme.colors.onSurfaceVariant}
+                  />
+                )}
+                <Text
+                  variant="titleMedium"
+                  style={{ marginLeft: !item?.vendorName ? 4 : 0 }}
+                  numberOfLines={1}
+                >
+                  {item.vendorName?.trim() || item.vendorMobile || '-'}
+                </Text>
+              </View>
+              {item.vendorName?.trim() ? (
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    marginTop: 2,
+                  }}
+                >
+                  <Icon
+                    source="phone"
+                    size={14}
+                    color={theme.colors.onSurfaceVariant}
+                  />
+                  <Text variant="labelSmall" style={{ marginLeft: 4 }}>
+                    {item.vendorMobile}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+            <Text variant="titleSmall">
+              {'#'}
+              {item.invoiceNumber || item._id}
+            </Text>
+          </View>
 
-    return (
-      <Card
-        style={styles.card}
-        contentStyle={{
-          paddingHorizontal: 16,
-          paddingTop: 12,
-          paddingBottom: 12,
-        }}
-        mode="outlined"
-        onPress={() =>
-          navigation.navigate('PurchaseDetail', { purchaseId: item._id })
-        }
-      >
-        {/* Header: Supplier + Invoice Number */}
-        <View style={styles.cardHeader}>
-          <View style={{ flex: 1 }}>
+          {/* Date + SL tag */}
+          <View style={styles.cardMeta}>
+            <View
+              style={[
+                styles.tag,
+                { backgroundColor: theme.colors.secondaryContainer },
+              ]}
+            >
+              <Text style={[styles.tagText, { color: theme.colors.secondary }]}>
+                PURCHASE
+              </Text>
+            </View>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              {!item?.vendorName && (
+              <Icon
+                source="calendar"
+                size={12}
+                color={theme.colors.onSurfaceVariant}
+              />
+              <Text
+                variant="labelSmall"
+                style={{ marginLeft: 4, letterSpacing: 0.4 }}
+              >
+                {billDate}
+              </Text>
+            </View>
+          </View>
+
+          {/* Details row */}
+          <View style={styles.cardDetails}>
+            <View style={styles.detailCol}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <Icon
-                  source="phone"
+                  source="currency-inr"
                   size={16}
                   color={theme.colors.onSurfaceVariant}
                 />
-              )}
-              <Text
-                variant="titleMedium"
-                style={{ marginLeft: !item?.vendorName ? 4 : 0 }}
-                numberOfLines={1}
-              >
-                {item.vendorName?.trim() || item.vendorMobile || '-'}
+                <Text variant="labelLarge">Net Amt</Text>
+              </View>
+              <Text variant="labelLarge">
+                {Number(item.grandTotal || 0).toFixed(2)}
               </Text>
             </View>
-            {item.vendorName?.trim() ? (
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  marginTop: 2,
-                }}
-              >
+
+            <View style={styles.detailCol}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <Icon
-                  source="phone"
-                  size={14}
+                  source="package-variant"
+                  size={16}
                   color={theme.colors.onSurfaceVariant}
                 />
-                <Text variant="labelSmall" style={{ marginLeft: 4 }}>
-                  {item.vendorMobile}
+                <Text variant="labelLarge" style={{ marginLeft: 4 }}>
+                  Qty
                 </Text>
               </View>
-            ) : null}
-          </View>
-          <Text variant="titleSmall">
-            {'#'}
-            {item.invoiceNumber || item._id}
-          </Text>
-        </View>
-
-        {/* Date + SL tag */}
-        <View style={styles.cardMeta}>
-          <View
-            style={[
-              styles.tag,
-              { backgroundColor: theme.colors.secondaryContainer },
-            ]}
-          >
-            <Text style={[styles.tagText, { color: theme.colors.secondary }]}>
-              PURCHASE
-            </Text>
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Icon
-              source="calendar"
-              size={12}
-              color={theme.colors.onSurfaceVariant}
-            />
-            <Text
-              variant="labelSmall"
-              style={{ marginLeft: 4, letterSpacing: 0.4 }}
-            >
-              {billDate}
-            </Text>
-          </View>
-        </View>
-
-        {/* Details row */}
-        <View style={styles.cardDetails}>
-          <View style={styles.detailCol}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Icon
-                source="currency-inr"
-                size={16}
-                color={theme.colors.onSurfaceVariant}
-              />
-              <Text variant="labelLarge">Net Amt</Text>
+              <Text variant="labelLarge">{totalQty}</Text>
             </View>
-            <Text variant="labelLarge">
-              {Number(item.grandTotal || 0).toFixed(2)}
-            </Text>
-          </View>
 
-          <View style={styles.detailCol}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Icon
-                source="package-variant"
-                size={16}
-                color={theme.colors.onSurfaceVariant}
-              />
-              <Text variant="labelLarge" style={{ marginLeft: 4 }}>
-                Qty
+            <View style={styles.detailCol}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <Icon
+                  source="credit-card-outline"
+                  size={16}
+                  color={theme.colors.onSurfaceVariant}
+                />
+                <Text variant="labelLarge" style={{ marginLeft: 4 }}>
+                  Status
+                </Text>
+              </View>
+              <Text
+                variant="labelLarge"
+                style={{
+                  color:
+                    item.paymentStatus === 'paid'
+                      ? 'green'
+                      : item.paymentStatus === 'partial'
+                      ? theme.colors.tertiary ?? '#d97706'
+                      : theme.colors.error,
+                  textTransform: 'capitalize',
+                }}
+              >
+                {item.paymentStatus || '-'}
               </Text>
             </View>
-            <Text variant="labelLarge">{totalQty}</Text>
           </View>
-
-          <View style={styles.detailCol}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Icon
-                source="credit-card-outline"
-                size={16}
-                color={theme.colors.onSurfaceVariant}
-              />
-              <Text variant="labelLarge" style={{ marginLeft: 4 }}>
-                Status
-              </Text>
-            </View>
-            <Text
-              variant="labelLarge"
-              style={{
-                color:
-                  item.paymentStatus === 'paid'
-                    ? 'green'
-                    : item.paymentStatus === 'partial'
-                    ? theme.colors.tertiary ?? '#d97706'
-                    : theme.colors.error,
-                textTransform: 'capitalize',
-              }}
-            >
-              {item.paymentStatus || '-'}
-            </Text>
-          </View>
-        </View>
-      </Card>
-    );
-  };
+        </Card>
+      );
+    },
+    [theme.colors, navigation],
+  );
 
   // ─── Render ───────────────────────────────────────────────────────────────
   return (
@@ -942,11 +1229,82 @@ const PurchaseReport = () => {
 
       {/* ── Filters ── */}
       <View style={[styles.header, compact && { paddingHorizontal: 12 }]}>
+        <View style={{ position: 'relative', zIndex: 10 }}>
+          <TextInput
+            mode="outlined"
+            placeholder="Search invoice no, vendor name or mobile"
+            value={searchText}
+            onChangeText={handleSearchChange}
+            onFocus={handleSearchFocus}
+            onSubmitEditing={submitSearch}
+            left={<TextInput.Icon icon="magnify" />}
+            right={
+              searchText ? (
+                <TextInput.Icon icon="close" onPress={clearSearch} />
+              ) : suggestionsLoading ? (
+                <TextInput.Icon icon="progress-clock" />
+              ) : null
+            }
+            dense
+            style={{ backgroundColor: theme.colors.surface }}
+          />
+
+          {showSuggestions && suggestions.length > 0 && (
+            <Card
+              style={{
+                position: 'absolute',
+                top: 48,
+                left: 0,
+                right: 0,
+                zIndex: 20,
+                elevation: 6,
+                maxHeight: 220,
+              }}
+            >
+              <FlatList
+                data={suggestions}
+                keyExtractor={(item, idx) =>
+                  `${item.type}-${item.value}-${idx}`
+                }
+                keyboardShouldPersistTaps="handled"
+                renderItem={({ item }) => (
+                  <Button
+                    mode="text"
+                    onPress={() => selectSuggestion(item.value)}
+                    contentStyle={{ justifyContent: 'flex-start' }}
+                    icon={
+                      item.type === 'invoice'
+                        ? 'receipt'
+                        : item.type === 'mobile'
+                        ? 'phone'
+                        : 'account'
+                    }
+                    style={{ borderRadius: 0 }}
+                    labelStyle={{ fontSize: 12 }}
+                  >
+                    {item.label}
+                  </Button>
+                )}
+                ItemSeparatorComponent={() => (
+                  <View
+                    style={{
+                      height: StyleSheet.hairlineWidth,
+                      backgroundColor: theme.colors.outline,
+                    }}
+                  />
+                )}
+              />
+            </Card>
+          )}
+        </View>
         {/* Date range row */}
         <View style={[styles.row, compact && { gap: 6 }]}>
           <Button
             mode="outlined"
-            onPress={() => setPickerMode('start')}
+            onPress={() => {
+              setActiveRange(null);
+              setPickerMode('start');
+            }}
             style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
             icon="calendar-start"
             contentStyle={{ flexDirection: 'row-reverse' }}
@@ -955,7 +1313,10 @@ const PurchaseReport = () => {
           </Button>
           <Button
             mode="outlined"
-            onPress={() => setPickerMode('end')}
+            onPress={() => {
+              setActiveRange(null);
+              setPickerMode('end');
+            }}
             style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
             icon="calendar-end"
             contentStyle={{ flexDirection: 'row-reverse' }}
@@ -967,14 +1328,49 @@ const PurchaseReport = () => {
             mode="contained-tonal"
             size={20}
             onPress={() => {
+              setActiveRange(null);
               setStartDate(null);
               setEndDate(null);
+              setPaymentMethod(null);
+              setPaymentStatusFilter(null);
+              setPurchaseStatus(null);
+              setActiveDropdown(null);
+              clearSearch();
             }}
             style={styles.iconBtn}
             disabled={loading || (!startDate && !endDate)}
             accessibilityLabel="Clear date range"
           />
         </View>
+
+        {/* Quick day/week range — segmented "Today | Yesterday | This Week" filter */}
+        <SegmentedButtons
+          value={activeRange || ''}
+          onValueChange={value => {
+            if (value === 'today') applyToday();
+            else if (value === 'yesterday') applyYesterday();
+            else if (value === 'thisWeek') applyThisWeek();
+          }}
+          style={styles.segmented}
+          density="small"
+          buttons={[
+            {
+              value: 'today',
+              label: 'Today',
+              labelStyle: { fontSize: compact ? 10 : 11 },
+            },
+            {
+              value: 'yesterday',
+              label: 'Yesterday',
+              labelStyle: { fontSize: compact ? 10 : 11 },
+            },
+            {
+              value: 'thisWeek',
+              label: 'This Week',
+              labelStyle: { fontSize: compact ? 10 : 11 },
+            },
+          ]}
+        />
 
         {/* Quick range row */}
         <View style={[styles.row, compact && { gap: 4 }]}>
@@ -1007,17 +1403,42 @@ const PurchaseReport = () => {
           </Button>
         </View>
 
+        {/* Dropdown filters — Payment Mode / Payment Status / Purchase Status */}
+        <View style={[styles.row, compact && { gap: 4 }]}>
+          {dropdownFilters.map(filter => (
+            <Button
+              key={filter.key}
+              mode={filter.value != null ? 'contained-tonal' : 'outlined'}
+              compact
+              icon="menu-down"
+              contentStyle={{ flexDirection: 'row-reverse' }}
+              onPress={() => setActiveDropdown(filter.key)}
+              style={{ flex: 1 }}
+              labelStyle={{ fontSize: 11 }}
+            >
+              {filter.label}
+            </Button>
+          ))}
+        </View>
+
         {/* Generate row */}
         <View style={[styles.row, compact && { gap: 6 }]}>
           <Button
             mode="contained"
             onPress={fetchPurchases}
-            disabled={!startDate || !endDate}
+            disabled={
+              !startDate &&
+              !endDate &&
+              !paymentMethod &&
+              !paymentStatusFilter &&
+              !purchaseStatus &&
+              !invoiceSearch
+            }
             style={{ flex: 1 }}
             icon={loading ? 'progress-clock' : 'refresh'}
             labelStyle={{
               color:
-                !startDate || !endDate
+                !startDate && !endDate
                   ? theme.colors.onBackground
                   : theme.colors.onSurface,
             }}
@@ -1093,6 +1514,17 @@ const PurchaseReport = () => {
             keyExtractor={(item, idx) => String(item._id || idx)}
             renderItem={renderItem}
             contentContainerStyle={styles.list}
+            onEndReached={handleEndReached}
+            onEndReachedThreshold={0.5}
+            ListFooterComponent={
+              loadingMore ? (
+                <ActivityIndicator style={{ marginVertical: 12 }} />
+              ) : null
+            }
+            initialNumToRender={15}
+            maxToRenderPerBatch={15}
+            windowSize={7}
+            removeClippedSubviews={true}
           />
         </>
       )}
@@ -1103,12 +1535,63 @@ const PurchaseReport = () => {
         mode="date"
         maximumDate={new Date()}
         onConfirm={date => {
+          setActiveRange(null);
           if (pickerMode === 'start') setStartDate(date);
           if (pickerMode === 'end') setEndDate(date);
           setPickerMode(null);
         }}
         onCancel={() => setPickerMode(null)}
       />
+
+      {/* ── Filter options dialog (shared by Payment Mode / Payment Status / Purchase Status) ── */}
+      <Portal>
+        <Dialog
+          visible={!!activeDropdown}
+          onDismiss={() => setActiveDropdown(null)}
+          style={styles.filterDialog}
+        >
+          <Dialog.Title style={styles.filterDialogTitle}>
+            {activeDropdownConfig ? activeDropdownConfig.title : ''}
+          </Dialog.Title>
+          <Dialog.Content style={styles.filterDialogContent}>
+            <View style={styles.chipWrap}>
+              {(activeDropdownConfig?.options || []).map(opt => {
+                const selected = activeDropdownConfig?.value === opt.value;
+                return (
+                  <Chip
+                    key={String(opt.value)}
+                    selected={selected}
+                    showSelectedCheck
+                    mode={selected ? 'flat' : 'outlined'}
+                    style={[
+                      styles.filterChip,
+                      selected && {
+                        backgroundColor: theme.colors.secondaryContainer,
+                      },
+                    ]}
+                    textStyle={{
+                      color: selected
+                        ? theme.colors.onSecondaryContainer
+                        : theme.colors.onSurfaceVariant,
+                    }}
+                    onPress={() => {
+                      activeDropdownConfig.onSelect(opt.value);
+                      setActiveDropdown(null);
+                    }}
+                  >
+                    {opt.label}
+                  </Chip>
+                );
+              })}
+            </View>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button compact onPress={() => setActiveDropdown(null)}>
+              Close
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
 
       {/* ── Save dialog ── */}
       <Portal>
@@ -1134,8 +1617,23 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   header: { paddingHorizontal: 16, gap: 12 },
   row: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  segmented: { marginTop: 0 },
   dateBtn: { flex: 1 },
   iconBtn: { margin: 0 },
+  filterDialog: {
+    borderRadius: 16,
+    marginHorizontal: 32,
+    alignSelf: 'center',
+    width: '86%',
+  },
+  filterDialogTitle: { fontSize: 16, paddingBottom: 0 },
+  filterDialogContent: { paddingTop: 8, paddingBottom: 4 },
+  chipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  filterChip: { marginBottom: 4 },
   center: {
     flex: 1,
     alignItems: 'center',

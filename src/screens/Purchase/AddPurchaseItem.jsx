@@ -1440,7 +1440,7 @@ const AddPurchaseItem = () => {
                         color:
                           isTransitioning || !isValid
                             ? theme.colors.onBackground
-                            : theme.colors.onSurface,
+                            : theme.colors.onPrimary,
                       },
                     ]}
                   >

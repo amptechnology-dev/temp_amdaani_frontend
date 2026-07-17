@@ -208,8 +208,44 @@ const sharedCSS = (CONTENT_W_MM, CONTENT_H_MM, SAFE_MARGIN_MM) => `
   .isub { font-size: 7.5px; color: #555; }
   .sum-row td { font-weight: 700; background: #f0f4ff; border-top: 1.5px solid #2c5aa0; }
 
-  .totals-wrap { display: flex; border-top: 2px solid #2c5aa0; flex-shrink: 0; }
-  .words-col { flex: 1; padding: 4px 10px; border-right: 1px solid #2c5aa0; font-size: 8px; }
+  /* ─────────────────────────────────────────────────────────────────────────
+     TOTALS ROW — single-row footer band that now holds THREE columns:
+       1) bank-col   → bank details + UPI QR + Payment Summary (previously
+                        its own strip below, now stacked under bank info)
+       2) words-col  → "Amount in Words" (previously the leftmost column)
+       3) amt-col    → subtotal/discount/round-off/grand total table
+     Combining what used to be two stacked full-width rows into one row
+     removes an entire horizontal band's worth of vertical space.
+     ───────────────────────────────────────────────────────────────────────── */
+  .totals-wrap { display: flex; align-items: stretch; border-top: 2px solid #2c5aa0; flex-shrink: 0; }
+
+  .bank-col {
+    flex: 1.3; display: flex; flex-direction: column; gap: 3px;
+    padding: 3px 8px; border-right: 1px solid #2c5aa0; background: #f9fbff; min-width: 0;
+  }
+  .bank-top-row { display: flex; align-items: center; gap: 6px; }
+  .bank-col .qr-info { flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 1px; }
+  .bank-col .qr-info img { width: 46px; height: 46px; border: 1px solid #2c5aa0; padding: 1px; background: #fff; }
+  .bank-col .qr-info .qr-cap { font-size: 6px; color: #555; text-transform: uppercase; letter-spacing: 0.2px; }
+  .bank-col .bank-info { flex: 1; min-width: 0; font-size: 7px; color: #333; }
+  .bank-col .bank-info .ttl { font-weight: 700; color: #2c5aa0; text-transform: uppercase; letter-spacing: 0.2px; margin-bottom: 1px; font-size: 7px; }
+  .bank-col .bank-info .b-row { line-height: 1.3; }
+  .bank-col .bank-info .b-row .b-lbl { font-weight: 600; color: #2c5aa0; }
+
+  /* ── Payment Summary — stacked directly under bank/QR row, inside bank-col ── */
+  .pay-summary { margin-top: 2px; }
+  .pay-summary .ps-ttl {
+    font-weight: 700; color: #2c5aa0; font-size: 6.5px;
+    text-transform: uppercase; letter-spacing: 0.2px; margin-bottom: 1px;
+  }
+  .pay-summary table { width: 100%; border-collapse: collapse; font-size: 6.5px; }
+  .pay-summary th, .pay-summary td { border: 1px solid #c9d2dc; padding: 1.5px 3px; }
+  .pay-summary th { background: #f0f4ff; color: #2c5aa0; font-weight: 700; text-transform: uppercase; }
+  .pay-summary td.r { text-align: right; }
+  .pay-summary td.c { text-align: center; }
+  .pay-summary .ps-more { font-size: 6px; color: #777; font-style: italic; margin-top: 1px; text-align: right; }
+
+  .words-col { flex: 1; padding: 4px 10px; border-right: 1px solid #2c5aa0; font-size: 8px; display: flex; flex-direction: column; justify-content: center; }
   .words-lbl { font-weight: 700; color: #2c5aa0; margin-bottom: 2px; text-transform: uppercase; font-size: 7.5px; letter-spacing: 0.3px; }
   .words-val { font-size: 9px; font-weight: 600; font-style: italic; }
   .amt-col { width: 160px; flex-shrink: 0; }
@@ -221,20 +257,8 @@ const sharedCSS = (CONTENT_W_MM, CONTENT_H_MM, SAFE_MARGIN_MM) => `
   .pay-red { color: #e53935; }
   .pay-grn { color: #43a047; }
 
-  /* ── Footer block: bank details + UPI QR side by side, formal card look ── */
+  /* ── Footer block wrapper (sig row, remarks, terms) ── */
   .footer-block { border-top: 1.5px solid #2c5aa0; flex-shrink: 0; }
-
-  .bank-qr-strip {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 4px 10px; gap: 10px; background: #f0f4ff; border-bottom: 1px solid #d8dee6;
-  }
-  .qr-info { flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
-  .qr-info img { width: 72px; height: 72px; border: 1px solid #2c5aa0; padding: 2px; background: #fff; }
-  .qr-info .qr-cap { font-size: 6.5px; color: #555; text-transform: uppercase; letter-spacing: 0.3px; }
-  .bank-info { flex: 1; min-width: 0; font-size: 7.5px; color: #333; }
-  .bank-info .ttl { font-weight: 700; color: #2c5aa0; text-transform: uppercase; letter-spacing: 0.3px; margin-bottom: 1px; font-size: 7.5px; }
-  .bank-info .b-row { line-height: 1.35; }
-  .bank-info .b-row .b-lbl { font-weight: 600; color: #2c5aa0; }
 
   .ftr { display: flex; justify-content: flex-end; min-height: 40px; flex-shrink: 0; }
   .sig-col { width: 140px; padding: 5px 10px; text-align: center; font-size: 8px; }
@@ -250,6 +274,11 @@ const sharedCSS = (CONTENT_W_MM, CONTENT_H_MM, SAFE_MARGIN_MM) => `
     font-style: italic; padding: 4px 8px; border-top: 1px solid #eee; flex-shrink: 0;
   }
 
+.page-footer-text {
+    text-align: center; font-size: 7px; color: #999;
+    font-style: italic; padding: 3px 8px; flex-shrink: 0;
+  }
+
   .tbl-wrap.cancelled::after {
     content: "CANCELLED";
     position: absolute; inset: 0;
@@ -260,7 +289,7 @@ const sharedCSS = (CONTENT_W_MM, CONTENT_H_MM, SAFE_MARGIN_MM) => `
   }
 `;
 
-function buildItemsHTML(pageItems, startIndex, isGstInvoice) {
+function buildItemsHTML(pageItems, startIndex, isGstInvoice, isMrpEnabled) {
   return pageItems
     .map((item, i) => {
       const index = startIndex + i;
@@ -268,6 +297,7 @@ function buildItemsHTML(pageItems, startIndex, isGstInvoice) {
       const unit = item.unit || 'PCS';
       const hsn = item.hsn || '—';
       const baseRate = item.baseRate || 0;
+      const mrp = Number(item.mrp || 0);
       const taxableValue = item.taxableValue || 0;
       const gstRate = item.gstRate || 0;
       const gstAmount = item.gstAmount || 0;
@@ -294,6 +324,7 @@ function buildItemsHTML(pageItems, startIndex, isGstInvoice) {
           <td class="c">${hsn}</td>
           <td class="c">${qty}</td>
           <td class="c">${unit}</td>
+          ${isMrpEnabled ? `<td class="r">₹${mrp.toFixed(2)}</td>` : ''}
           <td class="r">₹${baseRate.toFixed(2)}</td>
           <td class="r">${
             totalDiscountAmt > 0
@@ -316,7 +347,7 @@ function buildItemsHTML(pageItems, startIndex, isGstInvoice) {
     .join('');
 }
 
-function tableHeader(isGstInvoice) {
+function tableHeader(isGstInvoice, isMrpEnabled) {
   return `<thead>
     <tr>
       <th style="width:18px">#</th>
@@ -324,6 +355,7 @@ function tableHeader(isGstInvoice) {
       <th>HSN</th>
       <th>Qty</th>
       <th>Unit</th>
+      ${isMrpEnabled ? '<th>MRP(₹)</th>' : ''}
       <th>Rate(₹)</th>
       <th>Discount</th>
       ${
@@ -347,6 +379,7 @@ export const generateA5InvoiceHTML = ({
   storedata,
   invoiceDate,
   isGstInvoice,
+  isMrpEnabled = false,
   isFreePlan = true,
   appBrand = { name: 'AMDAANI', logoUrl: '' },
   payment = { paid: 0, due: 0, status: 'unpaid' },
@@ -384,9 +417,12 @@ export const generateA5InvoiceHTML = ({
     invoiceCalculations.grandTotal - (invoiceCalculations?.discountTotal || 0);
   const roundOffValue = (roundedGrandTotal - rawGrandTotal).toFixed(2);
 
+  const safeGrandTotal = Number.isFinite(roundedGrandTotal)
+    ? Math.max(roundedGrandTotal, 0)
+    : 0;
   const amountInWords =
     numberToWords
-      .toWords(roundedGrandTotal)
+      .toWords(safeGrandTotal)
       .replace(/\b\w/g, c => c.toUpperCase()) + ' Rupees Only';
 
   // ── Derived flags ────────────────────────────────────────────────────────────
@@ -403,10 +439,22 @@ export const generateA5InvoiceHTML = ({
       storedata.bankDetails.ifsc ||
       storedata.bankDetails.upiId);
 
+  // ── Payment Summary (mirrors generateInvoiceHTML's nonZeroTransactions) ──────
+  const nonZeroTransactions = (invoiceData?.transactions || [])
+    .filter(t => Number(t.amount || 0) > 0)
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+  const MAX_PAY_SUMMARY_ROWS = 4; // keeps the A5 footer band from overflowing
+  const visibleTransactions = nonZeroTransactions.slice(
+    0,
+    MAX_PAY_SUMMARY_ROWS,
+  );
+  const hiddenTransactionCount =
+    nonZeroTransactions.length - visibleTransactions.length;
+
   const storeAddressLine = [
     storedata?.address?.street,
     storedata?.address?.city,
-    storedata?.contactNo,
     storedata?.address?.postalCode ? `– ${storedata.address.postalCode}` : '',
   ]
     .filter(Boolean)
@@ -500,19 +548,19 @@ export const generateA5InvoiceHTML = ({
             }</div>`
           : ''
       }
-      ${storedata?.contactNo ? `${storedata.contactNo}<br>` : ''}
+      ${
+        storedata?.contactNo || storedata?.phone || storedata?.phoneNumber
+          ? `<div class="p-row"><span class="p-lbl">Contact No -</span> ${
+              storedata.contactNo || storedata.phone || storedata.phoneNumber
+            }</div>`
+          : ''
+      }
       ${
         isGstInvoice && storedata?.gstNumber
           ? `<div class="p-row"><span class="p-lbl">GSTIN No:</span> ${storedata.gstNumber}</div>`
           : ''
       }
-      ${
-        storedata?.phone || storedata?.phoneNumber
-          ? `<div class="p-row"><span class="p-lbl">Phone No:</span> ${
-              storedata.phone || storedata.phoneNumber
-            }</div>`
-          : ''
-      }
+      
     </div>
     <div class="hdr-party">
       <div class="ttl">To, ${
@@ -555,60 +603,110 @@ export const generateA5InvoiceHTML = ({
   const headerBlock = (pageNum, pageTotal) =>
     preview ? '' : `${titleRow}${partiesRow}${metaRow(pageNum, pageTotal)}`;
 
-  // ── Bank details + UPI QR, combined into one formal footer strip.
-  //    QR code is shown big on the left, bank details sit to its side. ──────
-  const bankQrStrip =
-    !preview && (hasBankDetails || qrURL)
-      ? `<div class="bank-qr-strip">
+  // ── Payment Summary — rendered as its own block, stacked directly under
+  //    the bank/QR row inside `.bank-col` (see bankColHTML below). ─────────
+  const paymentSummaryHTML =
+    !preview && visibleTransactions.length > 0
+      ? `<div class="pay-summary">
+          <div class="ps-ttl">Payment Summary</div>
+          <table>
+            <thead>
+              <tr>
+                <th class="l">Date</th>
+                <th class="r">Amount</th>
+                <th class="c">Method</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${visibleTransactions
+                .map(
+                  t => `
+                <tr>
+                  <td>${format(
+                    parseSafeDate(t.createdAt),
+                    'dd-MMM-yy hh:mm a',
+                  )}</td>
+                  <td class="r">₹${Number(t.amount || 0).toFixed(2)}</td>
+                  <td class="c">${(t.paymentMethod || '').toUpperCase()}</td>
+                </tr>`,
+                )
+                .join('')}
+            </tbody>
+          </table>
           ${
-            qrURL
-              ? `<div class="qr-info">
-                  <img src="${qrURL}" alt="UPI QR">
-                  <div class="qr-cap">Scan &amp; Pay</div>
-                </div>`
+            hiddenTransactionCount > 0
+              ? `<div class="ps-more">+${hiddenTransactionCount} more payment${
+                  hiddenTransactionCount !== 1 ? 's' : ''
+                }</div>`
               : ''
           }
-          <div class="bank-info">
-            <div class="ttl">Bank Details</div>
-            ${
-              storedata.bankDetails.bankName
-                ? `<div class="b-row"><span class="b-lbl">Bank:</span> ${storedata.bankDetails.bankName}</div>`
-                : ''
-            }
-            ${
-              storedata.bankDetails.accountNo
-                ? `<div class="b-row"><span class="b-lbl">A/C No:</span> ${storedata.bankDetails.accountNo}</div>`
-                : ''
-            }
-            ${
-              storedata.bankDetails.ifsc
-                ? `<div class="b-row"><span class="b-lbl">IFSC:</span> ${storedata.bankDetails.ifsc}</div>`
-                : ''
-            }
-            ${
-              storedata.bankDetails.upiId
-                ? `<div class="b-row"><span class="b-lbl">UPI ID:</span> ${storedata.bankDetails.upiId}</div>`
-                : ''
-            }
-          </div>
         </div>`
       : '';
 
+  // ── Bank details + UPI QR — first column of the totals row. Payment
+  //    Summary is stacked directly beneath the bank/QR row within the same
+  //    column (see .bank-col flex-direction: column in CSS above).
+  //    ✅ Kept: explicit width/height attrs + onerror fallback so a
+  //    failed/slow QR fetch can never distort layout or leave a broken
+  //    image icon showing. ────────────────────────────────────────────────
+  const bankColHTML =
+    !preview && (hasBankDetails || qrURL || paymentSummaryHTML)
+      ? `<div class="bank-col">
+          <div class="bank-top-row">
+            ${
+              qrURL
+                ? `<div class="qr-info">
+                    <img src="${qrURL}" alt="UPI QR" width="46" height="46" onerror="this.closest('.qr-info').style.display='none'">
+                    <div class="qr-cap">Scan &amp; Pay</div>
+                  </div>`
+                : ''
+            }
+            <div class="bank-info">
+              <div class="ttl">Bank Details</div>
+              ${
+                storedata?.bankDetails?.bankName
+                  ? `<div class="b-row"><span class="b-lbl">Bank:</span> ${storedata.bankDetails.bankName}</div>`
+                  : ''
+              }
+              ${
+                storedata?.bankDetails?.accountNo
+                  ? `<div class="b-row"><span class="b-lbl">A/C No:</span> ${storedata.bankDetails.accountNo}</div>`
+                  : ''
+              }
+              ${
+                storedata?.bankDetails?.ifsc
+                  ? `<div class="b-row"><span class="b-lbl">IFSC:</span> ${storedata.bankDetails.ifsc}</div>`
+                  : ''
+              }
+              ${
+                storedata?.bankDetails?.upiId
+                  ? `<div class="b-row"><span class="b-lbl">UPI ID:</span> ${storedata.bankDetails.upiId}</div>`
+                  : ''
+              }
+            </div>
+          </div>
+          ${paymentSummaryHTML}
+        </div>`
+      : '';
+
+  // ── Totals row — now a single 3-column strip:
+  //    [ bank + QR + payment summary ] | [ amount in words ] | [ subtotal/discount/grand total ]
   const totalsBlock = `<div class="totals-wrap">
+    ${bankColHTML}
     <div class="words-col">
       <div class="words-lbl">Amount in Words:</div>
       <div class="words-val">${amountInWords}</div>
     </div>
     <div class="amt-col">
       <table class="amt-tbl">
-        <tr>
-          <td class="lbl">Subtotal</td>
-          <td class="val">₹${
-            createdInvoice
-              ? invoiceData?.subTotal?.toFixed(2)
-              : invoiceCalculations.subtotal.toFixed(2)
-          }</td>
-        </tr>
+       <tr>
+  <td class="lbl">Subtotal</td>
+  <td class="val">₹${Number(
+    createdInvoice
+      ? invoiceData?.subTotal ?? invoiceCalculations.subtotal
+      : invoiceCalculations.subtotal,
+  ).toFixed(2)}</td>
+</tr>
         ${
           (invoiceCalculations?.discountTotal ?? 0) > 0
             ? `<tr>
@@ -715,7 +813,12 @@ export const generateA5InvoiceHTML = ({
     const isLastPage = pageIndex === totalPages - 1;
     const pageNum = pageIndex + 1;
 
-    const itemsHTML = buildItemsHTML(pageItems, itemOffset, isGstInvoice);
+    const itemsHTML = buildItemsHTML(
+      pageItems,
+      itemOffset,
+      isGstInvoice,
+      isMrpEnabled,
+    );
     itemOffset += pageItems.length;
 
     const pageQty = pageItems.reduce(
@@ -747,6 +850,7 @@ export const generateA5InvoiceHTML = ({
       <td></td>
       <td class="c bold">${isLastPage ? totalQty : pageQty}</td>
       <td></td>
+      ${isMrpEnabled ? '<td></td>' : ''}
       <td></td>
       <td class="r bold">₹${(isLastPage ? totalDiscount : pageDiscount).toFixed(
         2,
@@ -777,7 +881,7 @@ export const generateA5InvoiceHTML = ({
 
   <div class="tbl-wrap ${isCancelled ? 'cancelled' : ''}">
     <table class="tbl">
-      ${tableHeader(isGstInvoice)}
+      ${tableHeader(isGstInvoice, isMrpEnabled)}
       <tbody>
         ${itemsHTML}
         ${sumRow}
@@ -790,7 +894,6 @@ export const generateA5InvoiceHTML = ({
       ? `<div class="footer-block">
           ${totalsBlock}
           ${paymentMethodRow}
-          ${bankQrStrip}
           ${footer}
           ${remarksRow}
           ${termsRow}
@@ -799,12 +902,17 @@ export const generateA5InvoiceHTML = ({
           cartItems.length - itemOffset
         } more item${cartItems.length - itemOffset !== 1 ? 's' : ''})</div>`
   }
-
+   <div class="page-footer-text">Invoice generated using amdaani billing app</div>
 </div>
 </div>`;
   });
 
   // ── Assemble final HTML document ─────────────────────────────────────────────
+  // NOTE: This is the ONLY place that scales the printout to fit the WebView
+  // viewport. Do NOT also inject a scaling script from the RN side
+  // (injectedJavaScript) — running two independent scale transforms back to
+  // back compounds the shrink factor and can push/scale content out of the
+  // visible viewport, which looks like "the invoice isn't loading".
   return /*html*/ `<!DOCTYPE html>
 <html>
 <head>
@@ -818,19 +926,62 @@ export const generateA5InvoiceHTML = ({
 ${pageBlocks.join('\n')}
 
 <script>
-  (function() {
-    var screenW = window.innerWidth;
-    document.querySelectorAll('.page').forEach(function(page) {
-      var contentW = page.scrollWidth;
-      if (contentW > screenW) {
-        var scale = screenW / contentW;
-        page.style.transformOrigin = '0 0';
-        page.style.transform = 'scale(' + scale + ')';
-        page.style.marginBottom = ((${CONTENT_H_MM * 3.7795275591} * scale) - ${
-    CONTENT_H_MM * 3.7795275591
-  } + 8) + 'px';
-      }
-    });
+  (function () {
+    function scalePages() {
+      var screenW = window.innerWidth;
+      document.querySelectorAll('.page').forEach(function (page) {
+        // Reset any previous transform before measuring, so repeated calls
+        // (e.g. orientation change) don't compound on top of an old scale.
+        page.style.transform = 'none';
+        var contentW = page.scrollWidth;
+        if (contentW > screenW) {
+          var scale = screenW / contentW;
+          page.style.transformOrigin = '0 0';
+          page.style.transform = 'scale(' + scale + ')';
+          page.style.marginBottom =
+            ((${CONTENT_H_MM * 3.7795275591} * scale) -
+              ${CONTENT_H_MM * 3.7795275591} +
+              8) +
+            'px';
+        }
+      });
+    }
+
+    // ✅ FIX: guards against running twice if both the readyState check
+    // and a listener/timeout end up firing.
+    var hasRun = false;
+    function runOnce() {
+      if (hasRun) return;
+      hasRun = true;
+      // Defer until after layout has actually settled. Running this
+      // synchronously at parse time (before content is laid out) can read
+      // stale/zero dimensions on some Android WebView versions, especially
+      // right after the WebView instance is freshly remounted (e.g.
+      // navigating back to this screen from a list).
+      requestAnimationFrame(function () {
+        requestAnimationFrame(scalePages);
+      });
+    }
+
+    // ✅ FIX: was window.addEventListener('load', ...), which waits for
+    // EVERY resource on the page — including the external UPI QR image
+    // fetched from quickchart.io. On slow/flaky networks that request can
+    // hang, so 'load' never fires and the page never gets scaled, making
+    // the A5 invoice look like it "isn't loading" even though it rendered.
+    // DOMContentLoaded only waits on HTML/CSS parsing, not external images,
+    // so scaling is no longer at the mercy of that network call.
+    if (
+      document.readyState === 'complete' ||
+      document.readyState === 'interactive'
+    ) {
+      runOnce();
+    } else {
+      document.addEventListener('DOMContentLoaded', runOnce);
+    }
+
+    // ✅ Hard fallback — guarantees scaling runs even in an edge case where
+    // neither readyState nor the event fires in time on some WebView engine.
+    setTimeout(runOnce, 600);
   })();
 </script>
 

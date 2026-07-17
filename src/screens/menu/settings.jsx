@@ -58,6 +58,7 @@ const Settings = () => {
     fetchUserProfile,
     hasPermission,
     isPurchaseOrderEnabled,
+    isMrpEnabled,
     updateAuthState,
   } = useAuth();
 
@@ -73,6 +74,7 @@ const Settings = () => {
   const [loading, setLoading] = useState(false);
   const [stockLoading, setStockLoading] = useState(false);
   const [poLoading, setPoLoading] = useState(false);
+  const [mrpLoading, setMrpLoading] = useState(false);
 
   // ── Change Email Modal ───────────────────────────────────────
   const [emailModalVisible, setEmailModalVisible] = useState(false);
@@ -176,11 +178,56 @@ const Settings = () => {
     }
   };
 
+  // ── Agent Code Modal ─────────────────────────────────────────
+  const [agentCodeModalVisible, setAgentCodeModalVisible] = useState(false);
+  const [agentCode, setAgentCode] = useState('');
+  const [agentCodeLoading, setAgentCodeLoading] = useState(false);
+
+  const openAgentCodeModal = () => {
+    setAgentCode('');
+    setAgentCodeModalVisible(true);
+  };
+
+  const closeAgentCodeModal = () => {
+    setAgentCodeModalVisible(false);
+    setAgentCode('');
+    setAgentCodeLoading(false);
+  };
+
+  const handleAssignAgentCode = async () => {
+    if (!agentCode?.trim()) {
+      Toast.show({ type: 'error', text1: 'Agent code is required' });
+      return;
+    }
+    try {
+      setAgentCodeLoading(true);
+      const res = await api.patch('/auth/assign-agent-code', {
+        agentCode: agentCode.trim(),
+      });
+      if (!res?.success) {
+        throw new Error(res?.message || 'Failed to assign agent code');
+      }
+      Toast.show({
+        type: 'success',
+        text1: 'Agent code assigned successfully',
+      });
+      closeAgentCodeModal();
+    } catch (error) {
+      Toast.show({
+        type: 'error',
+        text1: 'Assignment failed',
+        text2: error?.message || 'Could not assign agent code',
+      });
+    } finally {
+      setAgentCodeLoading(false);
+    }
+  };
+
   const openTermsBottomSheet = () => {
     termsSheetRef.current?.expand();
   };
 
-  // ── Stock & PO Toggles ───────────────────────────────────────
+  // ── Stock, PO & MRP Toggles ───────────────────────────────────
   const handleStockToggle = async () => {
     try {
       setStockLoading(true);
@@ -189,6 +236,7 @@ const Settings = () => {
         settings: {
           stockManagement: newValue,
           purchaseOrderManagement: isPurchaseOrderEnabled,
+          mrpManagement: isMrpEnabled,
         },
       });
       if (response?.success) {
@@ -224,6 +272,7 @@ const Settings = () => {
         settings: {
           purchaseOrderManagement: newValue,
           stockManagement: isStockEnabled,
+          mrpManagement: isMrpEnabled,
         },
       });
       if (response?.success) {
@@ -248,6 +297,42 @@ const Settings = () => {
       });
     } finally {
       setPoLoading(false);
+    }
+  };
+
+  const handleMrpToggle = async () => {
+    try {
+      setMrpLoading(true);
+      const newValue = !isMrpEnabled;
+      const response = await api.put('/store/update-my-store', {
+        settings: {
+          mrpManagement: newValue,
+          stockManagement: isStockEnabled,
+          purchaseOrderManagement: isPurchaseOrderEnabled,
+        },
+      });
+      if (response?.success) {
+        Toast.show({
+          type: 'success',
+          text1: 'Success',
+          text2: `MRP management ${newValue ? 'enabled' : 'disabled'}`,
+        });
+        await fetchUserProfile();
+      } else {
+        Toast.show({
+          type: 'error',
+          text1: 'Error',
+          text2: response?.message || 'Failed to update settings',
+        });
+      }
+    } catch (e) {
+      Toast.show({
+        type: 'error',
+        text1: 'Error',
+        text2: 'Something went wrong',
+      });
+    } finally {
+      setMrpLoading(false);
     }
   };
 
@@ -381,6 +466,15 @@ const Settings = () => {
                 onToggle: handlePurchaseOrderToggle,
                 disabled: poLoading,
               },
+              {
+                title: 'MRP Management',
+                description: 'Enable material requirement planning features',
+                icon: 'clipboard-list-outline',
+                type: 'switch',
+                value: isMrpEnabled,
+                onToggle: handleMrpToggle,
+                disabled: mrpLoading,
+              },
             ],
           },
         ]
@@ -442,6 +536,12 @@ const Settings = () => {
           description: 'Get assistance anytime',
           icon: 'help-circle-outline',
           onPress: () => navigation.navigate('Help'),
+        },
+        {
+          title: 'Agent Code',
+          icon: 'robot-outline',
+          onPress: openAgentCodeModal,
+          description: 'Add your Agent ID to connect your account',
         },
         {
           title: 'Privacy Policy',
@@ -719,6 +819,55 @@ const Settings = () => {
               onPress={handleUpdatePhone}
             >
               Update Number
+            </Button>
+          </View>
+        </Modal>
+      </Portal>
+
+      {/* ── Agent Code Modal ── */}
+      <Portal>
+        <Modal
+          visible={agentCodeModalVisible}
+          onDismiss={closeAgentCodeModal}
+          contentContainerStyle={[
+            styles.modalContainer,
+            { backgroundColor: theme.colors.surface },
+          ]}
+        >
+          <Text variant="titleMedium" style={styles.modalTitle}>
+            Add Agent Code
+          </Text>
+          <Text
+            variant="bodySmall"
+            style={[styles.stepHint, { color: theme.colors.onSurfaceVariant }]}
+          >
+            Enter your agent code to connect your account
+          </Text>
+          <TextInput
+            label="Agent Code"
+            mode="outlined"
+            value={agentCode}
+            onChangeText={setAgentCode}
+            placeholder="Enter your agent code"
+            autoCapitalize="characters"
+            style={styles.modalInput}
+            disabled={agentCodeLoading}
+          />
+          <View style={styles.modalActions}>
+            <Button
+              mode="text"
+              onPress={closeAgentCodeModal}
+              disabled={agentCodeLoading}
+            >
+              Cancel
+            </Button>
+            <Button
+              mode="contained"
+              loading={agentCodeLoading}
+              disabled={agentCodeLoading}
+              onPress={handleAssignAgentCode}
+            >
+              Assign Code
             </Button>
           </View>
         </Modal>

@@ -1,4 +1,10 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, {
+  useState,
+  useMemo,
+  useEffect,
+  useCallback,
+  useRef,
+} from 'react';
 import {
   View,
   StyleSheet,
@@ -28,13 +34,16 @@ import { useRoute } from '@react-navigation/native';
 import Config from 'react-native-config';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+const CHUNK_SIZE = 25;
+
 const GstReport = () => {
   const theme = useTheme();
   const { width } = useWindowDimensions();
   const compact = width < 380;
 
-  const [gstData, setGstData] = useState([]);
+  const [gstData, setGstData] = useState([]); // only the "revealed" slice feeds FlatList
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [excelLoading, setExcelLoading] = useState(false);
   const [gstType, setGstType] = useState('sales');
 
@@ -44,6 +53,10 @@ const GstReport = () => {
 
   const { authState } = useAuth();
   const route = useRoute();
+
+  // ── Chunked-loading refs (same pattern as SalesReport) ──────────────────────
+  const allGstDataRef = useRef([]); // full dataset lives here, doesn't trigger re-render
+  const cursorRef = useRef(0);
 
   const dashboardFlag = route?.params?.dashboardFlag || false;
   const dashboardWeeklyFlag = route?.params?.dashboardWeeklyFlag || false;
@@ -82,62 +95,102 @@ const GstReport = () => {
     return `${s} - ${e}`;
   }, [startDate, endDate]);
 
+  // ─── Chunk helpers (same pattern as SalesReport) ────────────────────────────
+
+  const loadNextChunk = useCallback(() => {
+    const start = cursorRef.current;
+    const end = start + CHUNK_SIZE;
+    const nextSlice = allGstDataRef.current.slice(start, end);
+    if (nextSlice.length === 0) return;
+
+    setGstData(prev => [...prev, ...nextSlice]);
+    cursorRef.current = end;
+  }, []);
+
+  const handleEndReached = useCallback(() => {
+    if (loadingMore) return;
+    if (cursorRef.current >= allGstDataRef.current.length) return;
+
+    setLoadingMore(true);
+    setTimeout(() => {
+      loadNextChunk();
+      setLoadingMore(false);
+    }, 0);
+  }, [loadNextChunk, loadingMore]);
+
+  // ✅ Reveal the first chunk of a freshly fetched dataset, resetting state
+  const revealFromScratch = useCallback(rows => {
+    allGstDataRef.current = rows; // keep full list out of state
+    cursorRef.current = 0;
+    setGstData([]); // reset visible slice
+    // reveal first batch
+    const nextSlice = rows.slice(0, CHUNK_SIZE);
+    setGstData(nextSlice);
+    cursorRef.current = nextSlice.length;
+  }, []);
+
   // ─── Data fetch ─────────────────────────────────────────────────────────────
 
   // ✅ Accept endpoint as a parameter so the caller always passes the correct one
-  const fetchByDates = useCallback(async (sDate, eDate, ep) => {
-    if (!sDate || !eDate) {
-      Alert.alert('Select Dates', 'Please select both start and end date.');
-      return;
-    }
-    const safeStart = toSafeDate(sDate);
-    const safeEnd = toSafeDate(eDate);
-    if (safeEnd < safeStart) {
-      Alert.alert('Invalid Range', 'End date cannot be before start date.');
-      return;
-    }
-    try {
-      setLoading(true);
-      const params = {
-        startDate: toLocalISODate(safeStart),
-        endDate: toLocalISODate(safeEnd),
-      };
-      console.log('fetchByDates →', ep, params);
-      const response = await api.get(ep, { params });
-      let rows = [];
-      if (Array.isArray(response?.data)) {
-        rows = response.data;
-      } else if (Array.isArray(response?.data?.data)) {
-        rows = response.data.data;
+  const fetchByDates = useCallback(
+    async (sDate, eDate, ep) => {
+      if (!sDate || !eDate) {
+        Alert.alert('Select Dates', 'Please select both start and end date.');
+        return;
       }
-      setGstData(rows);
-    } catch (error) {
-      console.error('GST date fetch error:', error?.message);
-      Alert.alert('Error', error?.message || 'Failed to fetch GST data.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+      const safeStart = toSafeDate(sDate);
+      const safeEnd = toSafeDate(eDate);
+      if (safeEnd < safeStart) {
+        Alert.alert('Invalid Range', 'End date cannot be before start date.');
+        return;
+      }
+      try {
+        setLoading(true);
+        const params = {
+          startDate: toLocalISODate(safeStart),
+          endDate: toLocalISODate(safeEnd),
+        };
+        console.log('fetchByDates →', ep, params);
+        const response = await api.get(ep, { params });
+        let rows = [];
+        if (Array.isArray(response?.data)) {
+          rows = response.data;
+        } else if (Array.isArray(response?.data?.data)) {
+          rows = response.data.data;
+        }
+        revealFromScratch(rows);
+      } catch (error) {
+        console.error('GST date fetch error:', error?.message);
+        Alert.alert('Error', error?.message || 'Failed to fetch GST data.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [revealFromScratch],
+  );
 
-  const fetchByRange = useCallback(async (range, ep) => {
-    try {
-      setLoading(true);
-      console.log('fetchByRange →', ep, range);
-      const response = await api.get(ep, { params: { range } });
-      let rows = [];
-      if (Array.isArray(response?.data)) {
-        rows = response.data;
-      } else if (Array.isArray(response?.data?.data)) {
-        rows = response.data.data;
+  const fetchByRange = useCallback(
+    async (range, ep) => {
+      try {
+        setLoading(true);
+        console.log('fetchByRange →', ep, range);
+        const response = await api.get(ep, { params: { range } });
+        let rows = [];
+        if (Array.isArray(response?.data)) {
+          rows = response.data;
+        } else if (Array.isArray(response?.data?.data)) {
+          rows = response.data.data;
+        }
+        revealFromScratch(rows);
+      } catch (error) {
+        console.error('GST range fetch error:', error?.message);
+        Alert.alert('Error', error?.message || 'Failed to fetch GST data.');
+      } finally {
+        setLoading(false);
       }
-      setGstData(rows);
-    } catch (error) {
-      console.error('GST range fetch error:', error?.message);
-      Alert.alert('Error', error?.message || 'Failed to fetch GST data.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [revealFromScratch],
+  );
 
   // ─── Re-fetch when gstType changes (if dates already selected) ───────────────
 
@@ -233,7 +286,8 @@ const GstReport = () => {
   };
 
   const exportExcel = async () => {
-    if (!gstData.length) {
+    // ✅ Check against the FULL fetched dataset, not just the visible chunk
+    if (!allGstDataRef.current.length) {
       Alert.alert('No Data', 'Generate a report first.');
       return;
     }
@@ -325,19 +379,22 @@ const GstReport = () => {
   };
 
   // ─── Totals ──────────────────────────────────────────────────────────────────
-
+  // Totals are always computed over the FULL fetched dataset (allGstDataRef),
+  // not just the chunk currently rendered in the FlatList. The `gstData`
+  // dependency just makes this re-run as each chunk streams in.
   const totals = useMemo(() => {
     const toNum = v => Number(v || 0);
+    const all = allGstDataRef.current;
     return {
-      count: gstData.length,
-      taxableValue: gstData.reduce((s, r) => s + toNum(r.taxableValue), 0),
-      cgst: gstData.reduce((s, r) => s + toNum(r.cgstAmount), 0),
-      sgst: gstData.reduce((s, r) => s + toNum(r.sgstAmount), 0),
-      totalGst: gstData.reduce(
+      count: all.length,
+      taxableValue: all.reduce((s, r) => s + toNum(r.taxableValue), 0),
+      cgst: all.reduce((s, r) => s + toNum(r.cgstAmount), 0),
+      sgst: all.reduce((s, r) => s + toNum(r.sgstAmount), 0),
+      totalGst: all.reduce(
         (s, r) => s + toNum(r.cgstAmount) + toNum(r.sgstAmount),
         0,
       ),
-      totalAmount: gstData.reduce(
+      totalAmount: all.reduce(
         (s, r) => s + toNum(r.invoiceAmount || r.billAmount),
         0,
       ),
@@ -346,125 +403,128 @@ const GstReport = () => {
 
   // ─── Render item ──────────────────────────────────────────────────────────────
 
-  const renderItem = ({ item }) => {
-    const isSales = gstType === 'sales';
-    const invoiceNo = isSales ? item.invoiceNumber : item.billNumber;
-    const date = isSales ? item.invoiceDate : item.purchaseDate;
-    const partyName = isSales ? item.customerName : item.vendorName;
-    const partyGst = isSales ? item.customerGst : item.vendorGst;
-    const amount = isSales ? item.invoiceAmount : item.billAmount;
-    const cgst = Number(item.cgstAmount || 0);
-    const sgst = Number(item.sgstAmount || 0);
-    const totalGst = cgst + sgst;
-    const taxable = Number(item.taxableValue || 0);
-    const cgstPct = Number(item.cgstPercent || 0);
-    const sgstPct = Number(item.sgstPercent || 0);
+  const renderItem = useCallback(
+    ({ item }) => {
+      const isSales = gstType === 'sales';
+      const invoiceNo = isSales ? item.invoiceNumber : item.billNumber;
+      const date = isSales ? item.invoiceDate : item.purchaseDate;
+      const partyName = isSales ? item.customerName : item.vendorName;
+      const partyGst = isSales ? item.customerGst : item.vendorGst;
+      const amount = isSales ? item.invoiceAmount : item.billAmount;
+      const cgst = Number(item.cgstAmount || 0);
+      const sgst = Number(item.sgstAmount || 0);
+      const totalGst = cgst + sgst;
+      const taxable = Number(item.taxableValue || 0);
+      const cgstPct = Number(item.cgstPercent || 0);
+      const sgstPct = Number(item.sgstPercent || 0);
 
-    return (
-      <Card style={styles.card}>
-        <Card.Content style={styles.cardContent}>
-          <View style={styles.cardRow}>
-            <Text variant="titleSmall" style={styles.cardTitle}>
-              {invoiceNo || '-'}
-            </Text>
-            <Text variant="titleSmall" style={styles.cardTitle}>
-              ₹{Number(amount || 0).toFixed(2)}
-            </Text>
-          </View>
-          <View style={[styles.cardRow, { marginTop: 3 }]}>
-            <Text variant="bodySmall" style={styles.muted}>
-              {partyName || '-'}
-            </Text>
-            {!!partyGst && (
+      return (
+        <Card style={styles.card}>
+          <Card.Content style={styles.cardContent}>
+            <View style={styles.cardRow}>
+              <Text variant="titleSmall" style={styles.cardTitle}>
+                {invoiceNo || '-'}
+              </Text>
+              <Text variant="titleSmall" style={styles.cardTitle}>
+                ₹{Number(amount || 0).toFixed(2)}
+              </Text>
+            </View>
+            <View style={[styles.cardRow, { marginTop: 3 }]}>
               <Text variant="bodySmall" style={styles.muted}>
-                {partyGst}
+                {partyName || '-'}
               </Text>
-            )}
-          </View>
-          <View style={[styles.cardRow, { marginTop: 3 }]}>
-            <Text variant="bodySmall" style={styles.muted}>
-              {date ? new Date(date).toLocaleDateString() : '-'}
-            </Text>
-            {!!item.hsn && (
+              {!!partyGst && (
+                <Text variant="bodySmall" style={styles.muted}>
+                  {partyGst}
+                </Text>
+              )}
+            </View>
+            <View style={[styles.cardRow, { marginTop: 3 }]}>
               <Text variant="bodySmall" style={styles.muted}>
-                HSN: {item.hsn}
+                {date ? new Date(date).toLocaleDateString() : '-'}
               </Text>
-            )}
-          </View>
-          <View style={[styles.cardRow, { marginTop: 3 }]}>
-            <Text variant="bodySmall" style={styles.muted}>
-              {item.item || '-'}
-              {item.unit ? ` (${item.unit})` : ''}
-            </Text>
-            <Text variant="bodySmall" style={styles.muted}>
-              Qty: {item.quantity || 0}
-            </Text>
-          </View>
-          <View
-            style={[
-              styles.hr,
-              { backgroundColor: theme.colors.outline, marginVertical: 8 },
-            ]}
-          />
-          <View style={styles.taxRow}>
-            <View style={styles.taxCol}>
-              <Text variant="labelSmall" style={styles.muted}>
-                Taxable
+              {!!item.hsn && (
+                <Text variant="bodySmall" style={styles.muted}>
+                  HSN: {item.hsn}
+                </Text>
+              )}
+            </View>
+            <View style={[styles.cardRow, { marginTop: 3 }]}>
+              <Text variant="bodySmall" style={styles.muted}>
+                {item.item || '-'}
+                {item.unit ? ` (${item.unit})` : ''}
               </Text>
-              <Text variant="bodySmall" style={styles.taxValue}>
-                ₹{taxable.toFixed(2)}
+              <Text variant="bodySmall" style={styles.muted}>
+                Qty: {item.quantity || 0}
               </Text>
             </View>
             <View
               style={[
-                styles.vDivider,
-                { backgroundColor: theme.colors.outline },
+                styles.hr,
+                { backgroundColor: theme.colors.outline, marginVertical: 8 },
               ]}
             />
-            <View style={styles.taxCol}>
-              <Text variant="labelSmall" style={styles.muted}>
-                CGST {cgstPct}%
-              </Text>
-              <Text variant="bodySmall" style={styles.taxValue}>
-                ₹{cgst.toFixed(2)}
-              </Text>
+            <View style={styles.taxRow}>
+              <View style={styles.taxCol}>
+                <Text variant="labelSmall" style={styles.muted}>
+                  Taxable
+                </Text>
+                <Text variant="bodySmall" style={styles.taxValue}>
+                  ₹{taxable.toFixed(2)}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.vDivider,
+                  { backgroundColor: theme.colors.outline },
+                ]}
+              />
+              <View style={styles.taxCol}>
+                <Text variant="labelSmall" style={styles.muted}>
+                  CGST {cgstPct}%
+                </Text>
+                <Text variant="bodySmall" style={styles.taxValue}>
+                  ₹{cgst.toFixed(2)}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.vDivider,
+                  { backgroundColor: theme.colors.outline },
+                ]}
+              />
+              <View style={styles.taxCol}>
+                <Text variant="labelSmall" style={styles.muted}>
+                  SGST {sgstPct}%
+                </Text>
+                <Text variant="bodySmall" style={styles.taxValue}>
+                  ₹{sgst.toFixed(2)}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.vDivider,
+                  { backgroundColor: theme.colors.outline },
+                ]}
+              />
+              <View style={styles.taxCol}>
+                <Text variant="labelSmall" style={styles.muted}>
+                  Total GST
+                </Text>
+                <Text
+                  variant="bodySmall"
+                  style={[styles.taxValue, { fontWeight: '700' }]}
+                >
+                  ₹{totalGst.toFixed(2)}
+                </Text>
+              </View>
             </View>
-            <View
-              style={[
-                styles.vDivider,
-                { backgroundColor: theme.colors.outline },
-              ]}
-            />
-            <View style={styles.taxCol}>
-              <Text variant="labelSmall" style={styles.muted}>
-                SGST {sgstPct}%
-              </Text>
-              <Text variant="bodySmall" style={styles.taxValue}>
-                ₹{sgst.toFixed(2)}
-              </Text>
-            </View>
-            <View
-              style={[
-                styles.vDivider,
-                { backgroundColor: theme.colors.outline },
-              ]}
-            />
-            <View style={styles.taxCol}>
-              <Text variant="labelSmall" style={styles.muted}>
-                Total GST
-              </Text>
-              <Text
-                variant="bodySmall"
-                style={[styles.taxValue, { fontWeight: '700' }]}
-              >
-                ₹{totalGst.toFixed(2)}
-              </Text>
-            </View>
-          </View>
-        </Card.Content>
-      </Card>
-    );
-  };
+          </Card.Content>
+        </Card>
+      );
+    },
+    [gstType, theme.colors],
+  );
 
   // ─── UI ───────────────────────────────────────────────────────────────────────
 
@@ -483,7 +543,9 @@ const GstReport = () => {
               icon="file-excel"
               iconColor="green"
               onPress={exportExcel}
-              disabled={!gstData.length || loading || excelLoading}
+              disabled={
+                !allGstDataRef.current.length || loading || excelLoading
+              }
               accessibilityLabel="Export Excel"
             />
           )
@@ -497,6 +559,8 @@ const GstReport = () => {
             setGstType(value);
             setStartDate(null);
             setEndDate(null);
+            allGstDataRef.current = [];
+            cursorRef.current = 0;
             setGstData([]);
           }}
           buttons={[
@@ -532,6 +596,8 @@ const GstReport = () => {
             onPress={() => {
               setStartDate(null);
               setEndDate(null);
+              allGstDataRef.current = [];
+              cursorRef.current = 0;
               setGstData([]);
             }}
             style={styles.iconBtn}
@@ -721,6 +787,17 @@ const GstReport = () => {
             }
             renderItem={renderItem}
             contentContainerStyle={styles.list}
+            onEndReached={handleEndReached}
+            onEndReachedThreshold={0.5}
+            ListFooterComponent={
+              loadingMore ? (
+                <ActivityIndicator style={{ marginVertical: 12 }} />
+              ) : null
+            }
+            initialNumToRender={15}
+            maxToRenderPerBatch={15}
+            windowSize={7}
+            removeClippedSubviews={true}
           />
         </>
       )}

@@ -96,6 +96,7 @@ export default function NewSale() {
     canCreateInvoice,
     fetchSubscription,
     hasPermission,
+    isMrpEnabled,
   } = useAuth();
 
   const [afterStoredata, setAfterStoredata] = useState({});
@@ -279,6 +280,7 @@ export default function NewSale() {
               ...item,
               qty: Number(item.quantity ?? item.qty ?? 0),
               price: Number(item.sellingPrice ?? item.price ?? 0),
+              mrp: Number(item.mrp ?? 0),
               gstRate: Number(item.gstRate ?? 0),
               isTaxInclusive: item.isTaxInclusive ?? false,
               discount: Number(item.discount ?? 0),
@@ -1136,6 +1138,7 @@ export default function NewSale() {
         const discount = Number(item.discountPrice ?? item.discount ?? 0);
         const gstRate = Number(item.gstRate ?? 0);
         const qty = Number(item.qty ?? 0);
+        const mrp = Number(item.mrp ?? 0);
 
         const effectivePrice = Math.max(0, base - discount);
         const effectiveRate = isGstInvoice
@@ -1153,6 +1156,7 @@ export default function NewSale() {
           quantity: qty,
           discount,
           total: Number(lineTotal.toFixed(2)),
+          mrp,
         };
       }),
       subTotal: Number(invoiceCalculations.subtotal.toFixed(2)),
@@ -1710,6 +1714,7 @@ export default function NewSale() {
                               ? afterStoredata
                               : storedata,
                           isGstInvoice,
+                          isMrpEnabled,
                           payment: {
                             paid: payment.paid,
                             due: payment.due,

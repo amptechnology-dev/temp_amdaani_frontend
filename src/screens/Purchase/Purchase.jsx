@@ -1051,7 +1051,7 @@ export default function Purchase() {
   }
 
   const createPurchase = async (values, { setSubmitting, resetForm }) => {
-    console.log('====>purcsj', values);
+    // console.log('====>purcsj', values);
 
     if (cartItems.length === 0) {
       showAlert('Error', 'Please add items to the purchase');
@@ -1358,8 +1358,6 @@ export default function Purchase() {
     invoiceLoaded &&
     showPreview &&
     (invoiceCalculations.computedItems?.length > 0 || cartItems.length > 0);
-
-  console.log('cart item ---> ', cartItems);
 
   return (
     <KeyboardAvoidingView
@@ -2173,7 +2171,7 @@ export default function Purchase() {
                             color:
                               isSubmitting || !selectedCustomer
                                 ? theme.colors.onBackground
-                                : theme.colors.onSurface,
+                                : theme.colors.onPrimary,
                           },
                         ]}
                       >

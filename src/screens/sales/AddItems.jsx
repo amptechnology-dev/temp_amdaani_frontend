@@ -77,8 +77,9 @@ const AddItems = () => {
   const [hasNextPage, setHasNextPage] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [cartInitialized, setCartInitialized] = useState(false);
+  const isFetchingMoreRef = useRef(false);
 
-  const limit = 500;
+  const limit = 50;
 
   const searchInputRef = useRef(null);
 
@@ -105,7 +106,7 @@ const AddItems = () => {
         ? Number(
             item.costPrice > 0
               ? item.costPrice
-              : item.price ?? prod.lastPurchasePrice ?? 0,
+              : item.price ?? item.lastPurchasePrice ?? 0,
           )
         : item.price ?? item.sellingPrice ?? 0;
 
@@ -173,30 +174,37 @@ const AddItems = () => {
   }, [products, cartInitialized]); // ✔ NO CART DEPENDENCY
 
   const fetchProducts = async (pageNumber = 1) => {
+    if (pageNumber > 1 && isFetchingMoreRef.current) return;
     try {
       if (pageNumber === 1) setLoading(true);
-      else setLoadingMore(true);
+      else {
+        setLoadingMore(true);
+        isFetchingMoreRef.current = true;
+      }
 
       const response = await api.get(
         `/product?page=${pageNumber}&limit=${limit}`,
       );
-      console.log('Fetched products:', response.data);
       if (response.success && response.data?.docs) {
         const newProducts = response.data.docs;
 
-        setProducts(prev =>
-          pageNumber === 1 ? newProducts : [...prev, ...newProducts],
-        );
+        setProducts(prev => {
+          if (pageNumber === 1) return newProducts;
+          const existingIds = new Set(prev.map(p => p._id));
+          const uniqueNew = newProducts.filter(p => !existingIds.has(p._id));
+          return [...prev, ...uniqueNew];
+        });
 
-        // For Fuse (local search) to always search over all loaded pages
-        setFilteredProducts(prev =>
-          pageNumber === 1 ? newProducts : [...prev, ...newProducts],
-        );
+        setFilteredProducts(prev => {
+          if (pageNumber === 1) return newProducts;
+          const existingIds = new Set(prev.map(p => p._id));
+          const uniqueNew = newProducts.filter(p => !existingIds.has(p._id));
+          return [...prev, ...uniqueNew];
+        });
 
         setPage(pageNumber);
         setHasNextPage(response.data.hasNextPage);
 
-        // initialize dropdown quantities if needed
         const initial = {};
         newProducts.forEach(p => {
           initial[p._id] = dropdownQuantities[p._id] ?? 0;
@@ -212,6 +220,7 @@ const AddItems = () => {
     } finally {
       setLoading(false);
       setLoadingMore(false);
+      isFetchingMoreRef.current = false;
     }
   };
 
@@ -1106,8 +1115,8 @@ const AddItems = () => {
               <FlatList
                 data={filteredProducts}
                 extraData={[cart, dropdownQuantities]}
-                keyExtractor={item =>
-                  item._id?.toString() || item.name || Math.random().toString()
+                keyExtractor={(item, index) =>
+                  item._id?.toString() || item.name || `product-${index}`
                 }
                 renderItem={renderProductItem}
                 ListEmptyComponent={() => (
@@ -1126,11 +1135,20 @@ const AddItems = () => {
                 contentContainerStyle={styles.cartList}
                 showsVerticalScrollIndicator={false}
                 onEndReached={() => {
-                  if (!loadingMore && hasNextPage) {
+                  if (
+                    !loadingMore &&
+                    !isFetchingMoreRef.current &&
+                    hasNextPage
+                  ) {
                     fetchProducts(page + 1);
                   }
                 }}
                 onEndReachedThreshold={0.3}
+                removeClippedSubviews={true}
+                initialNumToRender={12}
+                maxToRenderPerBatch={12}
+                updateCellsBatchingPeriod={50}
+                windowSize={7}
                 ListFooterComponent={() =>
                   loadingMore ? (
                     <ActivityIndicator

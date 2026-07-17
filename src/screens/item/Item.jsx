@@ -91,6 +91,12 @@ const Item = ({ navigation }) => {
   const [actionType, setActionType] = useState('add');
   const [selectedProductForStock, setSelectedProductForStock] = useState(null);
   const [openToken, setOpenToken] = useState(0);
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+
+  useEffect(() => {
+    const handle = setTimeout(() => setDebouncedQuery(searchQuery), 300);
+    return () => clearTimeout(handle);
+  }, [searchQuery]);
 
   const { bottom } = useSafeAreaInsets();
 
@@ -114,6 +120,7 @@ const Item = ({ navigation }) => {
       sellCount: item.sellCount || 0,
       currentStock: item.currentStock || 0,
       costPrice: item.costPrice || 0,
+      mrp: item.mrp || 0,
       lastPurchasePrice: item.lastPurchasePrice || 0,
       status: item.status,
       unit: item.unit,
@@ -135,13 +142,20 @@ const Item = ({ navigation }) => {
     async (page = 1, isLoadMore = false) => {
       try {
         isLoadMore ? setLoadingMore(true) : setLoading(true);
-        const response = await api.get(`/product?page=${page}&limit=20000`);
+        const response = await api.get(`/product?page=${page}&limit=30`);
         if (response?.data) {
           const { docs, hasNextPage: nextPage, page: pg } = response.data;
           const transformed = docs.map(transformItem);
-          setItems(prev =>
-            isLoadMore ? [...prev, ...transformed] : transformed,
-          );
+
+          setItems(prev => {
+            if (!isLoadMore) return transformed;
+
+            // Dedupe: only keep new items whose id isn't already present
+            const existingIds = new Set(prev.map(i => i.id));
+            const uniqueNew = transformed.filter(i => !existingIds.has(i.id));
+            return [...prev, ...uniqueNew];
+          });
+
           setCurrentPage(pg);
           setHasNextPage(nextPage);
         }
@@ -239,10 +253,10 @@ const Item = ({ navigation }) => {
 
   // ─── Filter + sort pipeline ──────────────────────────────────────────────────
   const searchFiltered = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase();
     if (!q) return items;
     return items.filter(item => item.name.toLowerCase().includes(q));
-  }, [items, searchQuery]);
+  }, [items, debouncedQuery]);
 
   const categoryFiltered = useMemo(() => {
     if (selectedCategory === 'all') return searchFiltered;
@@ -584,10 +598,10 @@ const Item = ({ navigation }) => {
           horizontal
           showsHorizontalScrollIndicator={false}
           data={allChips}
-          keyExtractor={chip =>
+          keyExtractor={(chip, index) =>
             chip.kind === 'category'
               ? `cat-${chip.label}`
-              : `${chip.kind}-${chip.label}`
+              : `${chip.kind}-${chip.label}-${index}`
           }
           renderItem={({ item: chip }) => {
             const active = isChipActive(chip);
@@ -655,8 +669,10 @@ const Item = ({ navigation }) => {
         onEndReachedThreshold={0.5}
         showsVerticalScrollIndicator={false}
         removeClippedSubviews={true}
+        initialNumToRender={10} // ← add this: only render 10 cards on first paint
         maxToRenderPerBatch={10}
-        windowSize={10}
+        updateCellsBatchingPeriod={50} // ← add this: batches renders during fast scroll
+        windowSize={7} // ← lower slightly from 10 → 7 for less memory overhead
       />
 
       {hasPermission(permissions.CAN_MANAGE_PRODUCTS) && (

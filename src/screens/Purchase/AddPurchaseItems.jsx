@@ -46,6 +46,7 @@ const AddPurchaseItems = () => {
   const route = useRoute();
   const { hasPermission, isStockEnabled } = useAuth();
   const isPurchase = route?.params?.purchase;
+  const isFetchingMoreRef = useRef(false);
 
   const { bottomSheetRef, present, close } = useBottomSheet();
   const {
@@ -72,7 +73,7 @@ const AddPurchaseItems = () => {
   const [loadingMore, setLoadingMore] = useState(false);
   const [cartInitialized, setCartInitialized] = useState(false);
 
-  const limit = 500;
+  const limit = 30;
   const searchInputRef = useRef(null);
   const previousQtyMap = useRef({});
 
@@ -323,9 +324,13 @@ const AddPurchaseItems = () => {
   }, [products, cartInitialized]); // ✔ NO CART DEPENDENCY
 
   const fetchProducts = async (pageNumber = 1) => {
+    if (pageNumber > 1 && isFetchingMoreRef.current) return;
     try {
       if (pageNumber === 1) setLoading(true);
-      else setLoadingMore(true);
+      else {
+        setLoadingMore(true);
+        isFetchingMoreRef.current = true;
+      }
 
       const response = await api.get(
         `/product?page=${pageNumber}&limit=${limit}`,
@@ -334,12 +339,18 @@ const AddPurchaseItems = () => {
       if (response.success && response.data?.docs) {
         const newProducts = response.data.docs;
 
-        setProducts(prev =>
-          pageNumber === 1 ? newProducts : [...prev, ...newProducts],
-        );
-        setFilteredProducts(prev =>
-          pageNumber === 1 ? newProducts : [...prev, ...newProducts],
-        );
+        setProducts(prev => {
+          if (pageNumber === 1) return newProducts;
+          const existingIds = new Set(prev.map(p => p._id));
+          const uniqueNew = newProducts.filter(p => !existingIds.has(p._id));
+          return [...prev, ...uniqueNew];
+        });
+        setFilteredProducts(prev => {
+          if (pageNumber === 1) return newProducts;
+          const existingIds = new Set(prev.map(p => p._id));
+          const uniqueNew = newProducts.filter(p => !existingIds.has(p._id));
+          return [...prev, ...uniqueNew];
+        });
 
         setPage(pageNumber);
         setHasNextPage(response.data.hasNextPage);
@@ -359,6 +370,7 @@ const AddPurchaseItems = () => {
     } finally {
       setLoading(false);
       setLoadingMore(false);
+      isFetchingMoreRef.current = false;
     }
   };
 
@@ -1270,8 +1282,8 @@ const AddPurchaseItems = () => {
             ) : (
               <FlatList
                 data={filteredProducts}
-                keyExtractor={item =>
-                  item._id?.toString() || item.name || Math.random().toString()
+                keyExtractor={(item, index) =>
+                  item._id?.toString() || item.name || `product-${index}`
                 }
                 renderItem={renderProductItem}
                 ListEmptyComponent={() => (
@@ -1290,7 +1302,13 @@ const AddPurchaseItems = () => {
                 contentContainerStyle={styles.cartList}
                 showsVerticalScrollIndicator={false}
                 onEndReached={() => {
-                  if (!loadingMore && hasNextPage) fetchProducts(page + 1);
+                  if (
+                    !loadingMore &&
+                    !isFetchingMoreRef.current &&
+                    hasNextPage
+                  ) {
+                    fetchProducts(page + 1);
+                  }
                 }}
                 onEndReachedThreshold={0.3}
                 ListFooterComponent={() =>
@@ -1302,6 +1320,11 @@ const AddPurchaseItems = () => {
                     />
                   ) : null
                 }
+                removeClippedSubviews={true}
+                initialNumToRender={12}
+                maxToRenderPerBatch={12}
+                updateCellsBatchingPeriod={50}
+                windowSize={7}
               />
             )}
           </View>

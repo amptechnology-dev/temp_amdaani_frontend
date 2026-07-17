@@ -26,12 +26,13 @@ import relativeTime from 'dayjs/plugin/relativeTime';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Navbar from '../../components/Navbar';
 import { TextSkeleton, TransactionsSkeleton } from '../../components/Skeletons';
-
+import { useNavigation } from '@react-navigation/native';
 dayjs.extend(relativeTime);
 
 const AllTransactions = () => {
   const theme = useTheme();
   const layout = useWindowDimensions();
+  const navigation = useNavigation();
 
   const [index, setIndex] = useState(0);
   const [routes] = useState([
@@ -265,7 +266,15 @@ const AllTransactions = () => {
   const renderCustomerPaymentCard = item => {
     const statusConfig = getStatusConfig(item.status);
     return (
-      <Card mode="contained" style={styles.paymentCard}>
+      <Card
+        onPress={() =>
+          navigation.navigate('InvoiceDetail', {
+            invoiceId: item.invoice?._id,
+          })
+        }
+        mode="contained"
+        style={styles.paymentCard}
+      >
         <Card.Content style={styles.cardContent}>
           <View style={styles.cardRow}>
             <Avatar.Icon
@@ -358,7 +367,15 @@ const AllTransactions = () => {
   const renderVendorPaymentCard = item => {
     const statusConfig = getStatusConfig(item.status);
     return (
-      <Card mode="contained" style={styles.paymentCard}>
+      <Card
+        onPress={() =>
+          navigation.navigate('PurchaseDetail', {
+            purchaseId: item.purchase?._id,
+          })
+        }
+        mode="contained"
+        style={styles.paymentCard}
+      >
         <Card.Content style={styles.cardContent}>
           <View style={styles.cardRow}>
             <Avatar.Icon
