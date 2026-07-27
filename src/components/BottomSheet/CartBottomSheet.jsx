@@ -126,7 +126,9 @@ const CartBottomSheet = forwardRef(
           paddingTop: 8,
         }}
         renderItem={renderCartItem}
-        keyExtractor={item => item._id?.toString() || item.name}
+        keyExtractor={(item, index) =>
+          item._id?.toString() ?? item.sku ?? `${item.name}-${index}`
+        }
         footerComponent={
           <View
             style={[

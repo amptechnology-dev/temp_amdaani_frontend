@@ -1,16 +1,19 @@
 import { useNavigation } from '@react-navigation/native';
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, StyleSheet, FlatList } from 'react-native';
 import { Card, Text, useTheme, Button, Divider } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import Navbar from '../../components/Navbar';
+import { useAuth } from '../../context/AuthContext';
 
 const ReportScreen = () => {
   const theme = useTheme();
   const navigation = useNavigation();
 
-  const reportData = [
+  const { isPurchaseOrderEnabled, isStockEnabled } = useAuth();
+
+  const allReportData = [
     {
       id: '1',
       title: 'Sales Report',
@@ -69,7 +72,6 @@ const ReportScreen = () => {
       icon: 'package-variant',
       route: 'PurchaseReport',
     },
-
     {
       id: '10',
       title: 'Creditors Report',
@@ -86,6 +88,15 @@ const ReportScreen = () => {
     },
   ];
 
+  const reportData = useMemo(
+    () =>
+      allReportData.filter(report => {
+        if (report.route === 'StockReport') return isStockEnabled;
+        if (report.route === 'PurchaseReport') return isPurchaseOrderEnabled;
+        return true;
+      }),
+    [isStockEnabled, isPurchaseOrderEnabled],
+  );
 
   const renderReportCard = ({ item }) => (
     <Card

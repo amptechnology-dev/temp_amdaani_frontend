@@ -214,7 +214,7 @@ const AddItem = () => {
     [categories],
   );
 
-  console.log('mrp--->', isMrpEnabled);
+  //console.log('mrp--->', isMrpEnabled);
 
   const mapTaxFromItem = useCallback(
     gstRate => {
@@ -373,29 +373,103 @@ const AddItem = () => {
     addHsnSheet.expand();
   }, []);
 
-  const handleCreateHsnCode = useCallback(newHsn => {
-    addHsnSheet.close();
+  const handleCreateHsnCode = useCallback(
+    newHsnRes => {
+      // Normalize — AddHsnCodeBottomSheet passes res.data, but guard
+      // against a double-wrapped shape just in case.
+      const newHsn = newHsnRes?.code ? newHsnRes : newHsnRes?.data ?? newHsnRes;
 
+      addHsnSheet.close();
+
+      if (!newHsn || !newHsn.code) {
+        console.warn(
+          'handleCreateHsnCode: unexpected payload shape',
+          newHsnRes,
+        );
+        Toast.show({
+          type: 'error',
+          text1: 'Something went wrong',
+          text2: 'Could not select the new HSN code.',
+        });
+        return;
+      }
+
+      if (formikRef.current) {
+        const { setFieldValue, setFieldTouched, setFieldError } =
+          formikRef.current;
+
+        setSelectedHsnCode(newHsn);
+        setFieldValue('hsnCode', newHsn.code);
+
+        if (newHsn.gstRate && Number(newHsn.gstRate) > 0) {
+          setFieldValue('selectedTaxRate', {
+            rate: Number(newHsn.gstRate),
+            label: `${newHsn.gstRate}% GST`,
+          });
+          setFieldValue('selectedTaxOption', {
+            id: 'without_tax',
+            label: 'Exclude Tax',
+            description: 'Price excludes taxes (tax will be added on top)',
+            icon: 'minus-circle-outline',
+          });
+        } else {
+          setFieldValue('selectedTaxRate', null);
+          setFieldValue('selectedTaxOption', defaultTaxOption);
+        }
+
+        // Clear any stale touched/error so the field renders cleanly right away
+        setTimeout(() => {
+          setFieldTouched('hsnCode', true);
+          setFieldError('hsnCode', undefined);
+        }, 0);
+      }
+
+      setHsnCodeRefreshKey(Date.now());
+
+      Toast.show({
+        type: 'success',
+        text1: 'HSN code created',
+        text2: `${newHsn.code} selected for this item`,
+      });
+    },
+    [defaultTaxOption],
+  );
+
+  const handleUpdateCategory = useCallback(updatedCategory => {
+    if (!updatedCategory || !updatedCategory._id) {
+      console.warn(
+        'handleUpdateCategory: unexpected payload shape',
+        updatedCategory,
+      );
+      Toast.show({
+        type: 'error',
+        text1: 'Something went wrong',
+        text2: 'Could not update category.',
+      });
+      return;
+    }
+
+    setCategories(prev =>
+      prev.map(cat =>
+        cat._id === updatedCategory._id ? updatedCategory : cat,
+      ),
+    );
+
+    // If the category being edited is the one currently selected on the form,
+    // keep the form in sync with the new name/details.
     if (formikRef.current) {
-      const { setFieldValue } = formikRef.current;
-      setSelectedHsnCode(newHsn);
-      setFieldValue('hsnCode', newHsn.code);
-
-      if (newHsn.gstRate && Number(newHsn.gstRate) > 0) {
-        setFieldValue('selectedTaxRate', {
-          rate: Number(newHsn.gstRate),
-          label: `${newHsn.gstRate}% GST`,
-        });
-        setFieldValue('selectedTaxOption', {
-          id: 'without_tax',
-          label: 'Exclude Tax',
-          description: 'Price excludes taxes (tax will be added on top)',
-          icon: 'minus-circle-outline',
-        });
+      const currentSelected = formikRef.current.values?.selectedCategory;
+      if (currentSelected?._id === updatedCategory._id) {
+        formikRef.current.setFieldValue('selectedCategory', updatedCategory);
       }
     }
 
-    setHsnCodeRefreshKey(Date.now());
+    setCategoryRefreshKey(prev => prev + 1);
+    categorySheet.expand();
+    addCategorySheet.close();
+    setCategoryToEdit(null);
+
+    Toast.show({ type: 'success', text1: 'Category updated successfully!' });
   }, []);
 
   const handleSelect = ({ field, value, helpers, closeFn, extra }) => {
@@ -409,28 +483,30 @@ const AddItem = () => {
     closeFn?.();
   };
 
-  const handleCreateCategory = (newCategory, setFieldValue) => {
+  const handleCreateCategory = useCallback((newCategory, setFieldValue) => {
+    if (!newCategory || !newCategory._id) {
+      console.warn(
+        'handleCreateCategory: unexpected payload shape',
+        newCategory,
+      );
+      Toast.show({
+        type: 'error',
+        text1: 'Something went wrong',
+        text2: 'Could not select the new category.',
+      });
+      return;
+    }
+
     setCategories(prev => [...prev, newCategory]);
     setSelectedCategory(newCategory);
-    setFieldValue('selectedCategory', newCategory.data || newCategory);
+    setFieldValue('selectedCategory', newCategory);
+
     Toast.show({
       type: 'success',
       text1: 'Success',
       text2: 'Category created and selected successfully!',
     });
-  };
-
-  const handleUpdateCategory = updatedCategory => {
-    setCategories(prev =>
-      prev.map(cat =>
-        cat._id === updatedCategory._id ? updatedCategory : cat,
-      ),
-    );
-    categorySheet.expand();
-    addCategorySheet.close();
-    setCategoryToEdit(null);
-    Toast.show({ type: 'success', text1: 'Category updated successfully!' });
-  };
+  }, []);
 
   const handleSubmitForm = async (
     values,
@@ -1339,184 +1415,188 @@ const AddItem = () => {
                   </View>
 
                   {/* Opening Stock Section */}
-                  <View style={styles.openingStockSection}>
-                    {isFetchingProduct ? (
-                      // Show a small spinner while fetching financial year stock
-                      <ActivityIndicator
-                        size="small"
-                        style={{ marginVertical: 8, alignSelf: 'flex-start' }}
-                        color={theme.colors.primary}
-                      />
-                    ) : !showOpeningStockInline ? (
-                      <TouchableOpacity
-                        onPress={openAddOpeningStockInline}
-                        style={{
-                          alignSelf: 'flex-start',
-                          backgroundColor: theme.colors.background,
-                          borderColor: theme.colors.primary + 20,
-                          borderWidth: 1,
-                          borderRadius: 12,
-                          padding: 4,
-                          marginVertical: 4,
-                          paddingHorizontal: 16,
-                        }}
-                      >
-                        <Text
+                  {isStockEnabled && (
+                    <View style={styles.openingStockSection}>
+                      {isFetchingProduct ? (
+                        // Show a small spinner while fetching financial year stock
+                        <ActivityIndicator
+                          size="small"
+                          style={{ marginVertical: 8, alignSelf: 'flex-start' }}
+                          color={theme.colors.primary}
+                        />
+                      ) : !showOpeningStockInline ? (
+                        <TouchableOpacity
+                          onPress={openAddOpeningStockInline}
                           style={{
-                            fontSize: 12,
-                            color: theme.colors.primary,
+                            alignSelf: 'flex-start',
+                            backgroundColor: theme.colors.background,
+                            borderColor: theme.colors.primary + 20,
+                            borderWidth: 1,
+                            borderRadius: 12,
+                            padding: 4,
+                            marginVertical: 4,
+                            paddingHorizontal: 16,
                           }}
                         >
-                          {openingStockValues.openingStock
-                            ? 'Edit Opening Stock'
-                            : 'Add Opening Stock'}
-                        </Text>
-                      </TouchableOpacity>
-                    ) : (
-                      <View style={{ width: '100%' }}>
-                        <TextInput
-                          label="Opening Stock (optional)"
-                          mode="outlined"
-                          value={String(openingStockValues.openingStock).trim()}
-                          onChangeText={text => {
-                            setOpeningStockValues(prev => {
-                              const next = { ...prev, openingStock: text };
-                              setOpeningStockErrors(
-                                validateOpeningStockValues(
-                                  next.openingStock,
-                                  next.value,
-                                  isEditMode,
-                                ),
-                              );
-                              return next;
-                            });
-                          }}
-                          onBlur={() =>
-                            setOpeningStockTouched(prev => ({
-                              ...prev,
-                              openingStock: true,
-                            }))
-                          }
-                          style={styles.input}
-                          placeholder="Enter opening stock quantity (optional)"
-                          keyboardType="numeric"
-                          theme={{ roundness: 12 }}
-                          error={
-                            openingStockTouched.openingStock &&
-                            !!openingStockErrors.openingStock
-                          }
-                        />
-                        {openingStockTouched.openingStock &&
-                          openingStockErrors.openingStock && (
-                            <Text
-                              style={{
-                                color: theme.colors.error,
-                                fontSize: 12,
-                                marginTop: -4,
-                                marginBottom: 8,
-                              }}
-                            >
-                              {openingStockErrors.openingStock}
-                            </Text>
-                          )}
-
-                        <TextInput
-                          label="Opening Stock Value (optional)"
-                          mode="outlined"
-                          value={String(openingStockValues.value).trim()}
-                          onChangeText={text => {
-                            setOpeningStockValues(prev => {
-                              const next = { ...prev, value: text };
-                              setOpeningStockErrors(
-                                validateOpeningStockValues(
-                                  next.openingStock,
-                                  next.value,
-                                  isEditMode,
-                                ),
-                              );
-                              return next;
-                            });
-                          }}
-                          onBlur={() =>
-                            setOpeningStockTouched(prev => ({
-                              ...prev,
-                              value: true,
-                            }))
-                          }
-                          style={styles.input}
-                          placeholder="Enter total opening stock value (in Total)"
-                          keyboardType="numeric"
-                          theme={{ roundness: 12 }}
-                          error={
-                            openingStockTouched.value &&
-                            !!openingStockErrors.value
-                          }
-                        />
-                        {openingStockTouched.value &&
-                          openingStockErrors.value && (
-                            <Text
-                              style={{
-                                color: theme.colors.error,
-                                fontSize: 12,
-                                marginTop: -4,
-                                marginBottom: 8,
-                              }}
-                            >
-                              {openingStockErrors.value}
-                            </Text>
-                          )}
-
-                        <View
-                          style={{
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            backgroundColor: theme.colors.primary + '10',
-                            borderRadius: 8,
-                            paddingVertical: 6,
-                            paddingHorizontal: 10,
-                            marginTop: 4,
-                            marginBottom: 8,
-                          }}
-                        >
-                          <Icon
-                            source="information-outline"
-                            size={14}
-                            color={theme.colors.primary}
-                          />
                           <Text
                             style={{
                               fontSize: 12,
                               color: theme.colors.primary,
-                              marginLeft: 6,
-                              fontStyle: 'italic',
                             }}
                           >
-                            Opening stock value = Opening stock qty × Purchase
-                            rate
+                            {openingStockValues.openingStock
+                              ? 'Edit Opening Stock'
+                              : 'Add Opening Stock'}
                           </Text>
-                        </View>
-
-                        <View style={{ flexDirection: 'row', marginTop: 8 }}>
-                          <Button
+                        </TouchableOpacity>
+                      ) : (
+                        <View style={{ width: '100%' }}>
+                          <TextInput
+                            label="Opening Stock (optional)"
                             mode="outlined"
-                            onPress={() => setShowOpeningStockInline(false)}
-                            style={{ flex: 1 }}
-                          >
-                            Close
-                          </Button>
-                        </View>
-                      </View>
-                    )}
+                            value={String(
+                              openingStockValues.openingStock,
+                            ).trim()}
+                            onChangeText={text => {
+                              setOpeningStockValues(prev => {
+                                const next = { ...prev, openingStock: text };
+                                setOpeningStockErrors(
+                                  validateOpeningStockValues(
+                                    next.openingStock,
+                                    next.value,
+                                    isEditMode,
+                                  ),
+                                );
+                                return next;
+                              });
+                            }}
+                            onBlur={() =>
+                              setOpeningStockTouched(prev => ({
+                                ...prev,
+                                openingStock: true,
+                              }))
+                            }
+                            style={styles.input}
+                            placeholder="Enter opening stock quantity (optional)"
+                            keyboardType="numeric"
+                            theme={{ roundness: 12 }}
+                            error={
+                              openingStockTouched.openingStock &&
+                              !!openingStockErrors.openingStock
+                            }
+                          />
+                          {openingStockTouched.openingStock &&
+                            openingStockErrors.openingStock && (
+                              <Text
+                                style={{
+                                  color: theme.colors.error,
+                                  fontSize: 12,
+                                  marginTop: -4,
+                                  marginBottom: 8,
+                                }}
+                              >
+                                {openingStockErrors.openingStock}
+                              </Text>
+                            )}
 
-                    {!showOpeningStockInline &&
-                      openingStockValues.openingStock &&
-                      openingStockValues.value && (
-                        <Text style={styles.openingStockSummary}>
-                          Opening Stock: {openingStockValues.openingStock},
-                          Value: ₹{openingStockValues.value}
-                        </Text>
+                          <TextInput
+                            label="Opening Stock Value (optional)"
+                            mode="outlined"
+                            value={String(openingStockValues.value).trim()}
+                            onChangeText={text => {
+                              setOpeningStockValues(prev => {
+                                const next = { ...prev, value: text };
+                                setOpeningStockErrors(
+                                  validateOpeningStockValues(
+                                    next.openingStock,
+                                    next.value,
+                                    isEditMode,
+                                  ),
+                                );
+                                return next;
+                              });
+                            }}
+                            onBlur={() =>
+                              setOpeningStockTouched(prev => ({
+                                ...prev,
+                                value: true,
+                              }))
+                            }
+                            style={styles.input}
+                            placeholder="Enter total opening stock value (in Total)"
+                            keyboardType="numeric"
+                            theme={{ roundness: 12 }}
+                            error={
+                              openingStockTouched.value &&
+                              !!openingStockErrors.value
+                            }
+                          />
+                          {openingStockTouched.value &&
+                            openingStockErrors.value && (
+                              <Text
+                                style={{
+                                  color: theme.colors.error,
+                                  fontSize: 12,
+                                  marginTop: -4,
+                                  marginBottom: 8,
+                                }}
+                              >
+                                {openingStockErrors.value}
+                              </Text>
+                            )}
+
+                          <View
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              backgroundColor: theme.colors.primary + '10',
+                              borderRadius: 8,
+                              paddingVertical: 6,
+                              paddingHorizontal: 10,
+                              marginTop: 4,
+                              marginBottom: 8,
+                            }}
+                          >
+                            <Icon
+                              source="information-outline"
+                              size={14}
+                              color={theme.colors.primary}
+                            />
+                            <Text
+                              style={{
+                                fontSize: 12,
+                                color: theme.colors.primary,
+                                marginLeft: 6,
+                                fontStyle: 'italic',
+                              }}
+                            >
+                              Opening stock value = Opening stock qty × Purchase
+                              rate
+                            </Text>
+                          </View>
+
+                          <View style={{ flexDirection: 'row', marginTop: 8 }}>
+                            <Button
+                              mode="outlined"
+                              onPress={() => setShowOpeningStockInline(false)}
+                              style={{ flex: 1 }}
+                            >
+                              Close
+                            </Button>
+                          </View>
+                        </View>
                       )}
-                  </View>
+
+                      {!showOpeningStockInline &&
+                        openingStockValues.openingStock &&
+                        openingStockValues.value && (
+                          <Text style={styles.openingStockSummary}>
+                            Opening Stock: {openingStockValues.openingStock},
+                            Value: ₹{openingStockValues.value}
+                          </Text>
+                        )}
+                    </View>
+                  )}
                 </KeyboardAwareScrollView>
 
                 <View
@@ -1634,8 +1714,22 @@ const AddItem = () => {
                 <AddCategoryBottomSheet
                   ref={addCategorySheet.bottomSheetRef}
                   onCreateCategory={async res => {
-                    const newCategory = res.data;
-                    handleCreateCategory(newCategory, setFieldValue);
+                    // Normalize — guard against a double-wrapped response shape
+                    const newCategory = res?._id ? res : res?.data;
+
+                    if (!newCategory || !newCategory._id) {
+                      console.warn(
+                        'onCreateCategory: unexpected payload shape',
+                        res,
+                      );
+                      Toast.show({
+                        type: 'error',
+                        text1: 'Something went wrong',
+                        text2: 'Could not create category.',
+                      });
+                      return;
+                    }
+
                     setCategoryRefreshKey(prev => prev + 1);
 
                     handleSelect({
@@ -1649,7 +1743,14 @@ const AddItem = () => {
                       closeFn: addCategorySheet.close,
                     });
 
-                    categorySheet.expand();
+                    setCategories(prev => [...prev, newCategory]);
+                    setSelectedCategory(newCategory);
+
+                    Toast.show({
+                      type: 'success',
+                      text1: 'Success',
+                      text2: 'Category created and selected successfully!',
+                    });
                   }}
                   onUpdateCategory={handleUpdateCategory}
                   category={categoryToEdit}

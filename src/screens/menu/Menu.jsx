@@ -146,10 +146,10 @@ const Menu = () => {
           onPress: () => navigation.navigate('Itemlist', { fromMenu: true }),
           description: 'Manage products and inventory',
         },
-        {
+        isPurchaseOrderEnabled && {
           title: 'Vendors',
           icon: 'truck',
-          onPress: () => navigation.navigate('VendorList'), // new route for vendors
+          onPress: () => navigation.navigate('VendorList'),
           description: 'Manage suppliers and purchase sources',
         },
         {
@@ -206,7 +206,7 @@ const Menu = () => {
           onPress: () => navigation.navigate('Report'),
           description: 'Sales & performance reports with filters',
         },
-        {
+        isPurchaseOrderEnabled && {
           title: 'All Transactions',
           icon: 'currency-inr',
           onPress: () => navigation.navigate('AllTransactions'),

@@ -772,7 +772,7 @@ export default function NewSale() {
           if (res?.success && res?.data) {
             const fullInvoice = res.data;
 
-            console.log('data-->', res.data);
+            //console.log('data-->', res.data);
 
             // Normalize items so UI and calculator see consistent keys + numeric types
             const normalizedItems = (fullInvoice.items || []).map(item => ({
@@ -1156,7 +1156,7 @@ export default function NewSale() {
           quantity: qty,
           discount,
           total: Number(lineTotal.toFixed(2)),
-          mrp,
+          mrp: mrp > 0 ? mrp : null,
         };
       }),
       subTotal: Number(invoiceCalculations.subtotal.toFixed(2)),
@@ -1882,6 +1882,30 @@ export default function NewSale() {
                             </View>
                           );
                         })()}
+
+                        {/* GST tag — only shows when invoice is GST, nothing for Non-GST */}
+                        {isGstInvoice && (
+                          <View
+                            style={{
+                              backgroundColor: theme.colors.primaryContainer,
+                              borderRadius: 10,
+                              paddingHorizontal: 8,
+                              paddingVertical: 4,
+                              minHeight: 14,
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <Text
+                              variant="labelSmall"
+                              style={{
+                                color: theme.colors.primary,
+                                lineHeight: 10,
+                              }}
+                            >
+                              GST
+                            </Text>
+                          </View>
+                        )}
 
                         <Button
                           mode="text"

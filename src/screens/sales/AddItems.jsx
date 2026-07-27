@@ -48,7 +48,7 @@ const AddItems = () => {
   const theme = useTheme();
   const navigation = useNavigation();
   const route = useRoute();
-  const { hasPermission, isStockEnabled } = useAuth();
+  const { hasPermission, isStockEnabled, isMrpEnabled } = useAuth();
   const isPurchase = route?.params?.purchase;
   const { bottomSheetRef, present, close } = useBottomSheet();
   const {
@@ -78,6 +78,16 @@ const AddItems = () => {
   const [loadingMore, setLoadingMore] = useState(false);
   const [cartInitialized, setCartInitialized] = useState(false);
   const isFetchingMoreRef = useRef(false);
+  const [editingQtyKey, setEditingQtyKey] = useState(null);
+  const [editingQtyValue, setEditingQtyValue] = useState('');
+  const qtyInputRef = useRef(null);
+  const editingQtyRef = useRef({
+    key: null,
+    value: '',
+    isInCart: false,
+    cartItem: null,
+    product: null,
+  });
 
   const limit = 50;
 
@@ -151,6 +161,7 @@ const AddItems = () => {
         ...item,
         ...prod,
         price,
+        mrp: Number(item.mrp) > 0 ? Number(item.mrp) : Number(prod.mrp) > 0 ? Number(prod.mrp) : 0,
         sellingPrice: price,
         productOriginalPrice: prod.sellingPrice,
         qty,
@@ -338,6 +349,39 @@ const AddItems = () => {
     [debouncedSearch],
   );
 
+  const commitQtyEdit = useCallback(
+    snapshot => {
+      const data = snapshot || editingQtyRef.current;
+      if (!data || data.key == null) return;
+
+      const parsed = parseInt(data.value, 10);
+      const newQty = isNaN(parsed) ? 0 : Math.max(0, parsed);
+
+      if (data.isInCart) {
+        updateCartQuantity(getCartKey(data.cartItem), newQty);
+      } else if (newQty > 0) {
+        setDropdownQuantities(prev => ({
+          ...prev,
+          [data.product._id]: newQty,
+        }));
+        selectItem(data.product, true, newQty); // ✅ pass typed qty directly, skip sheet
+      } else {
+        setDropdownQuantities(prev => ({ ...prev, [data.product._id]: 0 }));
+      }
+
+      editingQtyRef.current = {
+        key: null,
+        value: '',
+        isInCart: false,
+        cartItem: null,
+        product: null,
+      };
+      setEditingQtyKey(null);
+      setEditingQtyValue('');
+    },
+    [updateCartQuantity, selectItem],
+  );
+
   // Derived list: selected products (in cart) first, then others (filtered)
   // const sortedProducts = useMemo(() => {
   //   const inCart = [];
@@ -357,8 +401,8 @@ const AddItems = () => {
 
   // Select/add item: uses dropdownQuantities[product._id] as requested; default -> 1
   const selectItem = useCallback(
-    product => {
-      const currentQty = dropdownQuantities[product._id] || 0;
+    (product, skipSheet = false, qtyOverride = null) => {
+      const currentQty = qtyOverride ?? (dropdownQuantities[product._id] || 0);
       const finalQty = currentQty > 0 ? currentQty : 1;
 
       setCart(prevCart => {
@@ -401,7 +445,7 @@ const AddItems = () => {
           setQtyForProduct(product._id, finalQty);
 
           // ✅ open bottom sheet with the SAME object as in cart
-          if (isPurchase) {
+          if (isPurchase && !skipSheet) {
             setSelectedCartItem(cartItemForSheet);
             presentItemSheet();
           }
@@ -411,6 +455,7 @@ const AddItems = () => {
           const newItem = {
             ...product,
             qty: finalQty,
+            mrp: Number(product.mrp) > 0 ? Number(product.mrp) : 0,
             price: purchaseRate,
             subtotal,
             hsn: product.hsn || '',
@@ -656,7 +701,7 @@ const AddItems = () => {
             onPress={() => {
               if (inCart) {
                 // open bottom sheet to edit selected item
-                console.log('carditems', cartItem);
+                //console.log('carditems', cartItem);
                 setSelectedCartItem(cartItem);
 
                 presentItemSheet();
@@ -879,29 +924,93 @@ const AddItems = () => {
                 />
               </TouchableOpacity>
 
-              <TouchableOpacity
-                onPress={() => {
-                  if (inCart && cartItem) {
-                    setSelectedCartItem(cartItem);
-                    presentItemSheet();
+              {editingQtyKey === productKey ? (
+                <TextInput
+                  ref={qtyInputRef}
+                  textColor={
+                    inCart ? theme.colors.surface : theme.colors.primary
                   }
-                }}
-                style={styles.quantityDisplay}
-              >
-                <Text
+                  mode="flat"
+                  dense
+                  autoFocus
+                  selectTextOnFocus
+                  keyboardType="number-pad"
+                  value={editingQtyValue}
+                  onChangeText={text => {
+                    const cleaned = text.replace(/[^0-9]/g, '');
+                    editingQtyRef.current.value = cleaned;
+                    setEditingQtyValue(cleaned);
+                  }}
+                  onSubmitEditing={() => {
+                    if (editingQtyRef.current.key === productKey)
+                      commitQtyEdit();
+                  }}
+                  onBlur={() => {
+                    if (editingQtyRef.current.key === productKey)
+                      commitQtyEdit();
+                  }}
                   style={[
-                    styles.quantityText,
-                    {
-                      color: inCart
+                    styles.quantityInput,
+                    { backgroundColor: 'transparent' },
+                  ]}
+                  theme={{
+                    colors: {
+                      text: inCart
                         ? theme.colors.surface
                         : theme.colors.primary,
                     },
-                  ]}
+                  }}
+                  underlineColor="transparent"
+                  activeUnderlineColor={
+                    inCart ? theme.colors.surface : theme.colors.primary
+                  }
+                />
+              ) : (
+                <TouchableOpacity
+                  style={styles.quantityDisplay}
+                  activeOpacity={0.7}
+                  onPress={() => {
+                    // If another row is mid-edit, commit it before switching
+                    if (
+                      editingQtyRef.current.key &&
+                      editingQtyRef.current.key !== productKey
+                    ) {
+                      commitQtyEdit(editingQtyRef.current);
+                    }
+
+                    const initialValue = String(displayQty || 0);
+                    editingQtyRef.current = {
+                      key: productKey,
+                      value: initialValue,
+                      isInCart: inCart,
+                      cartItem,
+                      product,
+                    };
+                    setEditingQtyValue(initialValue);
+                    setEditingQtyKey(productKey);
+                  }}
+                  onLongPress={() => {
+                    // old behaviour still available: long-press opens the item bottom sheet
+                    if (inCart && cartItem) {
+                      setSelectedCartItem(cartItem);
+                      presentItemSheet();
+                    }
+                  }}
                 >
-                  {displayQty || 0}
-                </Text>
-                {/* <Text style={styles.quantityLabel}>Qty</Text> */}
-              </TouchableOpacity>
+                  <Text
+                    style={[
+                      styles.quantityText,
+                      {
+                        color: inCart
+                          ? theme.colors.surface
+                          : theme.colors.primary,
+                      },
+                    ]}
+                  >
+                    {displayQty || 0}
+                  </Text>
+                </TouchableOpacity>
+              )}
 
               <TouchableOpacity
                 style={styles.qtyButton}
@@ -942,6 +1051,9 @@ const AddItems = () => {
       updateCartQuantity,
       removeFromCart,
       present,
+      editingQtyKey,
+      editingQtyValue,
+      commitQtyEdit,
     ],
   );
 
@@ -1050,6 +1162,7 @@ const AddItems = () => {
 
                       const cartItem = {
                         ...newItem,
+                        mrp: Number(newItem.mrp) > 0 ? Number(newItem.mrp) : 0,
                         qty: 1,
                         price,
                         subtotal,
@@ -1232,6 +1345,7 @@ const AddItems = () => {
         purchase={isPurchase}
         item={selectedCartItem}
         onUpdate={onBottomSheetUpdate}
+        isMrpEnabled={isMrpEnabled}
       />
     </>
   );
@@ -1295,6 +1409,16 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   emptySubtext: { fontSize: 14, color: '#999', textAlign: 'center' },
+
+  quantityInput: {
+    height: 32,
+    minWidth: 44,
+    textAlign: 'center',
+    fontSize: 16,
+    fontWeight: '600',
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+  },
 
   dropdownItemContainer: {
     position: 'relative',

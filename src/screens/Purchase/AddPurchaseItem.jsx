@@ -368,12 +368,31 @@ const AddPurchaseItem = () => {
   }, []);
 
   const handleCreateHsnCode = useCallback(
-    newHsn => {
+    newHsnRes => {
+      const newHsn = newHsnRes?.code ? newHsnRes : newHsnRes?.data ?? newHsnRes;
+
       addHsnSheet.close();
+
+      if (!newHsn || !newHsn.code) {
+        console.warn(
+          'handleCreateHsnCode: unexpected payload shape',
+          newHsnRes,
+        );
+        Toast.show({
+          type: 'error',
+          text1: 'Something went wrong',
+          text2: 'Could not select the new HSN code.',
+        });
+        return;
+      }
+
       if (formikRef.current) {
-        const { setFieldValue } = formikRef.current;
+        const { setFieldValue, setFieldTouched, setFieldError } =
+          formikRef.current;
+
         setSelectedHsnCode(newHsn);
         setFieldValue('hsnCode', newHsn.code);
+
         if (newHsn.gstRate && Number(newHsn.gstRate) > 0) {
           const taxRateObject = {
             rate: Number(newHsn.gstRate),
@@ -389,8 +408,20 @@ const AddPurchaseItem = () => {
           setFieldValue('selectedPurchaseTaxRate', null);
           setFieldValue('selectedPurchaseTaxOption', defaultTaxOption);
         }
+
+        setTimeout(() => {
+          setFieldTouched('hsnCode', true);
+          setFieldError('hsnCode', undefined);
+        }, 0);
       }
+
       setHsnCodeRefreshKey(Date.now());
+
+      Toast.show({
+        type: 'success',
+        text1: 'HSN code created',
+        text2: `${newHsn.code} selected for this item`,
+      });
     },
     [defaultTaxOption],
   );
@@ -406,28 +437,65 @@ const AddPurchaseItem = () => {
     closeFn?.();
   };
 
-  const handleCreateCategory = (newCategory, setFieldValue) => {
+  const handleCreateCategory = useCallback((newCategory, setFieldValue) => {
+    if (!newCategory || !newCategory._id) {
+      console.warn(
+        'handleCreateCategory: unexpected payload shape',
+        newCategory,
+      );
+      Toast.show({
+        type: 'error',
+        text1: 'Something went wrong',
+        text2: 'Could not select the new category.',
+      });
+      return;
+    }
+
     setCategories(prev => [...prev, newCategory]);
     setSelectedCategory(newCategory);
-    setFieldValue('selectedCategory', newCategory.data || newCategory);
+    setFieldValue('selectedCategory', newCategory);
+
     Toast.show({
       type: 'success',
       text1: 'Success',
       text2: 'Category created and selected successfully!',
     });
-  };
+  }, []);
 
-  const handleUpdateCategory = updatedCategory => {
+  const handleUpdateCategory = useCallback(updatedCategory => {
+    if (!updatedCategory || !updatedCategory._id) {
+      console.warn(
+        'handleUpdateCategory: unexpected payload shape',
+        updatedCategory,
+      );
+      Toast.show({
+        type: 'error',
+        text1: 'Something went wrong',
+        text2: 'Could not update category.',
+      });
+      return;
+    }
+
     setCategories(prev =>
       prev.map(cat =>
         cat._id === updatedCategory._id ? updatedCategory : cat,
       ),
     );
+
+    if (formikRef.current) {
+      const currentSelected = formikRef.current.values?.selectedCategory;
+      if (currentSelected?._id === updatedCategory._id) {
+        formikRef.current.setFieldValue('selectedCategory', updatedCategory);
+      }
+    }
+
+    setCategoryRefreshKey(prev => prev + 1);
     categorySheet.expand();
     addCategorySheet.close();
     setCategoryToEdit(null);
+
     Toast.show({ type: 'success', text1: 'Category updated successfully!' });
-  };
+  }, []);
 
   // ─── Submit ───────────────────────────────────────────────────────────────
   const handleSubmitForm = async (values, { resetForm, setSubmitting }) => {
@@ -1507,9 +1575,23 @@ const AddPurchaseItem = () => {
                 <AddCategoryBottomSheet
                   ref={addCategorySheet.bottomSheetRef}
                   onCreateCategory={async res => {
-                    const newCategory = res.data;
-                    handleCreateCategory(newCategory, setFieldValue);
+                    const newCategory = res?._id ? res : res?.data;
+
+                    if (!newCategory || !newCategory._id) {
+                      console.warn(
+                        'onCreateCategory: unexpected payload shape',
+                        res,
+                      );
+                      Toast.show({
+                        type: 'error',
+                        text1: 'Something went wrong',
+                        text2: 'Could not create category.',
+                      });
+                      return;
+                    }
+
                     setCategoryRefreshKey(prev => prev + 1);
+
                     handleSelect({
                       field: 'selectedCategory',
                       value: newCategory,
@@ -1520,7 +1602,15 @@ const AddPurchaseItem = () => {
                       },
                       closeFn: addCategorySheet.close,
                     });
-                    categorySheet.expand();
+
+                    setCategories(prev => [...prev, newCategory]);
+                    setSelectedCategory(newCategory);
+
+                    Toast.show({
+                      type: 'success',
+                      text1: 'Success',
+                      text2: 'Category created and selected successfully!',
+                    });
                   }}
                   onUpdateCategory={handleUpdateCategory}
                   category={categoryToEdit}
