@@ -1,7 +1,8 @@
+import TextInput from './SheetTextInput';
 // components/BottomSheet/CustomerDetailBottomSheet.jsx
 import React, { forwardRef, useRef, useState, useEffect } from 'react';
 import { View, StyleSheet, TouchableOpacity } from 'react-native';
-import { TextInput, Button, Text, useTheme } from 'react-native-paper';
+import { Button, Text, useTheme } from 'react-native-paper';
 import BaseBottomSheet from './BaseBottomSheet';
 import StateSelectorBottomSheet from './SelectStateBottomSheet';
 import * as Yup from 'yup';
@@ -168,6 +169,8 @@ const CustomerDetailBottomSheet = forwardRef(
     return (
       <>
         <BaseBottomSheet
+          keyboardBlurBehavior="restore"
+          android_keyboardInputMode="adjustResize"
           initialSnapIndex={-1}
           ref={ref}
           title="Customer Details"
@@ -285,7 +288,7 @@ const CustomerDetailBottomSheet = forwardRef(
                 style={styles.input}
               />
             </TouchableOpacity>
-            {/* 
+            {/*
           <TextInput
             label="Country"
             mode="outlined"

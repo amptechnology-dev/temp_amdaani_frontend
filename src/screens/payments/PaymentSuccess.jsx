@@ -17,6 +17,16 @@ import Sound from 'react-native-sound';
 
 const { width, height } = Dimensions.get('window');
 
+const amountFormatter = new Intl.NumberFormat('en-IN', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+export const formatPaidAmount = value => {
+  const numeric = Number(String(value ?? 0).replace(/[₹,]/g, '').trim());
+  return Number.isFinite(numeric) ? `₹${amountFormatter.format(numeric)}` : '—';
+};
+
 const PaymentSuccess = () => {
   const navigation = useNavigation();
   const route = useRoute();
@@ -141,8 +151,14 @@ const PaymentSuccess = () => {
               ]}
             >
               <Text style={styles.amountLabel}>Amount Paid</Text>
-              <Text variant="displaySmall" style={styles.amountValue}>
-                ₹{amount ? Number(amount).toFixed(2) : '0.00'}
+              <Text
+                variant="displaySmall"
+                style={styles.amountValue}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.5}
+              >
+                {formatPaidAmount(amount)}
               </Text>
             </Animated.View>
 
@@ -293,6 +309,7 @@ const styles = StyleSheet.create({
   amountSection: {
     alignItems: 'center',
     paddingVertical: 10,
+    paddingHorizontal: 24,
   },
   amountLabel: {
     fontSize: 14,
@@ -306,7 +323,9 @@ const styles = StyleSheet.create({
     // fontSize: 48,
     fontWeight: '900',
     color: '#fff',
-    letterSpacing: -1,
+    fontVariant: ['tabular-nums'],
+    textAlign: 'center',
+    maxWidth: '100%',
   },
   detailsCard: {
     marginHorizontal: 20,

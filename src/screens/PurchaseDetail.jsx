@@ -73,7 +73,7 @@ const PurchaseDetail = ({ route, navigation }) => {
     );
   }
 
-  const { authState } = useAuth();
+  const { authState, isNetRateEnabled } = useAuth();
   const storedata = authState?.user?.store;
 
   const [loading, setLoading] = useState(true);
@@ -380,6 +380,7 @@ const PurchaseDetail = ({ route, navigation }) => {
       currentDate: new Date(),
       currentTime: format(new Date(), 'HH:mm:ss'),
       isGstInvoice: vendorHasGst,
+      isNetRateEnabled,
       isFreePlan: true,
       appBrand: { name: 'AMDAANI', logoUrl: '' },
       payment,

@@ -23,6 +23,8 @@ import {
   TextInput,
 } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import PremiumBadge from '../../components/PremiumBadge';
+import { usePlanAccess } from '../../components/PlanAccess';
 import Navbar from '../../components/Navbar';
 import { useThemeContext } from '../../context/ThemeContext';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -39,6 +41,7 @@ const { width: screenWidth } = Dimensions.get('window');
 const Settings = () => {
   const { themeMode, setThemeMode } = useThemeContext();
   const theme = useTheme();
+  const { guard, planModal } = usePlanAccess();
   const { isEnabled, enable, disable } = useAppLock();
   const [visible, setVisible] = useState(false);
   const [buttonLayout, setButtonLayout] = useState({
@@ -59,6 +62,7 @@ const Settings = () => {
     hasPermission,
     isPurchaseOrderEnabled,
     isMrpEnabled,
+    isNetRateEnabled,
     updateAuthState,
   } = useAuth();
 
@@ -75,6 +79,8 @@ const Settings = () => {
   const [stockLoading, setStockLoading] = useState(false);
   const [poLoading, setPoLoading] = useState(false);
   const [mrpLoading, setMrpLoading] = useState(false);
+const [netRateLoading, setNetRateLoading] = useState(false);
+
 
   // ── Change Email Modal ───────────────────────────────────────
   const [emailModalVisible, setEmailModalVisible] = useState(false);
@@ -237,6 +243,7 @@ const Settings = () => {
           stockManagement: newValue,
           purchaseOrderManagement: isPurchaseOrderEnabled,
           mrpManagement: isMrpEnabled,
+          showGstPerUnit: isNetRateEnabled,
         },
       });
       if (response?.success) {
@@ -273,6 +280,7 @@ const Settings = () => {
           purchaseOrderManagement: newValue,
           stockManagement: isStockEnabled,
           mrpManagement: isMrpEnabled,
+          showGstPerUnit: isNetRateEnabled,
         },
       });
       if (response?.success) {
@@ -309,6 +317,7 @@ const Settings = () => {
           mrpManagement: newValue,
           stockManagement: isStockEnabled,
           purchaseOrderManagement: isPurchaseOrderEnabled,
+          showGstPerUnit: isNetRateEnabled,
         },
       });
       if (response?.success) {
@@ -336,7 +345,41 @@ const Settings = () => {
     }
   };
 
-  // ── Theme Dropdown ───────────────────────────────────────────
+  const handleNetRateToggle = async () => {
+  try {
+    setNetRateLoading(true);
+    const newValue = !isNetRateEnabled;
+    const response = await api.put('/store/update-my-store', {
+      settings: {
+        showGstPerUnit: newValue,
+        stockManagement: isStockEnabled,
+        purchaseOrderManagement: isPurchaseOrderEnabled,
+        mrpManagement: isMrpEnabled,
+      },
+    });
+    console.log('netrate response settings:', response?.data?.settings);
+    if (response?.success) {
+      Toast.show({
+        type: 'success',
+        text1: 'Success',
+        text2: `Net Rate ${newValue ? 'enabled' : 'disabled'}`,
+      });
+      await fetchUserProfile();
+    } else {
+      Toast.show({
+        type: 'error',
+        text1: 'Error',
+        text2: response?.message || 'Failed to update settings',
+      });
+    }
+  } catch (e) {
+    Toast.show({ type: 'error', text1: 'Error', text2: 'Something went wrong' });
+  } finally {
+    setNetRateLoading(false);
+  }
+};
+
+// ── Theme Dropdown ───────────────────────────────────────────
   const themeOptions = {
     system: { label: 'System', icon: 'monitor' },
     light: { label: 'Light', icon: 'white-balance-sunny' },
@@ -452,18 +495,20 @@ const Settings = () => {
                 title: 'Stock Management',
                 description: 'Enable inventory tracking and stock adjustments',
                 icon: 'package-variant',
+                premium: true,
                 type: 'switch',
                 value: isStockEnabled,
-                onToggle: handleStockToggle,
+                onToggle: value => guard('Stock Management', () => handleStockToggle(value)),
                 disabled: stockLoading,
               },
               {
                 title: 'Purchase Management',
                 description: 'Enable purchase order features',
                 icon: 'cart-arrow-down',
+                premium: true,
                 type: 'switch',
                 value: isPurchaseOrderEnabled,
-                onToggle: handlePurchaseOrderToggle,
+                onToggle: value => guard('Purchase Management', () => handlePurchaseOrderToggle(value)),
                 disabled: poLoading,
               },
               {
@@ -474,6 +519,16 @@ const Settings = () => {
                 value: isMrpEnabled,
                 onToggle: handleMrpToggle,
                 disabled: mrpLoading,
+              },
+              {
+                title: 'Net Rate',
+                description:
+                  'Show Net Rate (per unit, incl. GST, after discount) in sale and purchase invoice',
+                icon: 'percent-outline',
+                type: 'switch',
+                value: isNetRateEnabled,
+                onToggle: handleNetRateToggle,
+                disabled: netRateLoading,
               },
             ],
           },
@@ -565,6 +620,7 @@ const Settings = () => {
               size={24}
               color={theme.colors.primary}
             />
+            {item.premium ? <PremiumBadge /> : null}
           </View>
         )}
         right={() => {
@@ -703,6 +759,7 @@ const Settings = () => {
     <SafeAreaView
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
+      {planModal}
       <Navbar title="Settings" />
       <FlatList
         data={settingsSections}

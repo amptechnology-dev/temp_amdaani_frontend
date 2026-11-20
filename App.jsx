@@ -80,6 +80,34 @@ import PurchaseReport from './src/screens/report/PurchaseReport';
 import SundryCreditorsReport from './src/screens/report/SundryCreditorsReport';
 import SundryDebtorsReport from './src/screens/report/SundryDebtorsReport';
 
+import { withStorePlan } from './src/components/PlanAccess';
+import StoreSelectionScreen from './src/screens/auth/StoreSelectionScreen';
+import CreateStoreScreen from './src/screens/auth/CreateStoreScreen';
+
+const PlannedVendorList = withStorePlan(VendorList, 'Vendors');
+const PlannedAddNewVendor = withStorePlan(AddNewVendor, 'Vendors');
+const PlannedVendorDueDetails = withStorePlan(VendorDueDetails, 'Vendors');
+const PlannedPurchase = withStorePlan(Purchase, 'Purchase Management');
+const PlannedPurchaseDetail = withStorePlan(PurchaseDetail, 'Purchase Management');
+const PlannedAddPurchaseItems = withStorePlan(AddPurchaseItems, 'Purchase Management');
+const PlannedAddPurchaseItem = withStorePlan(AddPurchaseItem, 'Purchase Management');
+const PlannedUsersList = withStorePlan(UsersList, 'Manage Staff');
+const PlannedUserActivity = withStorePlan(UserActivity, 'Manage Staff');
+const PlannedAdjustStock = withStorePlan(AdjustStock, 'Stock Management');
+const PlannedStockTransactionScreen = withStorePlan(StockTransactionScreen, 'Stock Management');
+const PlannedStockReport = withStorePlan(StockReport, 'Stock Management');
+const PlannedSalesReport = withStorePlan(SalesReport, 'Reports');
+const PlannedReportScreen = withStorePlan(ReportScreen, 'Reports');
+const PlannedProductReport = withStorePlan(ProductReport, 'Reports');
+const PlannedProductWiseSalesReport = withStorePlan(ProductWiseSalesReport, 'Reports');
+const PlannedExpenseHeadReport = withStorePlan(ExpenseHeadReport, 'Reports');
+const PlannedGstReport = withStorePlan(GstReport, 'Reports');
+const PlannedProfitLossReport = withStorePlan(ProfitLossReport, 'Reports');
+const PlannedPurchaseReport = withStorePlan(PurchaseReport, 'Reports');
+const PlannedSundryCreditorsReport = withStorePlan(SundryCreditorsReport, 'Reports');
+const PlannedSundryDebtorsReport = withStorePlan(SundryDebtorsReport, 'Reports');
+const PlannedTransactions = withStorePlan(Transactions, route => route.params?.purchase ? 'Purchase Management' : null);
+
 const Stack = createStackNavigator();
 
 function RootNavigator() {
@@ -129,6 +157,8 @@ function RootNavigator() {
         initialRouteName={authState.isAuthenticated ? 'MainTabs' : 'Auth'}
       >
         <Stack.Screen name="Auth" component={AuthNavigator} />
+        <Stack.Screen name="SwitchStore" component={StoreSelectionScreen} initialParams={{ switching: true }} />
+        <Stack.Screen name="CreateStore" component={CreateStoreScreen} />
         <Stack.Screen name="MainTabs" component={TabNavigator} />
         <Stack.Screen name="AddItem" component={AddItem} />
         <Stack.Screen name="ItemDetails" component={ItemDetails} />
@@ -147,21 +177,21 @@ function RootNavigator() {
         <Stack.Screen name="PaymentScreen" component={PaymentScreen} />
         <Stack.Screen name="PaymentSuccess" component={PaymentSuccess} />
         <Stack.Screen name="PaymentFailure" component={PaymentFailure} />
-        <Stack.Screen name="Transactions" component={Transactions} />
+        <Stack.Screen name="Transactions" component={PlannedTransactions} />
         <Stack.Screen name="PlanTransactions" component={PlanTransactions} />
         <Stack.Screen name="DueInvoiceDetails" component={DueInvoiceDetails} />
         <Stack.Screen name="AllTransactions" component={AllTransactions} />
-        <Stack.Screen name="VendorDueDetails" component={VendorDueDetails} />
+        <Stack.Screen name="VendorDueDetails" component={PlannedVendorDueDetails} />
         <Stack.Screen name="Expenses" component={Expenses} />
         <Stack.Screen name="Tutorial" component={Tutorial} />
         <Stack.Screen name="TagTutorial" component={TagTutorial} />
-        <Stack.Screen name="ExpenseHeadReport" component={ExpenseHeadReport} />
-        <Stack.Screen name="PurchaseDetail" component={PurchaseDetail} />
-        <Stack.Screen name="GstReport" component={GstReport} />
-        <Stack.Screen name="UserList" component={UsersList} />
-        <Stack.Screen name="AddPurchaseItems" component={AddPurchaseItems} />
-        <Stack.Screen name="AddPurchaseItem" component={AddPurchaseItem} />
-        <Stack.Screen name="UserActivity" component={UserActivity} />
+        <Stack.Screen name="ExpenseHeadReport" component={PlannedExpenseHeadReport} />
+        <Stack.Screen name="PurchaseDetail" component={PlannedPurchaseDetail} />
+        <Stack.Screen name="GstReport" component={PlannedGstReport} />
+        <Stack.Screen name="UserList" component={PlannedUsersList} />
+        <Stack.Screen name="AddPurchaseItems" component={PlannedAddPurchaseItems} />
+        <Stack.Screen name="AddPurchaseItem" component={PlannedAddPurchaseItem} />
+        <Stack.Screen name="UserActivity" component={PlannedUserActivity} />
         <Stack.Screen name="ActivePlanDetails" component={ActivePlanDetails} />
 
         <Stack.Screen
@@ -170,12 +200,12 @@ function RootNavigator() {
         />
         <Stack.Screen
           name="ProductWiseSalesReport"
-          component={ProductWiseSalesReport}
+          component={PlannedProductWiseSalesReport}
         />
-        <Stack.Screen name="Stocks" component={AdjustStock} />
+        <Stack.Screen name="Stocks" component={PlannedAdjustStock} />
         <Stack.Screen
           name="StockTransactionScreen"
-          component={StockTransactionScreen}
+          component={PlannedStockTransactionScreen}
         />
         <Stack.Screen name="OurProduct" component={OurProduct} />
         <Stack.Screen
@@ -203,24 +233,24 @@ function RootNavigator() {
             }),
           }}
         />
-        <Stack.Screen name="Report" component={ReportScreen} />
-        <Stack.Screen name="SalesReport" component={SalesReport} />
-        <Stack.Screen name="ProductReport" component={ProductReport} />
-        <Stack.Screen name="ProfitLossReport" component={ProfitLossReport} />
+        <Stack.Screen name="Report" component={PlannedReportScreen} />
+        <Stack.Screen name="SalesReport" component={PlannedSalesReport} />
+        <Stack.Screen name="ProductReport" component={PlannedProductReport} />
+        <Stack.Screen name="ProfitLossReport" component={PlannedProfitLossReport} />
         <Stack.Screen name="Feedback" component={Feedback} />
-        <Stack.Screen name="VendorList" component={VendorList} />
-        <Stack.Screen name="AddVendor" component={AddNewVendor} />
-        <Stack.Screen name="Purchase" component={Purchase} />
-        <Stack.Screen name="StockReport" component={StockReport} />
-        <Stack.Screen name="PurchaseReport" component={PurchaseReport} />
+        <Stack.Screen name="VendorList" component={PlannedVendorList} />
+        <Stack.Screen name="AddVendor" component={PlannedAddNewVendor} />
+        <Stack.Screen name="Purchase" component={PlannedPurchase} />
+        <Stack.Screen name="StockReport" component={PlannedStockReport} />
+        <Stack.Screen name="PurchaseReport" component={PlannedPurchaseReport} />
 
         <Stack.Screen
           name="SundryCreditorsReport"
-          component={SundryCreditorsReport}
+          component={PlannedSundryCreditorsReport}
         />
         <Stack.Screen
           name="SundryDebtorsReport"
-          component={SundryDebtorsReport}
+          component={PlannedSundryDebtorsReport}
         />
       </Stack.Navigator>
       <Toast config={toastConfig} />
@@ -337,7 +367,7 @@ function AuthAwareApp() {
   return authState.isAuthenticated ? (
     <AppLockProvider>
       <AppLockGate>
-        <NavigationContainer ref={navRef} linking={linking}>
+        <NavigationContainer key={authState.user?.store?._id || 'session'} ref={navRef} linking={linking}>
           <RootNavigator />
         </NavigationContainer>
       </AppLockGate>

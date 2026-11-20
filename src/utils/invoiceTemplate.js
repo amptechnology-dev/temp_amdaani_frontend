@@ -15,6 +15,7 @@ export const generateInvoiceHTML = ({
   invoiceDate,
   isGstInvoice,
   isMrpEnabled = false,
+  isNetRateEnabled = false,
   isFreePlan = true,
   appBrand = { name: 'AMDAANI', logoUrl: '' },
   pageFormat = 'a4',
@@ -113,6 +114,15 @@ export const generateInvoiceHTML = ({
                 : `&#8212;`
             }
           </td>`
+            : ''
+        }
+        ${
+          isNetRateEnabled
+            ? `<td class="rate">&#8377;${Math.max(
+                0,
+                Number(item.sellingPrice ?? item.price ?? 0) -
+                  Number(item.discount ?? item.discountPrice ?? 0),
+              ).toFixed(2)}</td>`
             : ''
         }
         <td class="total-amount">&#8377;${totalAmount.toFixed(2)}</td>
@@ -227,7 +237,8 @@ export const generateInvoiceHTML = ({
   );
 
   // ✅ colspan: 5 base cols + discount(1) + if GST: taxable(1) + gst(1)
-  const colspanCount = (isGstInvoice ? 7 : 5) + (isMrpEnabled ? 1 : 0);
+  const colspanCount =
+    (isGstInvoice ? 7 : 5) + (isMrpEnabled ? 1 : 0) + (isNetRateEnabled ? 1 : 0);
   console.log("mrf",)
   return /*html*/ `
   <!DOCTYPE html>
@@ -485,6 +496,7 @@ export const generateInvoiceHTML = ({
                           ? `<th>Taxable Value(&#8377;)</th><th>GST Amt.(%)</th>`
                           : ''
                       }
+                      ${isNetRateEnabled ? `<th>Net Rate(&#8377;)</th>` : ''}
                       <th>Amount(&#8377;)</th>
                     </tr>
                   </thead>
@@ -516,7 +528,7 @@ export const generateInvoiceHTML = ({
                         2,
                       )}</td>
                     </tr>
-
+                      ${isNetRateEnabled ? `<td></td>` : ''}
                     <!-- Amount in Words + Totals -->
                     <tr class="totals-row no-break">
                       <td colspan="${colspanCount}" rowspan="${totalsRowCount}"

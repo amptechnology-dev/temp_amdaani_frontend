@@ -3,6 +3,8 @@ import { View, StyleSheet, Animated, Pressable, Image } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { FAB, Text, useTheme } from 'react-native-paper';
 import { useFocusEffect } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import PremiumBadge from '../components/PremiumBadge';
 import CustomTabBar from './CustomTabBar';
 import HomeScreen from '../screens/home/HomeScreen';
 import AppHeader from '../components/AppHeader';
@@ -20,7 +22,8 @@ const Tab = createBottomTabNavigator();
 const TabNavigator = () => {
   const navigation = useNavigation();
   const theme = useTheme();
-  const { authState, hasPermission, isPurchaseOrderEnabled } = useAuth();
+  const insets = useSafeAreaInsets();
+  const { authState, hasPermission, isPurchaseOrderEnabled, fetchSubscription } = useAuth();
   const user = authState?.user;
   const store = authState?.user?.store;
   const [fabOpen, setFabOpen] = useState(false);
@@ -44,157 +47,14 @@ const TabNavigator = () => {
     useRef(new Animated.Value(0)).current,
   ];
 
-  // Check subscription status
-  // Check subscription status
+  const refreshPlanRef = useRef(fetchSubscription);
+  refreshPlanRef.current = fetchSubscription;
   const checkSubscriptionStatus = async () => {
-    try {
-      // console.log('🔍 Checking subscription status...');
-
-      const response = await api.get('/subscription/get-active-subscriptions');
-      // console.log('Subscription API Response:', response);
-
-      // If API succeeded but no active subscription found
-      if (response.success && !response.data) {
-        // console.log('⚠️ No active subscription found for this store');
-        setCurrentSubscription(null);
-        setSubscriptionMessage(
-          "You don't have any active plan. Choose one of the options below to continue using the app.",
-        );
-        try {
-          const lastResponse = await api.get(
-            '/subscription/get-last-subscription',
-          );
-          // console.log('Last Subscription API Response:', lastResponse);
-          if (lastResponse.success && lastResponse.data) {
-            setCurrentSubscription(lastResponse.data);
-          }
-        } catch (err) {
-          // console.log('❌ Error fetching last subscription:', err.message);
-        }
-        // Toast.show({
-        //   type: 'info',
-        //   text1: 'No Active Subscription',
-        //   text2: 'Please choose a plan to continue using the app.',
-        // });
-        navigation.navigate('Pricings');
-        setShowSubscriptionSheet(true);
-
-        setTimeout(() => {
-          if (subscriptionSheetRef.current) {
-            requestAnimationFrame(() => {
-              subscriptionSheetRef.current?.present?.();
-            });
-          } else {
-            console.warn('Bottom sheet ref not ready yet');
-          }
-        }, 300);
-        return;
-      }
-
-      // Extract subscription info if available
-      const sub = response.data?.subscription;
-      if (response.success && sub) {
-        const now = new Date();
-        const endDate = new Date(sub.endDate);
-        const isExpired =
-          !sub.status || sub.status !== 'active' || endDate < now;
-
-        if (isExpired) {
-          // console.log('⚠️ Subscription expired or inactive');
-          setCurrentSubscription(null);
-          setSubscriptionMessage(
-            'Your plan has expired. Please renew to continue Invoice generation.',
-          );
-
-          try {
-            const lastResponse = await api.get(
-              '/subscription/get-last-subscription',
-            );
-            // console.log('Last Subscription API Response:', lastResponse);
-            if (lastResponse.success && lastResponse.data) {
-              setCurrentSubscription(lastResponse.data);
-            }
-          } catch (err) {
-            // console.log('❌ Error fetching last subscription:', err.message);
-          }
-          setShowSubscriptionSheet(true);
-
-          setTimeout(() => {
-            if (subscriptionSheetRef.current) {
-              requestAnimationFrame(() => {
-                subscriptionSheetRef.current?.present?.();
-              });
-            } else {
-              console.warn('Bottom sheet ref not ready yet');
-            }
-          }, 300);
-        } else {
-          // console.log('✅ Active subscription found:', sub);
-          setCurrentSubscription(sub);
-          setShowSubscriptionSheet(false);
-          subscriptionSheetRef.current?.close?.();
-        }
-        return;
-      }
-
-      // If success but response structure unexpected
-      // console.log('⚠️ Unexpected subscription response structure');
-      setCurrentSubscription(null);
-      setSubscriptionMessage(
-        'Unable to verify your subscription. Please check again or view plans.',
-      );
-      setShowSubscriptionSheet(true);
-      navigation.navigate('Pricings');
-      setTimeout(() => {
-        if (subscriptionSheetRef.current) {
-          requestAnimationFrame(() => {
-            subscriptionSheetRef.current?.present?.();
-          });
-        } else {
-          console.warn('Bottom sheet ref not ready yet');
-        }
-      }, 300);
-    } catch (error) {
-      // console.log('❌ Error checking subscription status:', error.message);
-
-      // Do NOT show subscription sheet for network errors
-      if (
-        error.message.includes('Network Error') ||
-        error.message.includes('timeout') ||
-        error.response === undefined
-      ) {
-        // console.log('🌐 Network issue — not showing subscription sheet');
-        return;
-      }
-
-      // For server errors (non-network)
-      // console.log('⚠️ Server error — showing subscription sheet fallback');
-      setCurrentSubscription(null);
-      setSubscriptionMessage(
-        'Unable to verify your plan at the moment. Please check again later.',
-      );
-      setShowSubscriptionSheet(true);
-      setTimeout(() => {
-        if (subscriptionSheetRef.current) {
-          requestAnimationFrame(() => {
-            subscriptionSheetRef.current?.present?.();
-          });
-        } else {
-          console.warn('Bottom sheet ref not ready yet');
-        }
-      }, 300);
-    }
+    await refreshPlanRef.current();
   };
-
-  // Check subscription when tab navigator comes into focus
-  // useFocusEffect(
-  //   React.useCallback(() => {
-  //     checkSubscriptionStatus();
-  //   }, []),
-  // );
-  useEffect(() => {
-    checkSubscriptionStatus();
-  }, []);
+  useFocusEffect(React.useCallback(() => {
+    refreshPlanRef.current();
+  }, []));
 
   // Handle successful subscription actions
   const handleSubscriptionSuccess = () => {
@@ -252,7 +112,7 @@ const TabNavigator = () => {
   const radii = [130, 110, 110];
   // index 0 = top (Sales Invoice), index 1 = left, index 2 = right
 
-  const ActionButton = ({ index, icon, label, onPress }) => {
+  const ActionButton = ({ index, icon, label, onPress, premium }) => {
     const anim = actionAnimations[index];
     const angle = (angles[index] * Math.PI) / 180;
 
@@ -309,6 +169,7 @@ const TabNavigator = () => {
           style={[styles.fabAction, { backgroundColor: theme.colors.primary }]}
           onPress={handleActionPress}
         />
+        {premium ? <PremiumBadge /> : null}
       </Animated.View>
     );
   };
@@ -322,46 +183,43 @@ const TabNavigator = () => {
     // Or any other custom logic
   };
 
-  console.log('-->', user);
+  const renderTabHeader = (overlay = false) => (
+    <AppHeader
+      overlay={overlay}
+      statusBarHeight={overlay ? insets.top : undefined}
+      style={overlay ? { height: 64 } : undefined}
+      title="AMDAANI"
+      logoSource={require('../assets/images/amdaani-header.jpg')}
+      logoUrl={user?.store?.logoUrl}
+      avatarUri={`https://ui-avatars.com/api/?name=${encodeURIComponent(
+        store?.name || 'User',
+      )}&background=random`}
+      showSettings={hasPermission(permissions.CAN_MANAGE_SETTINGS)}
+      showAvatar={hasPermission(permissions.CAN_MANAGE_SETTINGS)}
+      onSettingsPress={() => navigation.navigate('Settings')}
+    />
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <Tab.Navigator
         screenOptions={({ route }) => ({
-          header: () => (
-            <AppHeader
-              showSettings={hasPermission(permissions.CAN_MANAGE_SETTINGS)}
-              showAvataronRight={hasPermission(permissions.CAN_MANAGE_SETTINGS)}
-              logoUrl={user?.store?.logoUrl}
-              avatarUri={`https://ui-avatars.com/api/?name=${encodeURIComponent(
-                store?.name || 'User',
-              )}&background=random`}
-              onSettingsPress={() => {
-                navigation.navigate('Settings');
-              }}
-              customLeftContent={
-                <View style={styles.brandingContent}>
-                  <View style={styles.appNameContainer}>
-                    <Text
-                      variant="titleLarge"
-                      style={[
-                        styles.appName,
-                        { color: theme.colors.onSurface },
-                      ]}
-                    >
-                      AMDAANI
-                    </Text>
-                  </View>
-                </View>
-              }
-            />
-          ),
+          tabBarStyle: { position: 'absolute' },
+          header: () => renderTabHeader(false),
         })}
         tabBar={props => (
           <CustomTabBar {...props} fabOpen={fabOpen} setFabOpen={setFabOpen} />
         )}
       >
-        <Tab.Screen name="Dashboard" component={Dashboard} />
+        <Tab.Screen
+          name="Dashboard"
+          component={Dashboard}
+          options={{
+            headerTransparent: true,
+            headerStyle: { height: 64 + insets.top },
+            header: () => renderTabHeader(true),
+          }}
+        />
         <Tab.Screen name="Invoice" component={HomeScreen} />
         <Tab.Screen
           name="Add"
@@ -455,6 +313,7 @@ const TabNavigator = () => {
             <ActionButton
               index={2}
               icon="cart-plus"
+              premium
               label="Create Purchase"
               onPress={() => {
                 if (hasPermission(permissions.CAN_CREATE_PURCHASES)) {

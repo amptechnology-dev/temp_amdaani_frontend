@@ -16,6 +16,7 @@ export const generatePurchaseHTML = ({
   storedata,
   invoiceDate,
   isGstInvoice,
+  isNetRateEnabled = false,
   isFreePlan = true,
   appBrand = { name: 'AMDAANI', logoUrl: '' },
   payment = { paid: 0, due: 0, status: 'unpaid' },
@@ -124,6 +125,11 @@ export const generatePurchaseHTML = ({
               : `&#8212;`
           }
         </td>
+        ${
+          isNetRateEnabled
+            ? `<td class="rate">&#8377;${netRate.toFixed(2)}</td>`
+            : ''
+        }
         <td class="total-amount">&#8377;${totalAmount.toFixed(2)}</td>
       </tr>
     `;
@@ -221,7 +227,7 @@ export const generatePurchaseHTML = ({
     ? effectiveRoundOff
     : 0;
 
-  const colspanCount = 8;
+  const colspanCount = 8 + (isNetRateEnabled ? 1 : 0);              
 
   const totalsRowCount =
     2 + // subtotal + total tax
@@ -422,6 +428,7 @@ export const generatePurchaseHTML = ({
                       <th>Discount(&#8377;)</th>
                       <th>Taxable Value(&#8377;)</th>
                       <th>GST Amt.(%)</th>
+                      ${isNetRateEnabled ? `<th>Net Rate(&#8377;)</th>` : ''}
                       <th>Amount(&#8377;)</th>
                     </tr>
                   </thead>
@@ -441,6 +448,7 @@ export const generatePurchaseHTML = ({
                       )}</td>
                       <td>&#8377;${totalTaxable.toFixed(2)}</td>
                       <td class="gst-amount">&#8377;${totalGST.toFixed(2)}</td>
+                                            ${isNetRateEnabled ? `<td></td>` : ''}
                       <td class="total-amount">&#8377;${totalAmount.toFixed(
                         2,
                       )}</td>

@@ -1,449 +1,555 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
   FlatList,
-  Linking,
-  Animated,
-  StyleSheet,
-  Platform,
   Image,
+  Modal,
+  ScrollView,
+  Linking,
+  StyleSheet,
   TouchableOpacity,
 } from 'react-native';
-import { Text, Button, useTheme } from 'react-native-paper';
-import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import Navbar from '../../components/Navbar';
-import { useRoute } from '@react-navigation/native';
+import {
+  Text,
+  Button,
+  Chip,
+  Surface,
+  ActivityIndicator,
+  useTheme,
+} from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import MCIcon from 'react-native-vector-icons/MaterialCommunityIcons';
+import Navbar from '../../components/Navbar';
 
-const products = [
-  {
-    id: '1',
-    name: 'AMP Thermal Printer',
-    subtitle: '58mm Bluetooth',
-    description:
-      'High-speed thermal printer compatible with Android, iOS & Windows.',
-    price: 1799,
-    originalPrice: 1799,
-    image:
-      'https://cdn.amptechnology.in/0199dcb9-7d78-7000-8be8-56c84c67ba61.webp',
-    badge: 'BESTSELLER',
-    rating: 4.8,
-    reviews: 120,
-  },
-  {
-    id: '2',
-    name: 'Thermal Paper Roll',
-    subtitle: '58mm × 10m',
-    description: 'Premium quality thermal rolls with long-lasting prints.',
-    price: 20,
-    originalPrice: 20,
-    image:
-      'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSDxCrG8KPWXoAf9bFDEVjYJsDUg_iRxQJt4pCd_636p5rHG8nzJvaR-eUumDox0cxnqpc&usqp=CAU',
-    badge: 'POPULAR',
-    rating: 4.6,
-    reviews: 89,
-  },
-];
+// ⚠️ Fill these in with the same values the web uses
+const PRODUCTS_API_URL = 'https://YOUR-PRODUCTS-API-URL';
+const PRODUCTS_STORE_ID = 'YOUR_PRODUCTS_STORE_ID';
+const WHATSAPP_NUMBER = '918697972001';
 
-const ProductCard = ({ item, index, onBuyPress, theme, highlightedId }) => {
-  const scaleAnim = useRef(new Animated.Value(1)).current;
-  const slideAnim = useRef(new Animated.Value(50)).current; // ← CHANGED: Start 50px below
+// ─── Helpers (same as web) ───
+const toNum = (v, fallback = 0) => {
+  if (v === null || v === undefined || v === '') return fallback;
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const formatINR = n => `₹${toNum(n).toLocaleString('en-IN')}`;
+const isVideo = (url = '') => /\.(mp4|webm|mov)(\?|$)/i.test(url);
 
-  useEffect(() => {
-    Animated.timing(slideAnim, {
-      toValue: 0,
-      duration: 500,
-      delay: index * 100,
-      useNativeDriver: true,
-    }).start();
-  }, [slideAnim, index]);
+const normalizeProduct = p => {
+  const flat = [];
+  (p.variants || []).forEach((v, vi) => {
+    if (v?.isActive === false) return;
+    const vImage = v.images?.[0] || '';
+    if (Array.isArray(v.sizeVariants) && v.sizeVariants.length > 0) {
+      v.sizeVariants.forEach((sv, si) => {
+        if (sv?.isActive === false) return;
+        flat.push({
+          key: sv._id || `${vi}-${si}`,
+          label: [v.color, sv.size, sv.weight && `${sv.weight}`]
+            .filter(Boolean)
+            .join(' · '),
+          image: vImage,
+          mrp: toNum(sv.mrp),
+          price: toNum(sv.offerPrice) || toNum(sv.mrp),
+          stock: toNum(sv.currentStock ?? sv.stock),
+        });
+      });
+    } else {
+      flat.push({
+        key: v._id || String(vi),
+        label: [v.color, v.size, v.weight && `${v.weight}`]
+          .filter(Boolean)
+          .join(' · '),
+        image: vImage,
+        mrp: toNum(v.mrp),
+        price: toNum(v.offerPrice) || toNum(v.mrp),
+        stock: toNum(v.currentStock ?? v.stock),
+      });
+    }
+  });
 
-  const handlePressIn = () => {
-    Animated.spring(scaleAnim, {
-      toValue: 0.96,
-      useNativeDriver: true,
-    }).start();
-  };
+  const candidates = [];
+  const baseOffer = toNum(p.offerPrice);
+  const baseMrp = toNum(p.mrp);
+  if (baseOffer > 0 || baseMrp > 0) {
+    candidates.push({ price: baseOffer || baseMrp, mrp: baseMrp });
+  }
+  flat.forEach(v => {
+    if (v.price > 0) candidates.push({ price: v.price, mrp: v.mrp });
+  });
+  candidates.sort((a, b) => a.price - b.price);
 
-  const handlePressOut = () => {
-    Animated.spring(scaleAnim, {
-      toValue: 1,
-      friction: 3,
-      tension: 40,
-      useNativeDriver: true,
-    }).start();
-  };
+  let price = candidates[0]?.price || 0;
+  let mrp = candidates[0]?.mrp || 0;
+  const hasRange = new Set(candidates.map(c => c.price)).size > 1;
 
-  const discount = Math.round(
-    ((item.originalPrice - item.price) / item.originalPrice) * 100,
+  const tiers = Array.isArray(p.priceTiers)
+    ? p.priceTiers.filter(t => toNum(t.price) > 0)
+    : [];
+
+  if (price <= 0 && toNum(p.minOfferPrice) > 0) price = toNum(p.minOfferPrice);
+  if (price <= 0 && toNum(p.minTierPrice) > 0) price = toNum(p.minTierPrice);
+
+  const priceOnRequest = Boolean(p.priceOnRequest) || price <= 0;
+  if (mrp <= price) mrp = 0;
+
+  const media = Array.from(
+    new Set([...(p.images || []), ...flat.map(v => v.image)].filter(Boolean)),
   );
+  const cover = media.find(m => !isVideo(m)) || '';
 
-  return (
-    <Animated.View
-      style={[
-        styles.cardContainer,
-        {
-          transform: [{ scale: scaleAnim }],
-          translateY: slideAnim,
-        },
-      ]}
-    >
-      <TouchableOpacity
-        activeOpacity={0.9}
-        onPress={() => onBuyPress(item)}
-        onPressIn={handlePressIn}
-        onPressOut={handlePressOut}
-      >
-        <View
-          style={[
-            styles.card,
-            {
-              backgroundColor:
-                highlightedId === item.id
-                  ? theme.colors.primaryContainer // a highlighted background
-                  : theme.colors.surface,
-              ...generateBoxShadow(),
-            },
-          ]}
-        >
-          {/* Image Container - NO PADDING */}
-          <View style={styles.imageContainer}>
-            <Image
-              source={{ uri: item.image }}
-              resizeMode="cover"
-              style={styles.cardImage}
-            />
+  const stockTracked = Boolean(p.hasStockManagement) && flat.length > 0;
+  const totalStock = stockTracked ? flat.reduce((s, v) => s + v.stock, 0) : null;
 
-            {/* Gradient Overlay */}
-            {/* <View style={styles.gradientOverlay} /> */}
+  return {
+    id: String(p._id ?? p.id),
+    name: p.name || 'Unnamed product',
+    description: p.description || '',
+    category: p.category?.name || '',
+    unit: p.unit || '',
+    productCode: p.productCode || '',
+    price,
+    mrp,
+    hasRange,
+    priceOnRequest,
+    tiers,
+    variants: flat,
+    media: media.filter(m => !isVideo(m)),
+    cover,
+    totalStock,
+    rating: toNum(p.averageRating),
+    reviews: toNum(p.totalReviews),
+  };
+};
 
-            {/* Badge */}
-            {/* <View style={styles.badgeContainer}>
-                            <View style={[styles.badge, { backgroundColor: theme.colors.primary }]}>
-                                <Text style={styles.badgeText}>{item.badge}</Text>
-                            </View>
-                        </View> */}
+// Plain fetch on purpose: our own auth token must not go to the external server
+const fetchProducts = async signal => {
+  const res = await fetch(
+    `${PRODUCTS_API_URL}/api/product/store/${encodeURIComponent(
+      PRODUCTS_STORE_ID,
+    )}/products`,
+    { signal },
+  );
+  if (!res.ok) throw new Error('Failed to load products. Please try again.');
+  const data = await res.json();
+  const list = Array.isArray(data) ? data : data?.products || data?.data || [];
+  return list.map(normalizeProduct);
+};
 
-            {/* Discount Badge */}
-            {/* {discount > 0 && (
-                            <View style={styles.discountBadge}>
-                                <Text style={styles.discountText}>-{discount}%</Text>
-                            </View>
-                        )} */}
-          </View>
-
-          {/* Content Section */}
-          <View style={styles.contentSection}>
-            {/* Title & Subtitle */}
-            <View style={styles.titleRow}>
-              <View style={styles.titleContainer}>
-                <Text
-                  variant="titleMedium"
-                  style={[
-                    styles.productName,
-                    { color: theme.colors.onSurface },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {item.name}
-                </Text>
-                <Text
-                  variant="bodySmall"
-                  style={[
-                    styles.subtitle,
-                    { color: theme.colors.onSurfaceVariant },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {item.subtitle}
-                </Text>
-              </View>
-            </View>
-
-            {/* Rating */}
-            {/* <View style={styles.ratingContainer}>
-                            <Icon name="star" size={14} color="#FFA000" />
-                            <Text style={[styles.ratingText, { color: theme.colors.onSurface }]}>
-                                {item.rating}
-                            </Text>
-                            <Text style={[styles.reviewText, { color: theme.colors.onSurfaceVariant }]}>
-                                ({item.reviews} reviews)
-                            </Text>
-                        </View> */}
-
-            {/* Description */}
-            <Text
-              variant="bodySmall"
-              style={[
-                styles.description,
-                { color: theme.colors.onSurfaceVariant },
-              ]}
-              numberOfLines={2}
-            >
-              {item.description}
-            </Text>
-
-            {/* Price & Action Row */}
-            <View style={styles.bottomRow}>
-              <View style={styles.priceContainer}>
-                <Text
-                  variant="titleLarge"
-                  style={[styles.price, { color: theme.colors.primary }]}
-                >
-                  ₹{item.price.toLocaleString('en-IN')}
-                </Text>
-                {/* {item.originalPrice && (
-                                    <Text
-                                        variant="bodySmall"
-                                        style={[styles.originalPrice, { color: theme.colors.onSurfaceVariant }]}
-                                    >
-                                        ₹{item.originalPrice.toLocaleString('en-IN')}
-                                    </Text>
-                                )} */}
-              </View>
-
-              <Button
-                mode="contained"
-                icon="whatsapp"
-                buttonColor={theme.colors.primary}
-                textColor="#fff"
-                style={styles.buyButton}
-                labelStyle={styles.buttonLabel}
-                contentStyle={styles.buttonContent}
-                onPress={() => onBuyPress(item)}
-              >
-                Buy Now
-              </Button>
-            </View>
-          </View>
-        </View>
-      </TouchableOpacity>
-    </Animated.View>
+const openWhatsApp = item => {
+  const priceText = item.priceOnRequest
+    ? 'Please share the price.'
+    : `Price: ${item.hasRange ? 'from ' : ''}${formatINR(item.price)}.`;
+  const message = `Hello! I am interested in *${item.name}*${
+    item.productCode ? ` (${item.productCode})` : ''
+  }. ${priceText} Please share more details.`;
+  Linking.openURL(
+    `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`,
   );
 };
 
-const OurProduct = () => {
+// ─── UI pieces ───
+const ProductImage = ({ uri, name, style }) => {
   const theme = useTheme();
-  const route = useRoute();
-  const flatListRef = useRef(null);
-
-  const [highlightedId, setHighlightedId] = React.useState(null);
-
-  const openWhatsApp = item => {
-    const phoneNumber = '918697972001';
-    const message = `Hello! I am interested in buying *${item.name}* (₹${item.price}). Please share more details.`;
-    const url = `https://wa.me/${phoneNumber}?text=${encodeURIComponent(
-      message,
-    )}`;
-    Linking.openURL(url).catch(err =>
-      console.error('Error opening WhatsApp:', err),
+  const [failed, setFailed] = useState(false);
+  if (!uri || failed) {
+    return (
+      <View
+        style={[
+          style,
+          styles.placeholder,
+          { backgroundColor: theme.colors.surfaceVariant },
+        ]}
+      >
+        <Text style={{ fontSize: 40, fontWeight: '900', opacity: 0.3 }}>
+          {name?.charAt(0).toUpperCase() || 'P'}
+        </Text>
+      </View>
     );
-  };
-
-  useEffect(() => {
-    if (route.params?.id) {
-      const productIndex = products.findIndex(p => p.id === route.params.id);
-      if (productIndex !== -1 && flatListRef.current) {
-        // scroll to product after short delay to ensure list rendered
-        setTimeout(() => {
-          flatListRef.current.scrollToIndex({
-            index: productIndex,
-            animated: true,
-          });
-          setHighlightedId(route.params.id);
-          // remove highlight after 2 seconds
-          setTimeout(() => setHighlightedId(null), 2000);
-        }, 600);
-      }
-    }
-  }, [route.params?.id]);
-
-  const renderItem = ({ item, index }) => (
-    <ProductCard
-      item={item}
-      index={index}
-      onBuyPress={openWhatsApp}
-      theme={theme}
-      highlightedId={highlightedId}
+  }
+  return (
+    <Image
+      source={{ uri }}
+      style={style}
+      resizeMode="contain"
+      onError={() => setFailed(true)}
     />
   );
+};
+
+const PriceBlock = ({ item, large }) => {
+  const theme = useTheme();
+  const discount =
+    item.mrp > item.price
+      ? Math.round(((item.mrp - item.price) / item.mrp) * 100)
+      : 0;
+
+  if (item.priceOnRequest) {
+    return (
+      <Text variant={large ? 'titleLarge' : 'titleSmall'} style={{ fontWeight: '700' }}>
+        Price on request
+      </Text>
+    );
+  }
+  return (
+    <View style={styles.priceRow}>
+      {item.hasRange && (
+        <Text variant="labelSmall" style={{ color: theme.colors.onSurfaceVariant }}>
+          FROM
+        </Text>
+      )}
+      <Text
+        variant={large ? 'headlineMedium' : 'titleLarge'}
+        style={{ color: theme.colors.primary, fontWeight: '800' }}
+      >
+        {formatINR(item.price)}
+      </Text>
+      {item.mrp > 0 && (
+        <Text
+          variant="bodySmall"
+          style={{
+            color: theme.colors.onSurfaceVariant,
+            textDecorationLine: 'line-through',
+          }}
+        >
+          {formatINR(item.mrp)}
+        </Text>
+      )}
+      {discount > 0 && (
+        <Text variant="labelSmall" style={{ color: '#059669', fontWeight: '700' }}>
+          {discount}% OFF
+        </Text>
+      )}
+    </View>
+  );
+};
+
+const StockBadge = ({ stock }) => {
+  if (stock === null) return null;
+  const out = stock <= 0;
+  return (
+    <Text
+      variant="labelSmall"
+      style={{ color: out ? '#DC2626' : '#059669', fontWeight: '700' }}
+    >
+      ● {out ? 'Out of stock' : 'In stock'}
+    </Text>
+  );
+};
+
+const Rating = ({ rating, reviews }) => {
+  if (rating <= 0) return null;
+  return (
+    <View style={styles.inlineRow}>
+      <MCIcon name="star" size={14} color="#FBBF24" />
+      <Text variant="labelMedium" style={{ fontWeight: '600' }}>
+        {rating.toFixed(1)}
+      </Text>
+      {reviews > 0 && <Text variant="labelSmall">({reviews})</Text>}
+    </View>
+  );
+};
+
+const ProductCard = ({ item, onOpen }) => {
+  const theme = useTheme();
+  return (
+    <TouchableOpacity activeOpacity={0.9} onPress={() => onOpen(item)}>
+      <Surface style={[styles.card, { backgroundColor: theme.colors.surface }]} elevation={1}>
+        <View>
+          <ProductImage uri={item.cover} name={item.name} style={styles.cardImage} />
+          {!!item.category && (
+            <Chip compact style={styles.categoryChip} textStyle={{ fontSize: 10 }}>
+              {item.category}
+            </Chip>
+          )}
+          {item.tiers.length > 0 && (
+            <Chip
+              compact
+              style={styles.bulkChip}
+              textStyle={{ fontSize: 10, color: '#fff' }}
+            >
+              Bulk price
+            </Chip>
+          )}
+        </View>
+
+        <View style={styles.cardBody}>
+          <Text variant="titleMedium" numberOfLines={1} style={{ fontWeight: '700' }}>
+            {item.name}
+          </Text>
+          {!!item.description && (
+            <Text
+              variant="bodySmall"
+              numberOfLines={2}
+              style={{ color: theme.colors.onSurfaceVariant, marginTop: 2 }}
+            >
+              {item.description}
+            </Text>
+          )}
+
+          <View style={styles.metaRow}>
+            <Rating rating={item.rating} reviews={item.reviews} />
+            <StockBadge stock={item.totalStock} />
+            {item.variants.length > 0 && (
+              <Text variant="labelSmall">
+                {item.variants.length} option{item.variants.length > 1 ? 's' : ''}
+              </Text>
+            )}
+            {!!item.unit && <Text variant="labelSmall">{item.unit}</Text>}
+          </View>
+
+          <View style={styles.cardFooter}>
+            <View style={{ flex: 1 }}>
+              <PriceBlock item={item} />
+            </View>
+            <Button
+              mode="contained"
+              compact
+              icon="whatsapp"
+              onPress={() => openWhatsApp(item)}
+            >
+              Buy Now
+            </Button>
+          </View>
+        </View>
+      </Surface>
+    </TouchableOpacity>
+  );
+};
+
+const ProductDetail = ({ item, onClose }) => {
+  const theme = useTheme();
+  const [index, setIndex] = useState(0);
+  const media = item.media.length > 0 ? item.media : [''];
 
   return (
-    <SafeAreaView
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
-    >
+    <Modal visible animationType="slide" onRequestClose={onClose}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }}>
+        <View style={styles.detailTop}>
+          <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+            <MCIcon name="close" size={24} color={theme.colors.onSurface} />
+          </TouchableOpacity>
+        </View>
+
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 24 }}>
+          <ProductImage uri={media[index]} name={item.name} style={styles.detailImage} />
+          {media.length > 1 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 10 }}>
+              {media.map((m, i) => (
+                <TouchableOpacity key={m + i} onPress={() => setIndex(i)}>
+                  <Image
+                    source={{ uri: m }}
+                    style={[
+                      styles.thumb,
+                      { borderColor: i === index ? theme.colors.primary : 'transparent' },
+                    ]}
+                  />
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          )}
+
+          {!!item.category && (
+            <Text variant="labelSmall" style={{ marginTop: 8, opacity: 0.6 }}>
+              {item.category.toUpperCase()}
+              {item.productCode ? `  •  ${item.productCode}` : ''}
+            </Text>
+          )}
+          <Text variant="headlineSmall" style={{ fontWeight: '800', marginTop: 4 }}>
+            {item.name}
+          </Text>
+          <View style={[styles.metaRow, { marginVertical: 8 }]}>
+            <Rating rating={item.rating} reviews={item.reviews} />
+            <StockBadge stock={item.totalStock} />
+            {!!item.unit && <Text variant="labelMedium">Unit: {item.unit}</Text>}
+          </View>
+
+          <PriceBlock item={item} large />
+
+          {!!item.description && (
+            <Surface style={styles.section} elevation={0}>
+              <Text variant="labelSmall" style={styles.sectionTitle}>DESCRIPTION</Text>
+              <Text variant="bodyMedium">{item.description}</Text>
+            </Surface>
+          )}
+
+          {item.variants.length > 0 && (
+            <View style={{ marginTop: 16 }}>
+              <Text variant="labelSmall" style={styles.sectionTitle}>AVAILABLE OPTIONS</Text>
+              {item.variants.map(v => (
+                <View
+                  key={v.key}
+                  style={[styles.variantRow, { borderColor: theme.colors.outlineVariant }]}
+                >
+                  {!!v.image && !isVideo(v.image) && (
+                    <Image source={{ uri: v.image }} style={styles.variantImg} />
+                  )}
+                  <View style={{ flex: 1 }}>
+                    <Text variant="bodyMedium" style={{ fontWeight: '600' }}>
+                      {v.label || 'Standard'}
+                    </Text>
+                    {item.totalStock !== null && (
+                      <Text
+                        variant="labelSmall"
+                        style={{ color: v.stock > 0 ? '#059669' : '#DC2626' }}
+                      >
+                        {v.stock > 0 ? `${v.stock} in stock` : 'Out of stock'}
+                      </Text>
+                    )}
+                  </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    {v.price > 0 ? (
+                      <>
+                        <Text style={{ color: theme.colors.primary, fontWeight: '800' }}>
+                          {formatINR(v.price)}
+                        </Text>
+                        {v.mrp > v.price && (
+                          <Text
+                            variant="labelSmall"
+                            style={{ textDecorationLine: 'line-through', opacity: 0.6 }}
+                          >
+                            {formatINR(v.mrp)}
+                          </Text>
+                        )}
+                      </>
+                    ) : (
+                      <Text variant="labelMedium">On request</Text>
+                    )}
+                  </View>
+                </View>
+              ))}
+            </View>
+          )}
+
+          {item.tiers.length > 0 && (
+            <View style={{ marginTop: 16 }}>
+              <Text variant="labelSmall" style={styles.sectionTitle}>BULK PRICING</Text>
+              {item.tiers.map((t, i) => (
+                <View
+                  key={i}
+                  style={[styles.variantRow, { borderColor: theme.colors.outlineVariant }]}
+                >
+                  <Text style={{ flex: 1 }}>
+                    {t.maxQty ? `${t.minQty} – ${t.maxQty}` : `${t.minQty}+`}
+                  </Text>
+                  <Text style={{ fontWeight: '800' }}>{formatINR(t.price)} / unit</Text>
+                </View>
+              ))}
+            </View>
+          )}
+        </ScrollView>
+
+        <View style={{ padding: 16 }}>
+          <Button
+            mode="contained"
+            icon="whatsapp"
+            contentStyle={{ paddingVertical: 6 }}
+            onPress={() => openWhatsApp(item)}
+          >
+            {item.priceOnRequest ? 'Ask for price on WhatsApp' : 'Buy Now on WhatsApp'}
+          </Button>
+        </View>
+      </SafeAreaView>
+    </Modal>
+  );
+};
+
+// ─── Screen ───
+const OurProduct = () => {
+  const theme = useTheme();
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState(null);
+  const [selected, setSelected] = useState(null);
+
+  const load = useCallback(async (signal, isRefresh = false) => {
+    try {
+      isRefresh ? setRefreshing(true) : setLoading(true);
+      setError(null);
+      setProducts(await fetchProducts(signal));
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setError(err?.message || 'Failed to load products. Please try again.');
+    } finally {
+      if (!signal?.aborted) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
+
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <Navbar title="Our Products" />
-      <FlatList
-        ref={flatListRef}
-        data={products}
-        keyExtractor={item => item.id}
-        renderItem={renderItem}
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-      />
+
+      {loading ? (
+        <View style={styles.center}>
+          <ActivityIndicator />
+        </View>
+      ) : error ? (
+        <View style={styles.center}>
+          <Text variant="titleMedium" style={{ fontWeight: '700' }}>
+            Could not load products
+          </Text>
+          <Text style={{ marginVertical: 8, textAlign: 'center' }}>{error}</Text>
+          <Button mode="contained" onPress={() => load(undefined)}>
+            Try again
+          </Button>
+        </View>
+      ) : (
+        <FlatList
+          data={products}
+          keyExtractor={item => item.id}
+          renderItem={({ item }) => <ProductCard item={item} onOpen={setSelected} />}
+          contentContainerStyle={{ padding: 16, gap: 14 }}
+          refreshing={refreshing}
+          onRefresh={() => load(undefined, true)}
+          ListEmptyComponent={
+            <Text style={{ textAlign: 'center', marginTop: 60, opacity: 0.6 }}>
+              No products available right now.
+            </Text>
+          }
+        />
+      )}
+
+      {selected && <ProductDetail item={selected} onClose={() => setSelected(null)} />}
     </SafeAreaView>
   );
 };
 
-// Cross-Platform Shadow Generator
-const generateBoxShadow = () => {
-  if (Platform.OS === 'ios') {
-    return {
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.12,
-      shadowRadius: 8,
-    };
-  } else {
-    return {
-      elevation: 6,
-      shadowColor: '#000',
-    };
-  }
-};
-
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  listContent: {
-    paddingVertical: 16,
-    paddingHorizontal: 16,
-  },
-  cardContainer: {
-    marginBottom: 20,
-  },
-  card: {
-    borderRadius: 16,
-    overflow: 'hidden',
-  },
-  imageContainer: {
-    position: 'relative',
-    height: 140,
-  },
-  cardImage: {
-    height: '100%',
-    width: '100%',
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
-  },
-  gradientOverlay: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 80,
-    backgroundColor: 'rgba(0,0,0,0.15)',
-  },
-  badgeContainer: {
-    position: 'absolute',
-    top: 12,
-    left: 12,
-  },
-  badge: {
-    height: 24,
-    paddingHorizontal: 10,
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  badgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#fff',
-    letterSpacing: 0.5,
-  },
-  discountBadge: {
-    position: 'absolute',
-    top: 12,
-    right: 12,
-    backgroundColor: '#D32F2F',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  discountText: {
-    color: '#fff',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  contentSection: {
-    paddingTop: 14,
-    paddingBottom: 16,
-    paddingHorizontal: 16,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 6,
-  },
-  titleContainer: {
-    flex: 1,
-  },
-  productName: {
-    fontWeight: '700',
-    fontSize: 17,
-    lineHeight: 22,
-    marginBottom: 2,
-  },
-  subtitle: {
-    fontSize: 12,
-    opacity: 0.7,
-  },
-  ratingContainer: {
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  placeholder: { alignItems: 'center', justifyContent: 'center' },
+  card: { borderRadius: 16, overflow: 'hidden' },
+  cardImage: { width: '100%', height: 190 },
+  categoryChip: { position: 'absolute', top: 10, left: 10 },
+  bulkChip: { position: 'absolute', top: 10, right: 10, backgroundColor: '#7C3AED' },
+  cardBody: { padding: 14, gap: 4 },
+  metaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 6 },
+  inlineRow: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  priceRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', gap: 6 },
+  cardFooter: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 },
+  detailTop: { alignItems: 'flex-end', paddingHorizontal: 12, paddingTop: 4 },
+  closeBtn: { padding: 6 },
+  detailImage: { width: '100%', height: 280 },
+  thumb: { width: 56, height: 56, borderRadius: 8, marginRight: 8, borderWidth: 2 },
+  section: { marginTop: 16, padding: 12, borderRadius: 12 },
+  sectionTitle: { opacity: 0.6, marginBottom: 6, letterSpacing: 1 },
+  variantRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 10,
+    gap: 10,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  ratingText: {
-    fontSize: 13,
-    fontWeight: '600',
-    marginLeft: 4,
-  },
-  reviewText: {
-    fontSize: 12,
-    marginLeft: 4,
-    opacity: 0.6,
-  },
-  description: {
-    lineHeight: 18,
-    marginBottom: 14,
-    opacity: 0.85,
-  },
-  bottomRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  priceContainer: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 8,
-  },
-  price: {
-    fontWeight: '800',
-    fontSize: 22,
-    letterSpacing: -0.5,
-  },
-  originalPrice: {
-    textDecorationLine: 'line-through',
-    fontSize: 14,
-    opacity: 0.5,
-  },
-  buyButton: {
-    borderRadius: 10,
-    elevation: 0,
-  },
-  buttonContent: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  buttonLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    letterSpacing: 0.3,
-  },
+  variantImg: { width: 36, height: 36, borderRadius: 6 },
 });
 
 export default OurProduct;

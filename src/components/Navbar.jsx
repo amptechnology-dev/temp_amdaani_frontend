@@ -1,4 +1,5 @@
 import { useNavigation } from '@react-navigation/native';
+import { BlurView } from '@react-native-community/blur';
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { IconButton, Text, useTheme } from 'react-native-paper';
@@ -41,53 +42,99 @@ const Navbar = ({
     }
   };
 
+  const isDark = theme.dark;
+  const tint = isDark ? 'rgba(28,28,32,0.35)' : 'rgba(255,255,255,0.40)';
+  const chip = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.55)';
+  const borderColor = isDark ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.70)';
+
   return (
-    <View
-      style={[
-        styles.container,
-        { backgroundColor: theme.colors.background },
-        containerStyle,
-      ]}
-    >
-      {showBackButton && (
-        <IconButton
-          icon="arrow-left"
-          onPress={handleBack}
-          style={styles.backButton}
+    <View style={[styles.shadow, containerStyle]}>
+      <View style={[styles.glass, { borderColor }]}>
+        <BlurView
+          style={StyleSheet.absoluteFill}
+          blurType={isDark ? 'dark' : 'light'}
+          blurAmount={20}
+          overlayColor="transparent"
+          reducedTransparencyFallbackColor={isDark ? '#1c1c20' : '#ffffff'}
         />
-      )}
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { backgroundColor: tint }]}
+        />
 
-      <Text style={styles.title}>{title}</Text>
+        <View style={styles.row}>
+          {showBackButton && (
+            <IconButton
+              icon="arrow-left"
+              size={20}
+              onPress={handleBack}
+              containerColor={chip}
+              iconColor={theme.colors.onSurface}
+              style={styles.backButton}
+            />
+          )}
 
-      <View style={styles.rightContainer}>
-        {rightComponent}
-        {help && (
-          <IconButton
-            icon={'help-circle-outline'}
-            size={22}
-            onPress={handleHelpPress}
-          />
-        )}
+          <Text
+            numberOfLines={1}
+            style={[styles.title, { color: theme.colors.onSurface }]}
+          >
+            {title}
+          </Text>
+
+          <View style={styles.rightContainer}>
+            {rightComponent}
+            {help && (
+              <IconButton
+                icon="help-circle-outline"
+                size={20}
+                onPress={handleHelpPress}
+                containerColor={chip}
+                iconColor={theme.colors.onSurface}
+                style={styles.helpButton}
+              />
+            )}
+          </View>
+        </View>
       </View>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
+  shadow: {
+    marginHorizontal: 12,
+    marginTop: 8,
+    marginBottom: 6,
+    borderRadius: 28,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.12,
+    shadowRadius: 20,
+  },
+  glass: {
+    borderRadius: 28,
+    overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth * 2,
+  },
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 50,
-    width: '100%',
+    height: 56,
     paddingHorizontal: 8,
   },
   backButton: {
-    marginRight: 16,
+    margin: 0,
+    marginRight: 8,
+  },
+  helpButton: {
+    margin: 0,
+    marginLeft: 4,
   },
   title: {
-    fontSize: 18,
-    fontWeight: 'bold',
+    fontSize: 17,
+    fontWeight: '600',
     flex: 1,
+    letterSpacing: 0.2,
   },
   rightContainer: {
     flexDirection: 'row',

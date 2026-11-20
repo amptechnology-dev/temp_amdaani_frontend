@@ -33,6 +33,8 @@ import { useAuth } from '../../context/AuthContext';
 import { useRoute } from '@react-navigation/native';
 import Config from 'react-native-config';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import RNHTMLtoPDF from 'react-native-html-to-pdf';
+import Share from 'react-native-share';
 
 const CHUNK_SIZE = 25;
 
@@ -44,7 +46,8 @@ const GstReport = () => {
   const [gstData, setGstData] = useState([]); // only the "revealed" slice feeds FlatList
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [excelLoading, setExcelLoading] = useState(false);
+  const [excelLoading, setExcelLoading] = useState(false); // true during any export
+
   const [gstType, setGstType] = useState('sales');
 
   const [startDate, setStartDate] = useState(null);
@@ -285,26 +288,65 @@ const GstReport = () => {
     return true;
   };
 
-  const exportExcel = async () => {
-    // ✅ Check against the FULL fetched dataset, not just the visible chunk
+  const XLSX_MIME =
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+  const exportBaseName = () => {
+    const prefix = gstType === 'sales' ? 'GST_Sales' : 'GST_Purchase';
+    return `${prefix}_${toLocalISODate(
+      toSafeDate(startDate),
+    )}_to_${toLocalISODate(toSafeDate(endDate))}`;
+  };
+
+  const canExport = () => {
     if (!allGstDataRef.current.length) {
       Alert.alert('No Data', 'Generate a report first.');
-      return;
+      return false;
     }
     if (!startDate || !endDate) {
       Alert.alert('No Date Range', 'Please select a date range first.');
-      return;
+      return false;
     }
+    return true;
+  };
 
-    const hasPermission = await ensureAndroidDownloadPermission();
-    if (!hasPermission) {
-      Alert.alert(
-        'Permission Denied',
-        'Cannot save file without storage permission.',
-      );
-      return;
+  // File is always created in app-private storage first (always allowed),
+  // then copied to Downloads when the OS permits, then opened / shared.
+  const deliverFile = async (fileName, tmpPath, mime) => {
+    let savedPath = null;
+    if (Platform.OS === 'android') {
+      try {
+        const dest = `${RNFS.DownloadDirectoryPath}/${fileName}`;
+        if (await RNFS.exists(dest)) await RNFS.unlink(dest);
+        await RNFS.copyFile(tmpPath, dest);
+        savedPath = dest;
+      } catch (e) {
+        console.warn('Copy to Downloads failed:', e?.message);
+      }
     }
+    const openPath = savedPath || tmpPath;
+    try {
+      await FileViewer.open(openPath, { showOpenWithDialog: true });
+    } catch (openErr) {
+      try {
+        await Share.open({
+          url: `file://${openPath}`,
+          type: mime,
+          failOnCancel: false,
+        });
+      } catch (shareErr) {
+        Alert.alert(
+          'File Saved',
+          savedPath
+            ? `Saved to Downloads:\n${fileName}`
+            : `Saved in app storage:\n${openPath}`,
+        );
+      }
+    }
+  };
 
+  const exportExcel = async () => {
+    if (!canExport()) return;
     try {
       setExcelLoading(true);
 
@@ -317,62 +359,186 @@ const GstReport = () => {
       const token = storedAuth ? JSON.parse(storedAuth).accessToken : null;
 
       const baseURL =
-        Config.API_BASE_URL || 'https://amdaani.v1.amptechnology.in/api';
+        api?.defaults?.baseURL ||
+        Config.API_BASE_URL ||
+        'https://amdaani.v1.amptechnology.in/api';
+      const downloadUrl = `${String(baseURL).replace(
+        /\/+$/,
+        '',
+      )}${excelEndpoint}?${params}`;
 
-      // ✅ Use excelEndpoint derived from current gstType state
-      const downloadUrl = `${baseURL}${excelEndpoint}?${params}`;
-
-      const fileName =
-        gstType === 'sales'
-          ? `GST_Sales_${toLocalISODate(
-              toSafeDate(startDate),
-            )}_to_${toLocalISODate(toSafeDate(endDate))}.xlsx`
-          : `GST_Purchase_${toLocalISODate(
-              toSafeDate(startDate),
-            )}_to_${toLocalISODate(toSafeDate(endDate))}.xlsx`;
-
-      const downloadsDir =
-        Platform.OS === 'android'
-          ? RNFS.DownloadDirectoryPath
-          : RNFS.DocumentDirectoryPath;
-
-      const destPath = `${downloadsDir}/${fileName}`;
+      const fileName = `${exportBaseName()}.xlsx`;
+      const tmpPath = `${RNFS.CachesDirectoryPath}/${fileName}`;
+      if (await RNFS.exists(tmpPath)) await RNFS.unlink(tmpPath);
 
       console.log('Excel download URL:', downloadUrl);
-
       const result = await RNFS.downloadFile({
         fromUrl: downloadUrl,
-        toFile: destPath,
+        toFile: tmpPath,
         headers: {
           Authorization: `Bearer ${token}`,
-          Accept:
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          Accept: XLSX_MIME,
         },
         background: false,
         discretionary: false,
       }).promise;
+      console.log(
+        'Excel status:',
+        result.statusCode,
+        'bytes:',
+        result.bytesWritten,
+      );
 
-      if (result.statusCode === 200) {
+      if (result.statusCode !== 200) {
+        let serverMsg = '';
         try {
-          await FileViewer.open(destPath, { showOpenWithDialog: true });
-        } catch (openErr) {
-          Alert.alert(
-            'File Saved',
-            `Excel file saved to Downloads:\n${fileName}`,
-          );
-        }
-      } else {
+          serverMsg = (await RNFS.readFile(tmpPath, 'utf8')).slice(0, 200);
+        } catch (e) {}
         Alert.alert(
           'Download Failed',
-          `Server returned status ${result.statusCode}`,
+          `Server returned status ${result.statusCode}${
+            serverMsg ? `\n${serverMsg}` : ''
+          }`,
         );
+        return;
       }
+
+      // A real .xlsx is a zip file: first bytes "PK\x03\x04" = "UEsD" in base64
+      const head = await RNFS.read(tmpPath, 4, 0, 'base64');
+      if (!head.startsWith('UEsD')) {
+        let body = '';
+        try {
+          body = (await RNFS.readFile(tmpPath, 'utf8')).slice(0, 200);
+        } catch (e) {}
+        Alert.alert(
+          'Invalid Excel file',
+          `Server did not return an Excel file.${body ? `\n${body}` : ''}`,
+        );
+        return;
+      }
+
+      await deliverFile(fileName, tmpPath, XLSX_MIME);
     } catch (error) {
       console.error('Excel export error:', error?.message);
       Alert.alert(
         'Export Failed',
         error?.message || 'Could not download Excel file.',
       );
+    } finally {
+      setExcelLoading(false);
+    }
+  };
+
+  const exportJson = async () => {
+    if (!canExport()) return;
+    try {
+      setExcelLoading(true);
+      const fileName = `${exportBaseName()}.json`;
+      const tmpPath = `${RNFS.CachesDirectoryPath}/${fileName}`;
+      const payload = {
+        report: gstType === 'sales' ? 'GST Sales' : 'GST Purchase',
+        startDate: toLocalISODate(toSafeDate(startDate)),
+        endDate: toLocalISODate(toSafeDate(endDate)),
+        generatedAt: new Date().toISOString(),
+        totals,
+        rows: allGstDataRef.current,
+      };
+      await RNFS.writeFile(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
+      await deliverFile(fileName, tmpPath, 'application/json');
+    } catch (error) {
+      console.error('JSON export error:', error?.message);
+      Alert.alert('Export Failed', error?.message || 'Could not create JSON.');
+    } finally {
+      setExcelLoading(false);
+    }
+  };
+
+  const escapeHtml = v =>
+    String(v ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+  const exportPdf = async () => {
+    if (!canExport()) return;
+    try {
+      setExcelLoading(true);
+      const isSales = gstType === 'sales';
+      const money = v => Number(v || 0).toFixed(2);
+
+      const rowsHtml = allGstDataRef.current
+        .map((r, i) => {
+          const cgst = Number(r.cgstAmount || 0);
+          const sgst = Number(r.sgstAmount || 0);
+          const date = isSales ? r.invoiceDate : r.purchaseDate;
+          return `<tr>
+            <td>${i + 1}</td>
+            <td>${escapeHtml(isSales ? r.invoiceNumber : r.billNumber)}</td>
+            <td>${date ? new Date(date).toLocaleDateString('en-IN') : '-'}</td>
+            <td>${escapeHtml(isSales ? r.customerName : r.vendorName)}</td>
+            <td>${escapeHtml(isSales ? r.customerGst : r.vendorGst)}</td>
+            <td>${escapeHtml(r.item)}</td>
+            <td>${escapeHtml(r.hsn)}</td>
+            <td class="n">${escapeHtml(r.quantity)}</td>
+            <td class="n">${money(r.taxableValue)}</td>
+            <td class="n">${money(cgst)}</td>
+            <td class="n">${money(sgst)}</td>
+            <td class="n">${money(cgst + sgst)}</td>
+            <td class="n">${money(
+              isSales ? r.invoiceAmount : r.billAmount,
+            )}</td>
+          </tr>`;
+        })
+        .join('');
+
+      const html = `<html><head><meta charset="utf-8"><style>
+        body{font-family:Arial,sans-serif;font-size:9px;padding:12px;color:#000}
+        h2{margin:0 0 4px;font-size:14px}
+        .sub{color:#555;margin-bottom:8px}
+        table{width:100%;border-collapse:collapse}
+        th{background:#2c5aa0;color:#fff;padding:4px;border:1px solid #000}
+        td{padding:3px 4px;border:1px solid #999}
+        td.n{text-align:right}
+        tr.t td{font-weight:bold;background:#f0f4ff}
+      </style></head><body>
+        <h2>${isSales ? 'GST Sales Report' : 'GST Purchase Report'}</h2>
+        <div class="sub">${formattedRange} &nbsp;|&nbsp; Records: ${
+        totals.count
+      }</div>
+        <table>
+          <thead><tr>
+            <th>#</th><th>${
+              isSales ? 'Invoice No' : 'Bill No'
+            }</th><th>Date</th>
+            <th>${
+              isSales ? 'Customer' : 'Vendor'
+            }</th><th>GSTIN</th><th>Item</th>
+            <th>HSN</th><th>Qty</th><th>Taxable</th><th>CGST</th><th>SGST</th>
+            <th>Total GST</th><th>Amount</th>
+          </tr></thead>
+          <tbody>${rowsHtml}
+            <tr class="t"><td colspan="8">Total</td>
+              <td class="n">${money(totals.taxableValue)}</td>
+              <td class="n">${money(totals.cgst)}</td>
+              <td class="n">${money(totals.sgst)}</td>
+              <td class="n">${money(totals.totalGst)}</td>
+              <td class="n">${money(totals.totalAmount)}</td>
+            </tr>
+          </tbody>
+        </table></body></html>`;
+
+      const baseName = exportBaseName();
+      const file = await RNHTMLtoPDF.convert({
+        html,
+        fileName: baseName,
+        base64: false,
+        width: 842, // A4 landscape
+        height: 595,
+      });
+      await deliverFile(`${baseName}.pdf`, file.filePath, 'application/pdf');
+    } catch (error) {
+      console.error('PDF export error:', error?.message);
+      Alert.alert('Export Failed', error?.message || 'Could not create PDF.');
     } finally {
       setExcelLoading(false);
     }
@@ -539,15 +705,35 @@ const GstReport = () => {
           excelLoading ? (
             <ActivityIndicator size="small" style={{ marginRight: 12 }} />
           ) : (
-            <IconButton
-              icon="file-excel"
-              iconColor="green"
-              onPress={exportExcel}
-              disabled={
-                !allGstDataRef.current.length || loading || excelLoading
-              }
-              accessibilityLabel="Export Excel"
-            />
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <IconButton
+                icon="file-excel"
+                iconColor="green"
+                size={22}
+                style={{ margin: 0 }}
+                onPress={exportExcel}
+                disabled={!allGstDataRef.current.length || loading}
+                accessibilityLabel="Export Excel"
+              />
+              <IconButton
+                icon="file-pdf-box"
+                iconColor="red"
+                size={22}
+                style={{ margin: 0 }}
+                onPress={exportPdf}
+                disabled={!allGstDataRef.current.length || loading}
+                accessibilityLabel="Export PDF"
+              />
+              <IconButton
+                icon="code-json"
+                iconColor="#F59E0B"
+                size={22}
+                style={{ margin: 0 }}
+                onPress={exportJson}
+                disabled={!allGstDataRef.current.length || loading}
+                accessibilityLabel="Export JSON"
+              />
+            </View>
           )
         }
       />

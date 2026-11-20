@@ -11,7 +11,7 @@ const TaxCal = ({
   style,
   taxRateSheet,
   selectedTaxRate,
-  onTaxRateSelect,
+  onTaxRateSelect, 
 }) => {
   const theme = useTheme();
   const [discountPercent, setDiscountPercent] = useState(

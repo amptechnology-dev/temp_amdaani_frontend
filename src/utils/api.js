@@ -25,7 +25,7 @@ api.interceptors.request.use(async config => {
   const storedAuth = await AsyncStorage.getItem('auth');
   if (storedAuth) {
     const { accessToken } = JSON.parse(storedAuth);
-    if (accessToken) {
+    if (accessToken && !config.headers.Authorization) {
       config.headers.Authorization = `Bearer ${accessToken}`;
     }
   }
@@ -40,7 +40,13 @@ api.interceptors.response.use(
   async error => {
     const originalRequest = error.config;
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (error.response?.status === 401 && originalRequest && !originalRequest.skipAuthRefresh && !originalRequest._retry) {
+      const session = JSON.parse(await AsyncStorage.getItem('auth') || '{}');
+      // A late response from the previous store must not refresh or log out the new session.
+      if (originalRequest.headers?.Authorization &&
+          originalRequest.headers.Authorization !== `Bearer ${session.accessToken}`) {
+        return Promise.reject(error);
+      }
       originalRequest._retry = true;
 
       if (!refreshPromise) {
@@ -67,6 +73,10 @@ api.interceptors.response.use(
                 refreshToken: res.data.data.refreshToken,
               };
 
+              const currentAuth = JSON.parse(await AsyncStorage.getItem('auth') || '{}');
+              if (currentAuth.refreshToken !== refreshToken) {
+                throw new Error('Session changed during token refresh');
+              }
               const updatedAuth = {
                 ...JSON.parse(storedAuth),
                 ...newTokens,
@@ -85,6 +95,7 @@ api.interceptors.response.use(
             throw new Error('Refresh failed');
           } catch (err) {
             // ✅ FIX: isBootstrapping must be false before logout triggers
+            if (err.message === 'Session changed during token refresh') throw err;
             if (!isBootstrapping) {
               const storedAuth = await AsyncStorage.getItem('auth');
               const wasLoggedIn = JSON.parse(

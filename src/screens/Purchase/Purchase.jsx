@@ -111,6 +111,7 @@ export default function Purchase() {
     canCreateInvoice,
     fetchSubscription,
     hasPermission,
+    isNetRateEnabled,
   } = useAuth();
   const storedata = authState?.user?.store;
   const [afterStoredata, setAfterStoredata] = useState({});
@@ -1721,6 +1722,7 @@ export default function Purchase() {
                               ? afterStoredata
                               : storedata,
                           isGstInvoice,
+                          isNetRateEnabled,
                           payment: {
                             paid: payment.paid,
                             due: payment.due,

@@ -298,35 +298,76 @@ const LoginScreen = ({ navigation }) => {
   };
 
   const handleVerifyOtp = async enteredOtp => {
+  if (!enteredOtp || enteredOtp.length !== 6) {
+    Toast.show({
+      type: 'error',
+      text1: 'Invalid OTP',
+      text2: 'Please enter a valid 6-digit OTP.',
+      position: 'top',
+    });
+    return;
+  }
+
+  try {
     setLoading(true);
+
     const res = await verifyOtp(phone, enteredOtp);
-    setLoading(false);
-    if (res.success) {
-      Toast.show({
-        type: 'success',
-        text1: 'OTP Verified!',
-        text2: 'You have successfully logged in.',
-        position: 'top',
-        visibilityTime: 2000,
-      });
-      if (res.data?.tempToken) {
-        navigation.navigate('RegisterSimple', {
-          tempToken: res.data.tempToken,
-          phone,
-        });
-      }
-    } else {
+
+
+
+    if (!res?.success) {
       setOtp('');
-      if (otpRef.current) otpRef.current.setValue('');
+      otpRef.current?.clear();
+
       Toast.show({
         type: 'error',
         text1: 'Invalid OTP',
         text2: 'Please enter the correct OTP.',
         position: 'top',
-        visibilityTime: 2000,
       });
+
+      return;
     }
-  };
+
+    Toast.show({
+      type: 'success',
+      text1: 'OTP Verified!',
+      text2: res.data?.storeSelectionToken ? 'Select a store to continue.' : 'Phone number verified.',
+      position: 'top',
+      visibilityTime: 2000,
+    });
+
+    if (res.data?.storeSelectionToken) {
+      navigation.navigate('SelectStore');
+      return;
+    }
+
+    if (res.data?.tempToken) {
+      navigation.navigate('RegisterSimple', {
+        tempToken: res.data.tempToken,
+        phone,
+      });
+      return;
+    }
+
+    // Existing-user navigation will be handled
+    // after confirming the AuthContext response structure.
+
+
+
+  } catch (error) {
+    console.log('[LOGIN] OTP verification error:', error);
+
+    Toast.show({
+      type: 'error',
+      text1: 'Login Failed',
+      text2: 'Something went wrong. Please try again.',
+      position: 'top',
+    });
+  } finally {
+    setLoading(false);
+  }
+};
 
   const handleAcceptTerms = () => {
     setTermsAccepted(true);

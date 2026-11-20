@@ -1,3 +1,4 @@
+import { getPlanDisplayType } from '../../utils/planDisplayType';
 import React, { useState, useEffect } from 'react';
 import { View, ScrollView, StyleSheet } from 'react-native';
 import {
@@ -55,8 +56,7 @@ const PlanCard = ({
     }
   }
 
-  console.log('plan', plan);
-  console.log('courrent plan', isCurrentPlan);
+
 
   return (
     <Card
@@ -689,7 +689,7 @@ const PlansList = ({
         }
 
         // Use compact card for top-up plans
-        if (plan.planType === 'topup') {
+        if (getPlanDisplayType(plan) === 'topup') {
           return (
             <TopUpCard
               key={plan._id}
@@ -760,27 +760,6 @@ const PricingCard = ({
     });
   };
 
-  if (!hasPermission(permissions.CAN_MANAGE_SUBSCRIPTIONS)) {
-    // optional: show navbar if you still want it visible when blocked
-    return (
-      <SafeAreaView
-        style={[styles.container, { backgroundColor: theme.colors.background }]}
-      >
-        {isNavBar && <Navbar title="Choose Your Plan" />}
-        <View
-          style={{
-            flex: 1,
-            justifyContent: 'center',
-            alignItems: 'center',
-            padding: 24,
-          }}
-        >
-          <NoPermission />
-        </View>
-      </SafeAreaView>
-    );
-  }
-
   // Define colors for different plans
   const planColors = {
     Free: theme.colors.primary,
@@ -792,206 +771,120 @@ const PricingCard = ({
     'TopUp Lite': theme.colors.tertiary,
   };
 
-  useEffect(() => {
+    useEffect(() => {
+    if (!hasPermission(permissions.CAN_MANAGE_SUBSCRIPTIONS)) {
+      setLoading(false);
+      setSubscriptionLoading(false);
+      return;
+    }
+
+    let active = true;
+
+    const transformPlans = (list, currentPlanId) =>
+      list.map(plan => ({
+        _id: plan._id,
+        name: plan.name,
+        description: plan.description,
+        originalPrice: `₹${plan.price}`,
+        discountedPrice: `₹${plan.price}`,
+        monthlyPrice: `₹${(plan.price / (plan.durationDays / 30)).toFixed(
+          2,
+        )} per month`,
+        price: plan.price,
+        currency: plan.currency,
+        durationDays: plan.durationDays,
+        features: plan.features.map(feature => feature.name),
+        featuresIncluded: plan.features.map(feature => feature.available),
+        featuresDetails: plan.features,
+        usageLimits: plan.usageLimits,
+        planType: plan.planType,
+        color: planColors[plan.name] || theme.colors.primary,
+        isCurrentPlan: !!currentPlanId && plan._id === currentPlanId,
+        isActive: plan.isActive,
+      }));
+
     const fetchData = async () => {
-      try {
-        setLoading(true);
-        setSubscriptionLoading(true);
+      setLoading(true);
+      setSubscriptionLoading(true);
 
-        // First: Fetch active subscription
-        const subscriptionResponse = await api.get(
-          '/subscription/get-active-subscriptions',
-        );
-        console.log('subscriptionResponse', subscriptionResponse);
+      // All four requests run in parallel
+      const [subRes, lastRes, plansRes, upRes] = await Promise.allSettled([
+        api.get('/subscription/get-active-subscriptions'),
+        api.get('/subscription/get-last-subscription'),
+        api.get('/plan/active'),
+        api.get('/subscription/get-upcoming-subscriptions'),
+      ]);
 
-        if (
-          subscriptionResponse.success &&
-          subscriptionResponse.data &&
-          subscriptionResponse.data.subscription
-        ) {
-          setCurrentSubscription(subscriptionResponse.data.subscription);
-          setUsage(subscriptionResponse.data.usage);
-          // console.log('Usage : ', usage?.invoicesUsed);
-        } else {
-          setCurrentSubscription(null);
-          // console.log('No active subscription found');
-        }
+      if (!active) return;
 
-        setSubscriptionLoading(false);
+      // Active subscription
+      const subData =
+        subRes.status === 'fulfilled' && subRes.value?.success
+          ? subRes.value.data
+          : null;
+      const subscription = subData?.subscription || null;
+      setCurrentSubscription(subscription);
+      setUsage(subData?.usage || null);
 
-        // Try to fetch last subscription (used to decide whether to show Free plan)
-        try {
-          const lastResp = await api.get('/subscription/get-last-subscription');
-          console.log('lastResp', lastResp);
-          if (lastResp.success && lastResp.data) {
-            setLastSubscription(lastResp.data);
-          }
-        } catch (lsErr) {
-          console.error('Error fetching last subscription:', lsErr);
-          setLastSubscription(null);
-        }
-
-        // Add setTimeout before fetching plans
-        setTimeout(async () => {
-          try {
-            // Second: Fetch all available plans
-            const plansResponse = await api.get('/plan/active');
-            console.log('plansResponse', plansResponse);
-
-            if (plansResponse.success && plansResponse.data) {
-              // Transform API data to match component structure
-              const transformedPlans = plansResponse.data.map(plan => ({
-                _id: plan._id,
-                name: plan.name,
-                description: plan.description,
-                originalPrice: `₹${plan.price}`,
-                discountedPrice: `₹${plan.price}`,
-                monthlyPrice: `₹${(
-                  plan.price /
-                  (plan.durationDays / 30)
-                ).toFixed(2)} per month`,
-                price: plan.price,
-                currency: plan.currency,
-                durationDays: plan.durationDays,
-                features: plan.features.map(feature => feature.name),
-                featuresIncluded: plan.features.map(
-                  feature => feature.available,
-                ),
-                featuresDetails: plan.features,
-                usageLimits: plan.usageLimits,
-                planType: plan.planType,
-                color: planColors[plan.name] || theme.colors.primary,
-                isCurrentPlan:
-                  subscriptionResponse.data?.subscription &&
-                  subscriptionResponse.data.subscription.plan &&
-                  plan._id === subscriptionResponse.data.subscription.plan._id,
-                isActive: plan.isActive,
-              }));
-
-              setPlans(transformedPlans);
-
-              // Fetch upcoming subscriptions and set the first upcoming (if any)
-              try {
-                const upcomingResp = await api.get(
-                  '/subscription/get-upcoming-subscriptions',
-                );
-                if (
-                  upcomingResp.success &&
-                  upcomingResp.data &&
-                  upcomingResp.data.length > 0
-                ) {
-                  // Take the first upcoming subscription
-                  setUpcomingSubscription(upcomingResp.data[0]);
-                } else {
-                  setUpcomingSubscription(null);
-                }
-              } catch (uErr) {
-                console.error('Error fetching upcoming subscriptions:', uErr);
-                setUpcomingSubscription(null);
-              }
-
-              // Set default selected plan to current user's plan or first available plan
-              const userPlan = transformedPlans.find(
-                plan => plan.isCurrentPlan,
-              );
-
-              if (userPlan) {
-                setSelectedPlan(userPlan.name);
-                setActiveTab(userPlan.planType || 'regular');
-              } else if (transformedPlans.length > 0) {
-                setSelectedPlan(transformedPlans[0].name);
-              }
-            }
-          } catch (error) {
-            console.error('Error fetching plans:', error);
-            Toast.show({
-              type: 'error',
-              text1: 'Error',
-              text2: 'Failed to load plans',
-            });
-          } finally {
-            setLoading(false);
-          }
-        }, 2000);
-      } catch (error) {
-        console.error('Error fetching subscription:', error);
-        setSubscriptionLoading(false);
+      if (subRes.status === 'rejected') {
         Toast.show({
           type: 'error',
           text1: 'Subscription Required',
           text2: 'No Active Subscription Found',
         });
-
-        setTimeout(async () => {
-          try {
-            const plansResponse = await api.get('/plan/active');
-            if (plansResponse.success && plansResponse.data) {
-              const transformedPlans = plansResponse.data.map(plan => ({
-                _id: plan._id,
-                name: plan.name,
-                description: plan.description,
-                originalPrice: `₹${plan.price}`,
-                discountedPrice: `₹${plan.price}`,
-                monthlyPrice: `₹${(
-                  plan.price /
-                  (plan.durationDays / 30)
-                ).toFixed(2)} per month`,
-                price: plan.price,
-                currency: plan.currency,
-                durationDays: plan.durationDays,
-                features: plan.features.map(feature => feature.name),
-                featuresIncluded: plan.features.map(
-                  feature => feature.available,
-                ),
-                featuresDetails: plan.features,
-                usageLimits: plan.usageLimits,
-                planType: plan.planType,
-                color: planColors[plan.name] || theme.colors.primary,
-                isCurrentPlan: false,
-                isActive: plan.isActive,
-              }));
-
-              setPlans(transformedPlans);
-
-              // Also try to fetch upcoming subscriptions even when no active subscription
-              try {
-                const upcomingResp = await api.get(
-                  '/subscription/get-upcoming-subscriptions',
-                );
-                if (
-                  upcomingResp.success &&
-                  upcomingResp.data &&
-                  upcomingResp.data.length > 0
-                ) {
-                  setUpcomingSubscription(upcomingResp.data[0]);
-                } else {
-                  setUpcomingSubscription(null);
-                }
-              } catch (uErr) {
-                console.error(
-                  'Error fetching upcoming subscriptions (no active):',
-                  uErr,
-                );
-                setUpcomingSubscription(null);
-              }
-
-              if (transformedPlans.length > 0) {
-                setSelectedPlan(transformedPlans[0].name);
-              }
-            }
-          } catch (planError) {
-            console.error(
-              'Error fetching plans after subscription failure:',
-              planError,
-            );
-          } finally {
-            setLoading(false);
-          }
-        }, 1000);
       }
+
+      // Last subscription
+      setLastSubscription(
+        lastRes.status === 'fulfilled' &&
+          lastRes.value?.success &&
+          lastRes.value.data
+          ? lastRes.value.data
+          : null,
+      );
+
+      // Upcoming subscription
+      const upList =
+        upRes.status === 'fulfilled' && upRes.value?.success
+          ? upRes.value.data
+          : null;
+      setUpcomingSubscription(upList && upList.length > 0 ? upList[0] : null);
+
+      // Plans
+      if (
+        plansRes.status === 'fulfilled' &&
+        plansRes.value?.success &&
+        plansRes.value.data
+      ) {
+        const transformedPlans = transformPlans(
+          plansRes.value.data,
+          subscription?.plan?._id,
+        );
+        setPlans(transformedPlans);
+
+        const userPlan = transformedPlans.find(p => p.isCurrentPlan);
+        if (userPlan) {
+          setSelectedPlan(userPlan.name);
+          setActiveTab(userPlan.planType || 'regular');
+        } else if (transformedPlans.length > 0) {
+          setSelectedPlan(transformedPlans[0].name);
+        }
+      } else {
+        Toast.show({
+          type: 'error',
+          text1: 'Error',
+          text2: 'Failed to load plans',
+        });
+      }
+
+      setSubscriptionLoading(false);
+      setLoading(false);
     };
 
     fetchData();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleFreePlan = async () => {
@@ -1094,7 +987,7 @@ const PricingCard = ({
   const filteredPlans = plans
     .filter(plan => {
       // Filter by plan type (regular or topup)
-      if (plan.planType !== activeTab) return false;
+      if (getPlanDisplayType(plan) !== activeTab) return false;
 
       // Hide Free plan if user has an active paid subscription
       if (plan.name === 'Free') {

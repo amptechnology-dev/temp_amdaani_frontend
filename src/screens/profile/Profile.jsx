@@ -46,6 +46,7 @@ import { useAuth, permissions } from '../../context/AuthContext';
 import * as ImagePicker from 'react-native-image-picker';
 import BusinessTypeSelectorBottomSheet from '../../components/BottomSheet/BusinessTypeSelectorBottomSheet';
 import { ProfileSkeleton } from '../../components/Skeletons';
+import LinearGradient from 'react-native-linear-gradient';
 import {
   actions,
   RichEditor,
@@ -195,39 +196,231 @@ const validationSchema = Yup.object().shape(
     ['ifsc', 'branch'],
   ],
 );
-// .test(
-//   'bank-fields-required',
-//   'If any bank detail is filled, all fields are required',
-//   function (values) {
-//     if (!values) return true;
 
-//     const { bankName, accountNo, holderName, ifsc, branch } = values;
+// ───────── Icon colours ─────────
+const ICON_COLORS = {
+  store: '#1E88E5',
+  'store-outline': '#1E88E5',
+  domain: '#5E35B1',
+  phone: '#43A047',
+  email: '#E53935',
+  'file-document-outline': '#FB8C00',
+  'file-document': '#FB8C00',
+  'certificate-outline': '#8E24AA',
+  'format-quote-close': '#00ACC1',
+  road: '#6D4C41',
+  city: '#3949AB',
+  map: '#00897B',
+  'map-marker-outline': '#E53935',
+  'map-marker-radius': '#D81B60',
+  bank: '#2E7D32',
+  'bank-outline': '#43A047',
+  'credit-card-outline': '#F4511E',
+  account: '#1E88E5',
+  'bank-transfer': '#00897B',
+  'source-branch': '#7CB342',
+  qrcode: '#8E24AA',
+  'image-outline': '#8E24AA',
+  draw: '#00ACC1',
+  'chevron-down': '#757575',
+};
+const iconColor = name => ICON_COLORS[name] || '#757575';
 
-//     const anyFilled = [bankName, accountNo, holderName, ifsc, branch].some(
-//       v => v && v.trim() !== '',
-//     );
+// ───────── Header card + section titles ─────────
+const COMPLETION_FIELDS = [
+  'businessName',
+  'phoneNumber',
+  'emailId',
+  'gstin',
+  'businessTagline',
+  'registrationNo',
+  'ownershipType',
+  'street',
+  'city',
+  'state',
+  'pincode',
+  'bankName',
+  'accountNo',
+  'holderName',
+  'ifsc',
+  'branch',
+  'upiId',
+  'invoicePrefix',
+  'invoiceTerms',
+];
 
-//     if (!anyFilled) return true; // ✅ all empty → pass
+const heroStyles = StyleSheet.create({
+  card: {
+    marginHorizontal: 16,
+    marginTop: 4,
+    borderRadius: 22,
+    padding: 18,
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.12,
+    shadowRadius: 12,
+  },
+  row: { flexDirection: 'row', alignItems: 'center' },
+  logoWrap: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: 'rgba(255,255,255,0.25)',
+    borderWidth: 2,
+    borderColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logo: { width: 64, height: 64, borderRadius: 32 },
+  initial: { color: '#fff', fontSize: 28, fontWeight: '800' },
+  camBadge: {
+    position: 'absolute',
+    bottom: -2,
+    right: -2,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 2,
+  },
+  name: { color: '#fff', fontSize: 19, fontWeight: '800' },
+  tagline: { color: 'rgba(255,255,255,0.85)', fontSize: 13, marginTop: 2 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap' },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    marginRight: 6,
+    marginTop: 6,
+  },
+  chipText: { color: '#fff', fontSize: 11, fontWeight: '600', marginLeft: 4 },
+  progressRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 16,
+    marginBottom: 6,
+  },
+  progressLabel: { color: 'rgba(255,255,255,0.9)', fontSize: 12 },
+  progressPct: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  track: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: 'rgba(255,255,255,0.3)',
+    overflow: 'hidden',
+  },
+  fill: { height: 8, borderRadius: 4, backgroundColor: '#fff' },
+});
 
-//     // ❌ if something is missing
-//     const missing = [];
-//     if (!bankName) missing.push('Bank Name');
-//     if (!accountNo) missing.push('Account Number');
-//     if (!holderName) missing.push('Account Holder Name');
-//     if (!ifsc) missing.push('IFSC Code');
-//     if (!branch) missing.push('Branch');
+const HERO_ICON_COLORS = {
+  'check-decagram': '#69F0AE',
+  domain: '#FFD54F',
+  'certificate-outline': '#FF80AB',
+};
 
-//     return missing.length === 0
-//       ? true
-//       : this.createError({
-//           path: 'bankName',
-//           message: `${missing.join(', ')} required`,
-//         });
-//   },
-// );
+const HeroChip = ({ label }) => (
+  <View style={heroStyles.chip}>
+    <Text numberOfLines={1} style={heroStyles.chipText}>
+      {label}
+    </Text>
+  </View>
+);
+
+const ProfileHero = ({ values, onLogoPress }) => {
+  const theme = useTheme();
+  const filled =
+    COMPLETION_FIELDS.filter(
+      f => String(values?.[f] ?? '').trim() !== '',
+    ).length +
+    (values?.logo ? 1 : 0) +
+    (values?.signature ? 1 : 0);
+  const total = COMPLETION_FIELDS.length + 2;
+  const pct = Math.round((filled / total) * 100);
+  const initial = (values?.businessName || 'B').trim().charAt(0).toUpperCase();
+
+  return (
+    <LinearGradient
+      colors={[theme.colors.primary, `${theme.colors.primary}B3`]}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={heroStyles.card}
+    >
+      <View style={heroStyles.row}>
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={onLogoPress}
+          style={heroStyles.logoWrap}
+        >
+          {values?.logo?.uri ? (
+            <Image
+              source={{ uri: values.logo.uri }}
+              style={heroStyles.logo}
+              resizeMode="cover"
+            />
+          ) : (
+            <Text style={heroStyles.initial}>{initial}</Text>
+          )}
+        </TouchableOpacity>
+
+        <View style={{ flex: 1, marginLeft: 14 }}>
+          <Text numberOfLines={1} style={heroStyles.name}>
+            {values?.businessName || 'Your Business'}
+          </Text>
+          {!!values?.businessTagline && (
+            <Text numberOfLines={1} style={heroStyles.tagline}>
+              {values.businessTagline}
+            </Text>
+          )}
+          <View style={heroStyles.chips}>
+            {!!values?.gstin && (
+              <HeroChip icon="check-decagram" label="GST registered" />
+            )}
+            {!!values?.businessType && (
+              <HeroChip icon="domain" label={values.businessType} />
+            )}
+            {!!values?.ownershipType && (
+              <HeroChip
+                icon="certificate-outline"
+                label={values.ownershipType}
+              />
+            )}
+          </View>
+        </View>
+      </View>
+
+      <View style={heroStyles.progressRow}>
+        <Text style={heroStyles.progressLabel}>Profile completion</Text>
+        <Text style={heroStyles.progressPct}>{pct}%</Text>
+      </View>
+      <View style={heroStyles.track}>
+        <View style={[heroStyles.fill, { width: `${pct}%` }]} />
+      </View>
+    </LinearGradient>
+  );
+};
+
+const SectionTitle = ({ title }) => {
+  const theme = useTheme();
+  return <Text style={{ fontSize: 17, fontWeight: '700', color: theme.colors.onSurface, marginBottom: 6 }}>{title}</Text>;
+};
 
 const Profile = ({ navigation }) => {
-  const theme = useTheme();
+  const appTheme = useTheme();
+  const theme = appTheme.dark ? {
+    ...appTheme,
+    colors: {
+      ...appTheme.colors,
+      background: '#0D1522',
+      surface: '#121F30',
+      surfaceVariant: '#142741',
+      outline: '#34485F',
+    },
+  } : appTheme;
   const { authState, updateAuthState, hasPermission } = useAuth();
 
   const [activeTab, setActiveTab] = useState('basic');
@@ -752,13 +945,14 @@ const Profile = ({ navigation }) => {
   }) => (
     <View style={styles.tabContent}>
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Basic Details</Text>
+        <SectionTitle icon="store" title="Basic Details" />
         {/* <Text style={styles.sectionDescription}>Basic Business Details</Text> */}
       </View>
 
       {/* Business Name */}
       <TextInput
-        label="Business Name *"
+        outlineColor={theme.colors.outline}
+        label={<Text>Business Name <Text style={{ color: '#D32F2F' }}>*</Text></Text>}
         value={values.businessName}
         onChangeText={handleChange('businessName')}
         onBlur={handleBlur('businessName')}
@@ -766,7 +960,6 @@ const Profile = ({ navigation }) => {
         mode="outlined"
         editable={false}
         style={styles.input}
-        left={<TextInput.Icon icon="store" />}
         theme={{
           roundness: 12,
           colors: {
@@ -781,13 +974,18 @@ const Profile = ({ navigation }) => {
       {/* Business Type */}
       <TouchableOpacity activeOpacity={1}>
         <TextInput
-          label="Business Type *"
+        outlineColor={theme.colors.outline}
+          label={<Text>Business Type <Text style={{ color: '#D32F2F' }}>*</Text></Text>}
           value={values.businessType}
           mode="outlined"
           style={styles.input}
           editable={false}
-          left={<TextInput.Icon icon="domain" />}
-          right={<TextInput.Icon icon="chevron-down" />}
+          right={
+            <TextInput.Icon
+              icon="chevron-down"
+              color={iconColor('chevron-down')}
+            />
+          }
           pointerEvents="none"
           theme={{
             roundness: 12,
@@ -803,7 +1001,8 @@ const Profile = ({ navigation }) => {
 
       {/* Phone Number */}
       <TextInput
-        label="Phone Number *"
+        outlineColor={theme.colors.outline}
+        label={<Text>Phone Number <Text style={{ color: '#D32F2F' }}>*</Text></Text>}
         value={values.phoneNumber}
         onChangeText={handleChange('phoneNumber')}
         onBlur={handleBlur('phoneNumber')}
@@ -812,7 +1011,6 @@ const Profile = ({ navigation }) => {
         style={styles.input}
         maxLength={10}
         keyboardType="phone-pad"
-        left={<TextInput.Icon icon="phone" />}
         // placeholder="+91 9876543210"
         theme={{ roundness: 12 }}
       />
@@ -822,6 +1020,7 @@ const Profile = ({ navigation }) => {
 
       {/* Email ID */}
       <TextInput
+        outlineColor={theme.colors.outline}
         label="Email ID"
         value={values.emailId}
         onChangeText={handleChange('emailId')}
@@ -830,7 +1029,6 @@ const Profile = ({ navigation }) => {
         mode="outlined"
         style={styles.input}
         keyboardType="email-address"
-        left={<TextInput.Icon icon="email" />}
         // placeholder="business@example.com"
         theme={{ roundness: 12 }}
       />
@@ -839,8 +1037,8 @@ const Profile = ({ navigation }) => {
       )}
 
       {/* GSTIN */}
-      {/* GSTIN */}
       <TextInput
+        outlineColor={theme.colors.outline}
         label="GSTIN"
         value={values.gstin}
         onChangeText={handleChange('gstin')}
@@ -849,7 +1047,6 @@ const Profile = ({ navigation }) => {
         mode="outlined"
         style={styles.input}
         editable={!originalData.gstin} // ✅ editable only if GST was empty
-        left={<TextInput.Icon icon="file-document-outline" />}
         // placeholder="22AAAAA0000A1Z5"
         theme={{
           roundness: 12,
@@ -864,6 +1061,7 @@ const Profile = ({ navigation }) => {
 
       {/* Registration Number */}
       <TextInput
+        outlineColor={theme.colors.outline}
         label="Registration Number"
         value={values.registrationNo}
         onChangeText={handleChange('registrationNo')}
@@ -872,7 +1070,6 @@ const Profile = ({ navigation }) => {
         mode="outlined"
         editable={!originalData.registrationNo} // editable only if empty
         style={styles.input}
-        left={<TextInput.Icon icon="certificate-outline" />}
         // placeholder="Business registration number"
         theme={{
           roundness: 12,
@@ -907,6 +1104,7 @@ const Profile = ({ navigation }) => {
 
       {/* Business Tagline */}
       <TextInput
+        outlineColor={theme.colors.outline}
         label="Business Tagline"
         value={values.businessTagline}
         onChangeText={handleChange('businessTagline')}
@@ -914,7 +1112,6 @@ const Profile = ({ navigation }) => {
         error={touched.businessTagline && !!errors.businessTagline}
         mode="outlined"
         style={styles.input}
-        left={<TextInput.Icon icon="format-quote-close" />}
         // placeholder="Your business tagline"
         theme={{ roundness: 12 }}
       />
@@ -924,20 +1121,20 @@ const Profile = ({ navigation }) => {
 
       {/* Address Section */}
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Business Address</Text>
+        <SectionTitle icon="map-marker-outline" title="Business Address" />
         {/* <Text style={styles.sectionDescription}>Business Address Details</Text> */}
       </View>
 
       {/* Street */}
       <TextInput
-        label="Street Address *"
+        outlineColor={theme.colors.outline}
+        label={<Text>Street Address <Text style={{ color: '#D32F2F' }}>*</Text></Text>}
         value={values.street}
         onChangeText={handleChange('street')}
         onBlur={handleBlur('street')}
         error={touched.street && !!errors.street}
         mode="outlined"
         style={styles.input}
-        left={<TextInput.Icon icon="road" />}
         // placeholder="Street address"
         theme={{ roundness: 12 }}
       />
@@ -947,14 +1144,14 @@ const Profile = ({ navigation }) => {
 
       {/* City */}
       <TextInput
-        label="City *"
+        outlineColor={theme.colors.outline}
+        label={<Text>City <Text style={{ color: '#D32F2F' }}>*</Text></Text>}
         value={values.city}
         onChangeText={handleChange('city')}
         onBlur={handleBlur('city')}
         error={touched.city && !!errors.city}
         mode="outlined"
         style={styles.input}
-        left={<TextInput.Icon icon="city" />}
         // placeholder="City"
         maxLength={20}
         theme={{ roundness: 12 }}
@@ -965,13 +1162,18 @@ const Profile = ({ navigation }) => {
 
       <TouchableOpacity onPress={openStateSelector} activeOpacity={0.7}>
         <TextInput
-          label="State *"
+        outlineColor={theme.colors.outline}
+          label={<Text>State <Text style={{ color: '#D32F2F' }}>*</Text></Text>}
           value={values.state}
           mode="outlined"
           style={styles.input}
-          left={<TextInput.Icon icon="map" />}
           // placeholder="Select state"
-          right={<TextInput.Icon icon="chevron-down" />}
+          right={
+            <TextInput.Icon
+              icon="chevron-down"
+              color={iconColor('chevron-down')}
+            />
+          }
           editable={false}
           pointerEvents="none"
           maxLength={20}
@@ -981,7 +1183,8 @@ const Profile = ({ navigation }) => {
 
       {/* Pincode */}
       <TextInput
-        label="Pincode *"
+        outlineColor={theme.colors.outline}
+        label={<Text>Pincode <Text style={{ color: '#D32F2F' }}>*</Text></Text>}
         value={values.pincode}
         onChangeText={handleChange('pincode')}
         onBlur={handleBlur('pincode')}
@@ -990,7 +1193,6 @@ const Profile = ({ navigation }) => {
         style={styles.input}
         keyboardType="numeric"
         maxLength={6}
-        left={<TextInput.Icon icon="map-marker-radius" />}
         // placeholder="400001"
         theme={{ roundness: 12 }}
       />
@@ -1011,7 +1213,7 @@ const Profile = ({ navigation }) => {
     <View style={styles.tabContent}>
       {/* Bank Details Section */}
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Bank Details</Text>
+        <SectionTitle icon="bank-outline" title="Bank Details" />
         <Text style={styles.sectionDescription}>
           Payment and banking information
         </Text>
@@ -1019,6 +1221,7 @@ const Profile = ({ navigation }) => {
 
       {/* Bank Name */}
       <TextInput
+        outlineColor={theme.colors.outline}
         label="Bank Name"
         value={values.bankName}
         onChangeText={handleChange('bankName')}
@@ -1026,7 +1229,6 @@ const Profile = ({ navigation }) => {
         error={touched.bankName && !!errors.bankName}
         mode="outlined"
         style={styles.input}
-        left={<TextInput.Icon icon="bank" />}
         // placeholder="Bank name"
         theme={{ roundness: 12 }}
       />
@@ -1036,6 +1238,7 @@ const Profile = ({ navigation }) => {
 
       {/* Account Number */}
       <TextInput
+        outlineColor={theme.colors.outline}
         label="Account Number"
         value={values.accountNo}
         onChangeText={handleChange('accountNo')}
@@ -1044,7 +1247,6 @@ const Profile = ({ navigation }) => {
         mode="outlined"
         style={styles.input}
         keyboardType="numeric"
-        left={<TextInput.Icon icon="credit-card-outline" />}
         // placeholder="Account number"
         maxLength={18}
         theme={{ roundness: 12 }}
@@ -1055,6 +1257,7 @@ const Profile = ({ navigation }) => {
 
       {/* Account Holder Name */}
       <TextInput
+        outlineColor={theme.colors.outline}
         label="Account Holder Name"
         value={values.holderName}
         onChangeText={handleChange('holderName')}
@@ -1063,7 +1266,6 @@ const Profile = ({ navigation }) => {
         mode="outlined"
         style={styles.input}
         maxLength={25}
-        left={<TextInput.Icon icon="account" />}
         // placeholder="Account holder name"
         theme={{ roundness: 12 }}
       />
@@ -1073,6 +1275,7 @@ const Profile = ({ navigation }) => {
 
       {/* IFSC Code */}
       <TextInput
+        outlineColor={theme.colors.outline}
         label="IFSC Code"
         value={values.ifsc}
         onChangeText={handleChange('ifsc')}
@@ -1081,7 +1284,6 @@ const Profile = ({ navigation }) => {
         mode="outlined"
         maxLength={20}
         style={styles.input}
-        left={<TextInput.Icon icon="bank-transfer" />}
         // placeholder="IFSC code"
         theme={{ roundness: 12 }}
       />
@@ -1090,6 +1292,7 @@ const Profile = ({ navigation }) => {
       )}
       {/* Branch */}
       <TextInput
+        outlineColor={theme.colors.outline}
         label="Branch"
         value={values.branch}
         onChangeText={handleChange('branch')}
@@ -1098,7 +1301,6 @@ const Profile = ({ navigation }) => {
         mode="outlined"
         maxLength={20}
         style={styles.input}
-        left={<TextInput.Icon icon="source-branch" />}
         // placeholder="Branch name"
         theme={{ roundness: 12 }}
       />
@@ -1108,6 +1310,7 @@ const Profile = ({ navigation }) => {
 
       {/* UPI ID */}
       <TextInput
+        outlineColor={theme.colors.outline}
         label="UPI ID"
         value={values.upiId}
         onChangeText={handleChange('upiId')}
@@ -1116,7 +1319,6 @@ const Profile = ({ navigation }) => {
         mode="outlined"
         maxLength={70}
         style={styles.input}
-        left={<TextInput.Icon icon="qrcode" />}
         // placeholder="UPI ID"
         theme={{ roundness: 12 }}
       />
@@ -1126,7 +1328,7 @@ const Profile = ({ navigation }) => {
 
       {/* Invoice Settings Section */}
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Invoice Settings</Text>
+        <SectionTitle icon="file-document-outline" title="Invoice Settings" />
         <Text style={styles.sectionDescription}>
           Configure invoice preferences
         </Text>
@@ -1134,7 +1336,8 @@ const Profile = ({ navigation }) => {
 
       {/* Invoice Prefix */}
       <TextInput
-        label="Invoice Prefix *"
+        outlineColor={theme.colors.outline}
+        label={<Text>Invoice Prefix <Text style={{ color: '#D32F2F' }}>*</Text></Text>}
         value={values.invoicePrefix}
         onChangeText={handleChange('invoicePrefix')}
         onBlur={handleBlur('invoicePrefix')}
@@ -1142,7 +1345,6 @@ const Profile = ({ navigation }) => {
         mode="outlined"
         maxLength={8}
         style={[styles.input, { textTransform: 'uppercase' }]}
-        left={<TextInput.Icon icon="file-document" />}
         placeholder="Enter prefix (e.g. INV, A2Z, CAFE24)"
         theme={{ roundness: 12 }}
       />
@@ -1188,7 +1390,7 @@ const Profile = ({ navigation }) => {
 
       {/* Business Logo */}
       <View style={styles.uploadSection}>
-        <Text style={styles.sectionTitle}>Business Logo</Text>
+        <SectionTitle icon="image-outline" title="Business Logo" />
         <Text style={styles.sectionDescription}>
           Upload your business logo for invoices
         </Text>
@@ -1217,7 +1419,6 @@ const Profile = ({ navigation }) => {
             </View>
           ) : (
             <View style={styles.uploadPlaceholder}>
-              <Icon source="upload" size={40} color={theme.colors.primary} />
               <Text style={styles.uploadText}>Tap to upload logo</Text>
             </View>
           )}
@@ -1226,7 +1427,7 @@ const Profile = ({ navigation }) => {
 
       {/* Digital Signature */}
       <View style={styles.uploadSection}>
-        <Text style={styles.sectionTitle}>Digital Signature</Text>
+        <SectionTitle icon="draw" title="Digital Signature" />
         <Text style={styles.sectionDescription}>
           Upload your signature for invoices
         </Text>
@@ -1243,11 +1444,6 @@ const Profile = ({ navigation }) => {
                 resizeMode="contain"
               />
               <View style={styles.signatureTypeIndicator}>
-                <Icon
-                  source={values.signature.type === 'drawn' ? 'draw' : 'image'}
-                  size={16}
-                  color={theme.colors.primary}
-                />
                 <Text style={styles.signatureTypeText}>
                   {values.signature.type === 'drawn' ? 'Drawn' : 'Uploaded'}
                 </Text>
@@ -1266,7 +1462,6 @@ const Profile = ({ navigation }) => {
             </View>
           ) : (
             <View style={styles.uploadPlaceholder}>
-              <Icon source="draw" size={40} color={theme.colors.primary} />
               <Text style={styles.uploadText}>Tap to add signature</Text>
               <Text style={styles.uploadSubText}>
                 Draw or upload from gallery
@@ -1325,68 +1520,54 @@ const Profile = ({ navigation }) => {
 
             {/* Tab Navigation */}
             <View style={styles.tabContainer}>
-              <SegmentedButtons
-                value={activeTab}
-                onValueChange={setActiveTab}
-                buttons={[
+              <View
+                style={[
+                  styles.tabPill,
+                  { backgroundColor: theme.colors.surfaceVariant },
+                ]}
+              >
+                {[
                   {
                     value: 'basic',
                     label: 'Business Details',
-                    icon: props => (
-                      <Icon
-                        source="account-details" // 👈 name from MaterialCommunityIcons
-                        size={props.size}
-                        color={
-                          activeTab === 'basic'
-                            ? theme.colors.onPrimaryContainer
-                            : theme.colors.onSurfaceVariant
-                        }
-                      />
-                    ),
-                    style: {
-                      backgroundColor:
-                        activeTab === 'basic'
-                          ? theme.colors.primaryContainer
-                          : theme.colors.surfaceVariant,
-                    },
-                    labelStyle: {
-                      color:
-                        activeTab === 'basic'
-                          ? theme.colors.onPrimaryContainer
-                          : theme.colors.onSurfaceVariant,
-                      fontWeight: activeTab === 'basic' ? '600' : '400',
-                    },
+                    icon: 'store-outline',
                   },
                   {
                     value: 'business',
                     label: 'Bank and Invoice',
-                    icon: props => (
-                      <Icon
-                        source="briefcase"
-                        size={props.size}
-                        color={
-                          activeTab === 'business'
-                            ? theme.colors.onPrimaryContainer
-                            : theme.colors.onSurfaceVariant
-                        }
-                      />
-                    ),
-                    style: {
-                      backgroundColor:
-                        activeTab === 'business'
-                          ? theme.colors.primaryContainer
-                          : theme.colors.surfaceVariant,
-                    },
-                    labelStyle: {
-                      color:
-                        activeTab === 'business'
-                          ? theme.colors.onPrimaryContainer
-                          : theme.colors.onSurfaceVariant,
-                      fontWeight: activeTab === 'business' ? '600' : '400',
-                    },
+                    icon: 'bank-outline',
                   },
-                ]}
-              />
+                ].map(t => {
+                  const active = activeTab === t.value;
+                  return (
+                    <TouchableOpacity
+                      key={t.value}
+                      activeOpacity={0.85}
+                      onPress={() => setActiveTab(t.value)}
+                      style={[
+                        styles.tabPillItem,
+                        active && {
+                          backgroundColor: theme.colors.primary,
+                          elevation: 3,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          marginLeft: 6,
+                          fontSize: 13,
+                          fontWeight: active ? '700' : '500',
+                          color: active
+                            ? '#fff'
+                            : theme.colors.onSurfaceVariant,
+                        }}
+                      >
+                        {t.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
             </View>
 
             {/* Content */}
@@ -1399,7 +1580,11 @@ const Profile = ({ navigation }) => {
                   richTextRef.current?.blurContentEditor()
                 }
               >
-                <Surface style={styles.contentContainer} elevation={1}>
+                <ProfileHero values={values} onLogoPress={handleLogoUpload} />
+                <Surface
+                  style={[styles.contentContainer, styles.contentCard]}
+                  elevation={1}
+                >
                   {activeTab === 'basic'
                     ? renderBasicDetails({
                         values,
@@ -1429,7 +1614,9 @@ const Profile = ({ navigation }) => {
                 styles.buttonContainer,
                 {
                   backgroundColor: theme.colors.background,
-                  elevation: 3,
+                  elevation: 8,
+                  borderTopLeftRadius: 22,
+                  borderTopRightRadius: 22,
                   paddingBottom: insets.bottom,
                 },
               ]}
@@ -1446,34 +1633,20 @@ const Profile = ({ navigation }) => {
                 </Button>
                 <Button
                   mode="contained"
-                  onPress={handleSubmit}
-                  disabled={
-                    !hasPermission(permissions.CAN_MANAGE_STORE) ||
-                    isSubmitting ||
-                    updating
-                  }
+                  onPress={() => {
+                    if (!isSubmitting && !updating) handleSubmit();
+                  }}
+                  disabled={!hasPermission(permissions.CAN_MANAGE_STORE)}
+                  loading={isSubmitting || updating}
+                  buttonColor={theme.colors.primary}
+                  textColor="#fff"
                   style={[styles.button, styles.saveButton]}
-                  labelStyle={[
-                    {
-                      color:
-                        !hasPermission(permissions.CAN_MANAGE_STORE) ||
-                        isSubmitting ||
-                        updating
-                          ? theme.colors.onBackground
-                          : theme.colors.onSurface,
-                    },
-                  ]}
-                  icon={
-                    updating
-                      ? () => (
-                          <ActivityIndicator
-                            animating={true}
-                            size={18}
-                            color="white"
-                          />
-                        )
-                      : 'content-save'
-                  }
+                  labelStyle={{
+                    color: hasPermission(permissions.CAN_MANAGE_STORE)
+                      ? '#fff'
+                      : theme.colors.onBackground,
+                    fontWeight: '700',
+                  }}
                 >
                   {isSubmitting || updating ? 'Saving...' : 'Save Profile'}
                 </Button>
@@ -1588,7 +1761,8 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   input: {
-    marginBottom: 8,
+    marginTop: 4,
+    marginBottom: 16,
   },
   sectionHeader: {
     marginTop: 24,
@@ -1610,7 +1784,8 @@ const styles = StyleSheet.create({
   uploadButton: {
     borderWidth: 2,
     borderStyle: 'dashed',
-    borderColor: '#ddd',
+    borderColor: 'rgba(128,128,128,0.4)',
+    backgroundColor: 'rgba(128,128,128,0.06)',
     borderRadius: 12,
     padding: 20,
     alignItems: 'center',
@@ -1693,7 +1868,26 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 12,
   },
+  contentCard: {
+    borderRadius: 22,
+    overflow: 'hidden',
+    marginTop: 12,
+  },
+  tabPill: {
+    flexDirection: 'row',
+    borderRadius: 18,
+    padding: 4,
+  },
+  tabPillItem: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: 14,
+  },
   button: {
+    borderRadius: 14,
     flex: 1,
     paddingVertical: 4,
   },

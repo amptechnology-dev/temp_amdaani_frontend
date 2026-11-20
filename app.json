@@ -1,4 +1,9 @@
 {
+  "$schema": "./.vscode/app.schema.json",
   "name": "amdaani",
-  "displayName": "amdaani"
+  "displayName": "Amdaani",
+  "expo": {
+    "name": "amdaani",
+    "slug": "amdaani"
+  }
 }

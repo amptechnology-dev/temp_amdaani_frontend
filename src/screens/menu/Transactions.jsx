@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { View, StyleSheet, FlatList, ActivityIndicator } from 'react-native';
 import {
   SafeAreaView,
@@ -32,7 +32,6 @@ import {
 import Navbar from '../../components/Navbar';
 import CarouselSlider from '../../components/CarouselSlider';
 import { TextSkeleton, TransactionsSkeleton } from '../../components/Skeletons';
-import debounce from 'lodash/debounce';
 import Fuse from 'fuse.js';
 import LottieView from 'lottie-react-native';
 import { useAuth, permissions } from '../../context/AuthContext';
@@ -146,6 +145,11 @@ const Transactions = ({ isNavbar = true }) => {
     useState('all');
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery), 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
   const [hasNextPage, setHasNextPage] = useState(true);
   const [loading, setLoading] = useState(true); // Start with true to show skeleton immediately
   const [initialLoad, setInitialLoad] = useState(true); // New state to track initial load
@@ -156,7 +160,7 @@ const Transactions = ({ isNavbar = true }) => {
   const isFetchingRef = useRef(false);
 
   // Fuse options
-  const fuseOptions = {
+  const fuseOptions = useMemo(() => ({
     includeScore: true,
     includeMatches: true,
     threshold: 0.45,
@@ -172,7 +176,7 @@ const Transactions = ({ isNavbar = true }) => {
           { name: 'customerMobile', weight: 0.4 },
           { name: 'invoiceNumber', weight: 0.5 },
         ],
-  };
+  }), [purchase]);
 
   const fetchPage = useCallback(
     async (pageToLoad = 1, { reset = false } = {}) => {
@@ -191,10 +195,7 @@ const Transactions = ({ isNavbar = true }) => {
         );
         // console.log('Response:', res);
         if (res?.success && res.data?.docs) {
-          const newTransactions = reset
-            ? res.data.docs
-            : appendUniqueById(allTransactions, res.data.docs);
-          setAllTransactions(newTransactions);
+          setAllTransactions(previous => reset ? res.data.docs : appendUniqueById(previous, res.data.docs));
 
           // Apply current filter to all transactions
           // We now apply search & date filters in a debounced effect below
@@ -206,17 +207,14 @@ const Transactions = ({ isNavbar = true }) => {
         setError(e?.message || 'Failed to load transactions');
       } finally {
         isFetchingRef.current = false;
-        if (initialLoad) {
-          setInitialLoad(false);
-        }
+        setInitialLoad(false);
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [allTransactions],
+    [canView, purchase, refreshing],
   );
 
-  console.log('All transactions count:', allTransactions);
 
   // Helper to build highlighted parts for matched text
   const renderHighlightedText = (text, key, matches = []) => {
@@ -265,7 +263,7 @@ const Transactions = ({ isNavbar = true }) => {
         activePaymentStatusFilter,
       ) || [];
 
-    const rawQuery = (searchQuery || '').trim();
+    const rawQuery = (debouncedSearch || '').trim();
     if (!rawQuery) {
       // no search - clear matches
       const plain = paymentStatusFiltered.map(item => ({
@@ -326,19 +324,22 @@ const Transactions = ({ isNavbar = true }) => {
     const results = fuse.search(rawQuery);
     const mapped = results.map(r => ({ ...r.item, _matches: r.matches || [] }));
     setFilteredTransactions(mapped);
-  }, [allTransactions, activeFilter, activePaymentStatusFilter, searchQuery]);
+  }, [allTransactions, activeFilter, activePaymentStatusFilter, debouncedSearch, purchase, fuseOptions]);
 
   useEffect(() => {
-    const handler = debounce(applyFilters, 250);
-    handler();
-    return () => handler.cancel();
+    applyFilters();
   }, [applyFilters]);
 
+  const fetchPageRef = useRef(fetchPage);
+  fetchPageRef.current = fetchPage;
   useFocusEffect(
     useCallback(() => {
+      if (!canView) return;
+      // Re-entering with a different transaction type needs a fresh first page.
+      void purchase;
       pageRef.current = 1;
-      fetchPage(1, { reset: true });
-    }, []), // dependencies go here if needed
+      fetchPageRef.current(1, { reset: true });
+    }, [canView, purchase]),
   );
 
   const onRefresh = () => {
@@ -410,7 +411,6 @@ const Transactions = ({ isNavbar = true }) => {
         }}
         mode="outlined"
         onPress={() => {
-          console.log('NAVIGATING WITH PURCHASE ID 👉', t._id);
           navigation.navigate(purchase ? 'PurchaseDetail' : 'InvoiceDetail', {
             [purchase ? 'purchaseId' : 'invoiceId']: t._id,
           });
@@ -909,7 +909,7 @@ const Transactions = ({ isNavbar = true }) => {
           styles.fab,
           {
             backgroundColor: theme.colors.primary,
-            bottom: isNavbar ? bottom : 0,
+            bottom: isNavbar ? bottom : 68 + Math.max(bottom, 12),
           },
         ]}
         icon={purchase ? 'cart-plus' : 'invoice-plus'}

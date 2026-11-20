@@ -1,7 +1,7 @@
+import TextInput from './SheetTextInput';
 import React, { useState, useEffect, forwardRef, useCallback } from 'react';
 import { View, StyleSheet } from 'react-native';
 import {
-  TextInput,
   Button,
   useTheme,
   ActivityIndicator,
@@ -62,10 +62,12 @@ const AddInvoiceRemarksBottomSheet = forwardRef(
 
     return (
       <BaseBottomSheet
+        keyboardBlurBehavior="restore"
+        android_keyboardInputMode="adjustResize"
         ref={ref}
         initialSnapIndex={-1}
         title={editData ? 'Edit Invoice' : 'Add Invoice'}
-        contentType="custom"
+        contentType="scroll"
       >
         {renderContent()}
       </BaseBottomSheet>

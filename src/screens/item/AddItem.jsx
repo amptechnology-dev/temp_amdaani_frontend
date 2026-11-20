@@ -111,7 +111,7 @@ const AddItem = () => {
   const route = useRoute();
   const itemToEdit = route.params?.item || null;
 
-  console.log('item log:', itemToEdit);
+
 
   const isEditMode = Boolean(itemToEdit);
   const { authState, isStockEnabled, hasPermission } = useAuth();
@@ -734,10 +734,13 @@ const AddItem = () => {
   useEffect(() => {
     if (!isEditMode || !productId) return;
 
+    let active = true;
+    const initialMrp = formikRef.current?.values?.mrp;
     const fetchProduct = async () => {
       try {
         setIsFetchingProduct(true);
         const response = await api.get(`/product/id/${productId}`);
+        if (!active) return;
         const data = response?.data?.data || response?.data;
 
         const fyStock = data?.financialYearStock;
@@ -748,7 +751,7 @@ const AddItem = () => {
           });
         }
 
-        if (isMrpEnabled && formikRef.current) {
+        if (isMrpEnabled && formikRef.current && formikRef.current.values.mrp === initialMrp) {
           const mrpValue = data?.mrp;
           formikRef.current.setFieldValue(
             'mrp',
@@ -758,11 +761,12 @@ const AddItem = () => {
       } catch (err) {
         console.warn('Failed to fetch product for opening stock prefill:', err);
       } finally {
-        setIsFetchingProduct(false);
+        if (active) setIsFetchingProduct(false);
       }
     };
 
     fetchProduct();
+    return () => { active = false; };
   }, [isEditMode, productId, isMrpEnabled]);
   // ─────────────────────────────────────────────────────────────────────────────
 

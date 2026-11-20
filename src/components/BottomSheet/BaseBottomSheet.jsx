@@ -3,11 +3,10 @@ import React, {
   useCallback,
   useMemo,
   useImperativeHandle,
-  useRef,
   useEffect,
   useState,
 } from 'react';
-import { View, StyleSheet, Platform, Keyboard } from 'react-native';
+import { View, StyleSheet, Platform, Keyboard, BackHandler, TouchableWithoutFeedback, Pressable } from 'react-native';
 import { useTheme, Text, IconButton } from 'react-native-paper';
 import {
   BottomSheetView,
@@ -75,6 +74,7 @@ const BaseBottomSheet = forwardRef(
       backdropbehavior = 'close',
       keyboardBehavior = 'interactive',
       keyboardBlurBehavior = 'none',
+      dismissKeyboardOnOutsideTap = false,
 
       enableHandlePanningGesture = true,
       enableContentPanningGesture = false,
@@ -102,166 +102,51 @@ const BaseBottomSheet = forwardRef(
     const theme = useTheme();
     const insets = useSafeAreaInsets();
     const bottomSheetRef = React.useRef(null);
+    // true after a close was requested; cleared only by an explicit open call
+    const closeRequestedRef = React.useRef(false);
 
-    // Guards against overlapping close attempts (e.g. user taps the
-    // close button twice quickly, or close() is called again while a
-    // previous close is still resolving its keyboard teardown).
-    const closingRef = useRef(false);
-
-    // FIX: tracks whether this component instance is still mounted so
-    // that async callbacks (keyboard listener, fallback timer, blur
-    // lookups) never try to touch a torn-down bottom sheet ref. Previously
-    // there was no unmount guard at all — if the screen was left (e.g. the
-    // user navigated back) while safeClose()'s 250ms fallback timer or its
-    // keyboardDidHide listener was still pending, the callback would still
-    // fire and call bottomSheetRef.current?.close() on a ref that may be
-    // in an inconsistent state, and the keyboard listener itself was never
-    // guaranteed to be removed if unmount happened before finish() ran.
-    const isMountedRef = useRef(true);
-
-    // FIX: track the pending fallback timer / keyboard subscription so
-    // they can always be cleared, both by finish() and on unmount.
-    const fallbackTimerRef = useRef(null);
-    const hideSubRef = useRef(null);
-
-    // ── FIX: "can't touch anything" freeze ──────────────────────────────
-    // Root cause: gorhom's BottomSheetBackdrop drives its pointerEvents
-    // off a Reanimated *animated* value tied to the sheet's open/close
-    // animation. If that animation is ever interrupted — a fast tap, the
-    // app backgrounding mid-close, a dropped frame on a slow device, two
-    // sheets transitioning at once — the backdrop's opacity can settle at
-    // 0 (invisible) while pointerEvents never gets reset off "auto". The
-    // result is an invisible, full-screen, touch-eating layer with no
-    // visual sign anything is wrong — exactly "UI looks fine, nothing is
-    // tappable." Because this screen mounts many sheets at once, a single
-    // stuck one blocks the whole screen.
-    //
-    // Fix: track the sheet's index in plain React state (updated
-    // synchronously from the onChange callback below, NOT from the
-    // Reanimated animated value), and use it to force pointerEvents on an
-    // outer wrapper View. This is independent of whatever the internal
-    // animation is doing, so even if the animated pointerEvents gets
-    // stuck "on", this outer layer guarantees a fully-closed sheet (index
-    // -1) can never intercept touches.
+    // Closed sheets must never intercept touches on the screen beneath them.
     const [currentIndex, setCurrentIndex] = useState(initialSnapIndex);
+    const [footerHeight, setFooterHeight] = useState(0);
 
-    useEffect(() => {
-      isMountedRef.current = true;
-      return () => {
-        isMountedRef.current = false;
-        if (fallbackTimerRef.current) {
-          clearTimeout(fallbackTimerRef.current);
-          fallbackTimerRef.current = null;
-        }
-        if (hideSubRef.current) {
-          hideSubRef.current.remove();
-          hideSubRef.current = null;
-        }
-        closingRef.current = false;
-      };
-    }, []);
-
-    // ── FIX: safeClose no longer risks a blocking wait on an unreliable
-    // Keyboard.isVisible(). Some Android OEM keyboards report stale/incorrect
-    // visibility, which previously meant the sheet's close() call could sit
-    // idle for up to 400ms waiting on a 'keyboardDidHide' event that might
-    // already have fired (or never arrive as expected) — this is what
-    // produced the "shrunk modal" / frozen-looking glitch.
-    //
-    // Now:
-    //  - There is a single idempotent `finish()` guarded by both a local
-    //    `done` flag and the shared `closingRef`, so overlapping calls
-    //    can't double-trigger close().
-    //  - The fallback timeout is shortened to 250ms (long enough for the
-    //    keyboard-hide animation to complete on virtually all devices,
-    //    short enough that a stale isVisible() no longer feels like a freeze).
-    //  - close() (animated) is used instead of forceClose() (instant), which
-    //    composes correctly with gorhom's own keyboard-interactive animation.
-    //  - Every listener/timer is tracked in a ref so it can be torn down
-    //    from the unmount effect above, not just from inside finish().
-    //  - doClose() (and everything upstream of it) checks isMountedRef
-    //    before touching bottomSheetRef, so a late-firing callback after
-    //    unmount is a safe no-op instead of a stray call into a dead ref.
     const safeClose = useCallback(() => {
-      if (closingRef.current) return;
-      closingRef.current = true;
-
-      const doClose = () => {
-        if (isMountedRef.current) {
-          bottomSheetRef.current?.close?.();
-        }
-        closingRef.current = false;
-      };
-
-      let keyboardWasVisible = false;
-      try {
-        keyboardWasVisible = !!Keyboard.isVisible?.();
-      } catch (e) {
-        keyboardWasVisible = false;
-      }
-
-      if (!keyboardWasVisible) {
-        doClose();
-        return;
-      }
-
-      try {
-        const TextInputState = require('react-native/Libraries/Components/TextInput/TextInputState');
-        const currentlyFocused =
-          TextInputState.currentlyFocusedInput?.() ??
-          TextInputState.currentlyFocusedField?.();
-        if (currentlyFocused?.blur) {
-          currentlyFocused.blur();
-        } else if (typeof currentlyFocused === 'number') {
-          // some RN versions return a node tag instead of the instance
-          TextInputState.blurTextInput?.(currentlyFocused);
-        }
-      } catch (e) {
-        // TextInputState internals vary across RN versions — safe to ignore
-      }
-
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        if (hideSubRef.current) {
-          hideSubRef.current.remove();
-          hideSubRef.current = null;
-        }
-        if (fallbackTimerRef.current) {
-          clearTimeout(fallbackTimerRef.current);
-          fallbackTimerRef.current = null;
-        }
-        doClose();
-      };
-
-      hideSubRef.current = Keyboard.addListener('keyboardDidHide', finish);
+      closeRequestedRef.current = true;
+      // forceClose still animates, but prevents keyboard restoration/layout
+      // updates from interrupting the transition back to the closed position.
+      bottomSheetRef.current?.forceClose?.();
       Keyboard.dismiss();
-
-      // Shortened fallback — only runs if keyboardDidHide never fires
-      // (e.g. keyboard was already closing, or the event is dropped, or
-      // isVisible() was stale). 250ms is enough to feel instant rather
-      // than like a freeze, while still covering the real animation case.
-      fallbackTimerRef.current = setTimeout(finish, 250);
     }, []);
 
     // Expose methods through ref
     useImperativeHandle(ref, () => ({
-      present: () => bottomSheetRef.current?.snapToIndex(0),
+      present: () => {
+        closeRequestedRef.current = false;
+        bottomSheetRef.current?.snapToIndex(0);
+      },
       dismiss: () => safeClose(),
       close: () => safeClose(),
-      expand: () => bottomSheetRef.current?.expand?.(),
+      expand: () => {
+        closeRequestedRef.current = false;
+        bottomSheetRef.current?.expand?.();
+      },
       collapse: () => bottomSheetRef.current?.collapse?.(),
-      snapToIndex: index => bottomSheetRef.current?.snapToIndex?.(index),
+      snapToIndex: index => {
+        if (index >= 0) closeRequestedRef.current = false;
+        bottomSheetRef.current?.snapToIndex?.(index);
+      },
       snapToPosition: position =>
         bottomSheetRef.current?.snapToPosition?.(position),
-      // Kept available for hard resets (e.g. unmount cleanup), but the
-      // normal close path above no longer uses this — see comment above.
-      forceClose: () => {
-        closingRef.current = false;
-        bottomSheetRef.current?.forceClose?.();
-      },
+      forceClose: safeClose,
     }));
+
+    useEffect(() => {
+      if (currentIndex < 0) return;
+      const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+        safeClose();
+        return true;
+      });
+      return () => subscription.remove();
+    }, [currentIndex, safeClose]);
 
     // FIX: `onChange` only fires once a transition settles, but
     // `onAnimate` fires the instant a transition begins. When a sheet is
@@ -274,6 +159,11 @@ const BaseBottomSheet = forwardRef(
     // settles, would surface as unexpected block state.
     const handleAnimate = useCallback(
       (fromIndex, toIndex, ...rest) => {
+        if (toIndex > -1 && closeRequestedRef.current) {
+          // sheet is trying to reopen after a close request (keyboard restore)
+          requestAnimationFrame(() => bottomSheetRef.current?.forceClose?.());
+          return;
+        }
         if (toIndex > -1) {
           setCurrentIndex(toIndex);
         }
@@ -294,11 +184,20 @@ const BaseBottomSheet = forwardRef(
           disappearsOnIndex={-1}
           enableTouchThrough={false}
           opacity={0.5}
-          pressBehavior={backdropbehavior}
+          pressBehavior={backdropbehavior === 'close' ? 'none' : backdropbehavior}
           style={[props.style, styles.backdrop]}
-        />
+        >
+          {backdropbehavior === 'close' && (
+            <Pressable
+              style={StyleSheet.absoluteFillObject}
+              onPress={safeClose}
+              accessibilityRole="button"
+              accessibilityLabel="Close sheet"
+            />
+          )}
+        </BottomSheetBackdrop>
       ),
-      [backdropbehavior],
+      [backdropbehavior, safeClose],
     );
 
     // Custom handle component
@@ -374,7 +273,7 @@ const BaseBottomSheet = forwardRef(
           </View>
         </View>
       );
-    }, [showHeader, headerComponent, title, subtitle, showCloseButton, theme]);
+    }, [showHeader, headerComponent, title, subtitle, showCloseButton, theme, safeClose]);
 
     // Custom footer component
     const renderFooter = useCallback(
@@ -383,9 +282,11 @@ const BaseBottomSheet = forwardRef(
         return (
           <BottomSheetFooter {...props} bottomInset={0}>
             <View
+              onLayout={event => setFooterHeight(event.nativeEvent.layout.height)}
               style={[
                 styles.footer,
                 {
+                  paddingBottom: insets.bottom,
                   backgroundColor: theme.colors.surface,
                   borderTopColor: theme.colors.outline,
                 },
@@ -422,7 +323,12 @@ const BaseBottomSheet = forwardRef(
                 style={baseStyle}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ paddingBottom: 120 }}
+                keyboardDismissMode="on-drag"
+                contentContainerStyle={{
+                  paddingBottom: showFooter || footerComponent
+                    ? footerHeight + 16
+                    : insets.bottom + 16,
+                }}
               >
                 {children}
               </BottomSheetScrollView>
@@ -496,6 +402,8 @@ const BaseBottomSheet = forwardRef(
       renderHeader,
       showFooter,
       footerComponent,
+      footerHeight,
+      insets.bottom,
     ]);
 
     // Handle sheet index changes
@@ -566,7 +474,13 @@ const BaseBottomSheet = forwardRef(
         >
           {/* renderContent() owns ALL header rendering for every contentType.
               Do NOT add renderHeader() here — it causes a double header render. */}
-          {renderContent()}
+          {dismissKeyboardOnOutsideTap ? (
+            <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+              <View style={{ flex: 1 }} accessible={false}>
+                {renderContent()}
+              </View>
+            </TouchableWithoutFeedback>
+          ) : renderContent()}
         </BottomSheet>
       </View>
     );

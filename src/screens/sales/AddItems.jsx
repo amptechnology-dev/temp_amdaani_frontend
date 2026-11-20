@@ -485,9 +485,6 @@ const AddItems = () => {
     },
     [dropdownQuantities, setQtyForProduct, isPurchase, presentItemSheet],
   );
-  console.log('selected items => ', selectedCartItem);
-  console.log('filter data', filteredProducts);
-  console.log('products', products);
   // Remove from cart
   const removeFromCart = useCallback(identifier => {
     const targetKey = String(identifier);
@@ -581,7 +578,6 @@ const AddItems = () => {
   // UI renderer for each product in the item list
   const renderProductItem = useCallback(
     ({ item: product }) => {
-      console.log('product', product.sellingPrice);
       const productKey = getCartKey(product);
       const visibleQty = dropdownQuantities[productKey] ?? 0;
       const inCart = cart.some(
@@ -1075,9 +1071,7 @@ const AddItems = () => {
       return;
     }
 
-    console.log('->cart', cart);
     const onItemsSelected = route?.params?.onItemsSelected;
-    console.log('-->proam', onItemsSelected);
     if (onItemsSelected) onItemsSelected(cart);
     navigation.pop();
     // Toast.show({ type: 'success', text1: 'Success', text2: 'Items added to invoice!' });

@@ -3,7 +3,7 @@
  */
 
 import { AppRegistry } from 'react-native';
-import App from './App';
 import { name as appName } from './app.json';
 
-AppRegistry.registerComponent(appName, () => App);
+// Register before loading the screen tree so startup failures retain their cause.
+AppRegistry.registerComponent(appName, () => require('./App').default);

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, StyleSheet, Platform, TouchableOpacity } from 'react-native';
+import { View, StyleSheet, Platform, TouchableOpacity, Image } from 'react-native';
 import { Text, Appbar, IconButton, Avatar, useTheme } from 'react-native-paper';
 import PropTypes from 'prop-types';
 import { useNavigation } from '@react-navigation/native';
@@ -8,116 +8,100 @@ const AppHeader = ({
   title,
   tagline,
   logoUrl,
+  logoSource,
   avatarUri,
   onBellPress,
   onSettingsPress,
   showAvatar = true,
   showBell = true,
-  showSettings = false,
+  showSettings = true,
+  overlay = false,
   showAvataronRight = false,
   customLeftContent,
   customRightContent,
   style,
+  statusBarHeight,
 }) => {
   const navigation = useNavigation();
   const theme = useTheme();
+  const contentColor = overlay ? '#fff' : theme.colors.primary;
+  const profileUri = logoUrl || avatarUri;
 
-  const renderLeftContent = () => {
-    if (customLeftContent) return customLeftContent;
-    if (!showAvatar) return null;
+  const goProfile = () => navigation.navigate('Profile');
 
-    return (
-      <View style={styles.headerLeft}>
-        <TouchableOpacity
-          onPress={() => {
-            navigation.navigate('Profile');
-          }}
-        >
-          {logoUrl ? (
+  return (
+    <Appbar.Header
+      statusBarHeight={statusBarHeight}
+      style={[
+        overlay ? styles.overlay : { backgroundColor: theme.colors.surface },
+        style,
+      ]}
+    >
+      <View style={styles.header}>
+        {/* Left: settings */}
+        <View style={styles.side}>
+          {customLeftContent
+            ? customLeftContent
+            : showSettings && (
+                <IconButton
+                  size={26}
+                  icon="cog-outline"
+                  iconColor={contentColor}
+                  style={styles.headerIcon}
+                  onPress={onSettingsPress}
+                />
+              )}
+        </View>
+
+        {/* Center: logo + name */}
+        <View style={styles.center}>
+          {logoSource ? (
+            <Image source={logoSource} style={{ width: 34, height: 34, borderRadius: 8 }} resizeMode="contain" />
+          ) : logoUrl ? (
             <Avatar.Image
-              size={35}
+              size={30}
               source={{ uri: logoUrl }}
               style={styles.logoImage}
             />
-          ) : (
-            <Avatar.Image
-              size={35}
-              source={{ uri: avatarUri }}
-              style={styles.logoImage}
-            />
-          )}
-        </TouchableOpacity>
-        <View>
+          ) : null}
           <Text
             variant="titleLarge"
-            style={[styles.headerTitle, { color: theme.colors.primary }]}
+            numberOfLines={1}
+            style={[styles.headerTitle, { color: contentColor }]}
           >
             {title}
           </Text>
-          {tagline && <Text variant="labelSmall">{tagline}</Text>}
         </View>
-      </View>
-    );
-  };
 
-  const renderRightContent = () => {
-    if (customRightContent) return customRightContent;
-
-    return (
-      <View style={styles.headerRight}>
-        {/* {showBell && (
-          <IconButton
-            icon="bell-outline"
-            iconColor={theme.colors.primary}
-            style={styles.headerIcon}
-            onPress={onBellPress}
-          />
-        )} */}
-        {showSettings && (
-          <IconButton
-            size={28}
-            icon="cog-outline"
-            iconColor={theme.colors.primary}
-            style={styles.headerIcon}
-            onPress={onSettingsPress}
-          />
-        )}
-        {showAvataronRight && (
-          <TouchableOpacity
-            onPress={() => {
-              navigation.navigate('Profile');
-            }}
-          >
-            {logoUrl ? (
-              <Avatar.Image
-                size={35}
-                source={{ uri: logoUrl }}
-                style={styles.logoImage}
-              />
-            ) : (
-              <Avatar.Image
-                size={35}
-                source={{ uri: avatarUri }}
-                style={styles.logoImage}
-              />
-            )}
-          </TouchableOpacity>
-        )}
-      </View>
-    );
-  };
-
-  return (
-    <Appbar.Header style={[{ backgroundColor: theme.colors.surface }, style]}>
-      <View style={styles.header}>
-        {renderLeftContent()}
-        {renderRightContent()}
+        {/* Right: profile */}
+        <View style={[styles.side, { alignItems: 'flex-end' }]}>
+          {customRightContent
+            ? customRightContent
+            : showAvatar && (
+                <TouchableOpacity activeOpacity={0.8} onPress={goProfile}>
+                  {profileUri ? (
+                    <Avatar.Image
+                      size={36}
+                      source={{ uri: profileUri }}
+                      style={[styles.profileImage, { borderColor: contentColor }]}
+                    />
+                  ) : (
+                    <Avatar.Icon
+                      size={36}
+                      icon="account"
+                      style={[styles.profileImage, { borderColor: contentColor }]}
+                    />
+                  )}
+                </TouchableOpacity>
+              )}
+        </View>
       </View>
     </Appbar.Header>
   );
 };
 
 AppHeader.propTypes = {
+  logoSource: PropTypes.oneOfType([PropTypes.number, PropTypes.object, PropTypes.array]),
   title: PropTypes.string,
   logoUrl: PropTypes.string,
   onBellPress: PropTypes.func,
@@ -131,34 +115,38 @@ AppHeader.propTypes = {
 };
 
 const styles = StyleSheet.create({
+  overlay: {
+    backgroundColor: 'transparent',
+    elevation: 0,
+    shadowOpacity: 0,
+  },
   header: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
     width: '100%',
-    paddingHorizontal: 16,
+    paddingHorizontal: 8,
   },
-  headerLeft: {
+  side: {
+    width: 52,
+    justifyContent: 'center',
+  },
+  center: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-  },
-  logoContainer: {
     justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 8,
+    gap: 8,
   },
   logoImage: {
-    resizeMode: 'contain',
     backgroundColor: 'transparent',
   },
-  headerTitle: {
-    fontWeight: '700',
-    letterSpacing: 0.15,
+  profileImage: {
+    backgroundColor: 'transparent',
+    borderWidth: 1.5,
   },
-  headerRight: {
-    alignItems: 'center',
-    flexDirection: 'row',
+  headerTitle: {
+    fontWeight: '800',
+    letterSpacing: 0.15,
   },
   headerIcon: {
     margin: 0,

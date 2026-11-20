@@ -24,7 +24,7 @@ import {
 } from 'react-native-paper';
 import LottieView from 'lottie-react-native';
 import { useFocusEffect, useRoute } from '@react-navigation/native';
-import api from '../../utils/api';
+import { useItemPages } from '../../hooks/useItemPages';
 import { useAuth, permissions } from '../../context/AuthContext';
 import Toast from 'react-native-toast-message';
 import CarouselSlider from '../../components/CarouselSlider';
@@ -40,6 +40,21 @@ import SelectStockReasonBottomSheet from '../../components/BottomSheet/SelectSto
 // ─── Filter chip types ────────────────────────────────────────────────────────
 // Each chip is either a "sort" type or a "category" type.
 // Sort chips are fixed; category chips are derived from data.
+const CATEGORY_THEMES = [
+  { bg: '#E8F1FF', accent: '#2F6FED' },
+  { bg: '#E6F8F1', accent: '#0F9D6E' },
+  { bg: '#FFF1E3', accent: '#E8830C' },
+  { bg: '#F3E9FF', accent: '#8B4DE0' },
+  { bg: '#FFE9EF', accent: '#E03A6B' },
+  { bg: '#E5F7FA', accent: '#0E9BB0' },
+  { bg: '#FFF9DB', accent: '#C29A00' },
+];
+const themeFor = name => {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 997;
+  return CATEGORY_THEMES[h % CATEGORY_THEMES.length];
+};
+
 const SORT_MODES = {
   DEFAULT: 'default',
   RECENT: 'recent',
@@ -72,8 +87,6 @@ const SORT_CHIPS = [
 const Item = ({ navigation }) => {
   const theme = useTheme();
   const { isStockEnabled, hasPermission } = useAuth();
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
@@ -81,9 +94,6 @@ const Item = ({ navigation }) => {
   const route = useRoute();
   const fromMenu = route.params?.fromMenu;
 
-  const [currentPage, setCurrentPage] = useState(1);
-  const [hasNextPage, setHasNextPage] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
 
   const adjustSheetRef = useRef(null);
   const reasonSheetRef = useRef(null);
@@ -137,37 +147,7 @@ const Item = ({ navigation }) => {
     [],
   );
 
-  // ─── Fetch ───────────────────────────────────────────────────────────────────
-  const fetchItems = useCallback(
-    async (page = 1, isLoadMore = false) => {
-      try {
-        isLoadMore ? setLoadingMore(true) : setLoading(true);
-        const response = await api.get(`/product?page=${page}&limit=30`);
-        if (response?.data) {
-          const { docs, hasNextPage: nextPage, page: pg } = response.data;
-          const transformed = docs.map(transformItem);
-
-          setItems(prev => {
-            if (!isLoadMore) return transformed;
-
-            // Dedupe: only keep new items whose id isn't already present
-            const existingIds = new Set(prev.map(i => i.id));
-            const uniqueNew = transformed.filter(i => !existingIds.has(i.id));
-            return [...prev, ...uniqueNew];
-          });
-
-          setCurrentPage(pg);
-          setHasNextPage(nextPage);
-        }
-      } catch (error) {
-        console.error('Error fetching items:', error);
-      } finally {
-        setLoading(false);
-        setLoadingMore(false);
-      }
-    },
-    [transformItem],
-  );
+  const { items, loading, loadingMore, currentPage, hasNextPage, fetchItems } = useItemPages(transformItem);
 
   const loadMoreItems = useCallback(() => {
     if (hasNextPage && !loadingMore && !loading) {
@@ -200,20 +180,17 @@ const Item = ({ navigation }) => {
     });
   }, [items]);
 
-  // ─── Unified chip list: [All] + sort chips + category chips ─────────────────
-  // "All" resets both sort and category back to defaults.
-  const allChips = useMemo(() => {
-    const categoryNames = [
-      ...new Set(items.map(item => item.category?.name || 'Uncategorised')),
-    ];
-
+  // Categories have their own row below the sorting filters.
+  const allChips = useMemo(() => [{ kind: 'all', label: 'All' }, ...SORT_CHIPS], []);
+  const categoryCards = useMemo(() => {
+    const counts = new Map();
+    items.forEach(item => {
+      const name = item.category?.name || 'Uncategorised';
+      counts.set(name, (counts.get(name) || 0) + 1);
+    });
     return [
-      // "All" — master reset chip
-      { kind: 'all', label: 'All' },
-      // Fixed sort chips
-      ...SORT_CHIPS,
-      // Dynamic category chips
-      ...categoryNames.map(name => ({ kind: 'category', label: name })),
+      { name: 'all', label: 'All', count: items.length, ...themeFor('All') },
+      ...Array.from(counts, ([name, count]) => ({ name, label: name, count, ...themeFor(name) })),
     ];
   }, [items]);
 
@@ -304,14 +281,10 @@ const Item = ({ navigation }) => {
   ]);
 
   // ─── Helpers ─────────────────────────────────────────────────────────────────
-  const formatCurrency = useCallback(
-    amount =>
-      new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-      }).format(amount),
-    [],
-  );
+  const currencyFormatter = useMemo(() => new Intl.NumberFormat('en-IN', {
+    style: 'currency', currency: 'INR',
+  }), []);
+  const formatCurrency = useCallback(amount => currencyFormatter.format(amount), [currencyFormatter]);
 
   const openStockSheet = useCallback((item, type) => {
     setSelectedProductForStock(item);
@@ -622,20 +595,45 @@ const Item = ({ navigation }) => {
           contentContainerStyle={styles.filterChipList}
         />
       </View>
+      <Text variant="titleSmall" style={styles.categoryHeading}>Categories</Text>
+      <FlatList
+        horizontal
+        data={categoryCards}
+        keyExtractor={category => category.name}
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.categoryList}
+        renderItem={({ item: category }) => {
+          const active = selectedCategory === category.name;
+          return (
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={category.label + ', ' + category.count + ' items'}
+              activeOpacity={0.8}
+              onPress={() => setSelectedCategory(previous => previous === category.name ? 'all' : category.name)}
+              style={[styles.categoryCard, {
+                backgroundColor: theme.dark ? theme.colors.surfaceVariant : category.bg,
+                borderColor: active ? theme.colors.primary : 'transparent',
+              }]}
+            >
+              <Icon
+                source={category.name === 'all' ? 'view-grid-outline' : 'shape-outline'}
+                size={18}
+                color={active ? theme.colors.primary : theme.dark ? theme.colors.onSurface : category.accent}
+              />
+              <Text numberOfLines={2} style={styles.categoryName}>{category.label}</Text>
+              {active && (
+                <View style={[styles.categoryIndicator, { backgroundColor: theme.colors.primary }]}>
+                  <Icon source="check" size={10} color={theme.colors.onPrimary} />
+                </View>
+              )}
+            </TouchableOpacity>
+          );
+        }}
+      />
     </View>
   );
-
-  // ─── Loading state ────────────────────────────────────────────────────────────
-  if (loading && !refreshing) {
-    return (
-      <SafeAreaView
-        style={[styles.container, { backgroundColor: theme.colors.background }]}
-      >
-        {fromMenu && <Navbar title={'Items'} />}
-        <ProductListSkeleton count={6} style={{ paddingTop: 16 }} />
-      </SafeAreaView>
-    );
-  }
 
   // ─── Main render ──────────────────────────────────────────────────────────────
   return (
@@ -647,7 +645,7 @@ const Item = ({ navigation }) => {
 
       {renderFixedHeader()}
 
-      <FlatList
+      {loading ? <ProductListSkeleton count={6} style={{ paddingTop: 16 }} /> : <FlatList
         data={orderedItems}
         renderItem={renderItemCard}
         keyExtractor={item => item.id}
@@ -673,7 +671,7 @@ const Item = ({ navigation }) => {
         maxToRenderPerBatch={10}
         updateCellsBatchingPeriod={50} // ← add this: batches renders during fast scroll
         windowSize={7} // ← lower slightly from 10 → 7 for less memory overhead
-      />
+      />}
 
       {hasPermission(permissions.CAN_MANAGE_PRODUCTS) && (
         <FAB
@@ -682,7 +680,7 @@ const Item = ({ navigation }) => {
             styles.fab,
             {
               backgroundColor: theme.colors.primary,
-              marginBottom: fromMenu ? 20 + bottom : bottom + 20,
+              marginBottom: fromMenu ? 20 + bottom : 68 + Math.max(bottom, 12) + 16,
             },
           ]}
           icon="package-variant-plus"
@@ -737,13 +735,18 @@ const Item = ({ navigation }) => {
 };
 
 const styles = StyleSheet.create({
+  categoryHeading: { marginTop: 6, marginBottom: 6, fontWeight: '700' },
+  categoryList: { paddingRight: 8, paddingBottom: 10 },
+  categoryCard: { width: 56, height: 56, padding: 3, marginRight: 6, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center', gap: 3 },
+  categoryName: { fontSize: 10, lineHeight: 11, fontWeight: '600', textAlign: 'center' },
+  categoryIndicator: { position: 'absolute', top: 3, right: 3, width: 14, height: 14, borderRadius: 7, alignItems: 'center', justifyContent: 'center' },
   container: { flex: 1 },
   fixedHeader: {
     paddingHorizontal: 16,
     paddingTop: 4,
   },
   searchbar: {
-    marginVertical: 12,
+    marginVertical: 6,
     elevation: 0,
     borderRadius: 12,
   },
@@ -751,7 +754,7 @@ const styles = StyleSheet.create({
 
   // ── Unified filter row ──
   filterContainer: {
-    marginBottom: 12,
+    marginBottom: 0,
   },
   filterChipList: {
     paddingRight: 8,
@@ -768,7 +771,7 @@ const styles = StyleSheet.create({
 
   // ── Card ──
   itemCard: {
-    marginBottom: 10,
+    marginBottom: 8,
     borderRadius: 14,
     borderWidth: 1,
     overflow: 'hidden',

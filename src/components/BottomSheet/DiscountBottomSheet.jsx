@@ -1,10 +1,10 @@
+import TextInput from './SheetTextInput';
 // components/BottomSheet/DiscountBottomSheet.jsx
 import React, { forwardRef, useState, useEffect, useMemo } from 'react';
 import { View, StyleSheet, KeyboardAvoidingView } from 'react-native';
 import {
   Text,
   Button,
-  TextInput,
   SegmentedButtons,
   Divider,
   useTheme,
@@ -80,9 +80,14 @@ const DiscountBottomSheet = forwardRef(
 
     return (
       <BaseBottomSheet
+        keyboardBlurBehavior="restore"
+        android_keyboardInputMode="adjustResize"
         ref={ref}
         title="Apply Discount"
-        snapPoints={['70']}
+        snapPoints={['70%']}
+        onChange={index => {
+          if (index === -1) setLocalDiscount(discount);
+        }}
         initialSnapIndex={-1}
         contentType="scroll"
         showFooter

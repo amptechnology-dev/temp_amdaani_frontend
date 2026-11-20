@@ -1,0 +1,11 @@
+{
+  "title": "React Native app configuration",
+  "type": "object",
+  "required": ["name", "displayName"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "name": { "type": "string", "minLength": 1 },
+    "displayName": { "type": "string", "minLength": 1 }
+  },
+  "additionalProperties": true
+}

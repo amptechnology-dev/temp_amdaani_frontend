@@ -24,6 +24,7 @@ import {
   IconButton,
   Portal,
   Dialog,
+  SegmentedButtons,
 } from 'react-native-paper';
 import DateTimePickerModal from 'react-native-modal-datetime-picker';
 import RNHTMLtoPDF from 'react-native-html-to-pdf';
@@ -50,6 +51,7 @@ const ProfitLossReport = () => {
   const [pickerMode, setPickerMode] = useState(null);
   const [dialogVisible, setDialogVisible] = useState(false);
   const [lastSavedPath, setLastSavedPath] = useState(null);
+  const [gstMode, setGstMode] = useState('non-gst'); // 'non-gst' | 'gst' (web default: Without GST)
 
   // ── Chunked-loading refs/state (same pattern as SalesReport) ───────────────
   const allRecordsRef = useRef([]); // full dataset lives here, doesn't trigger re-render
@@ -360,13 +362,13 @@ const ProfitLossReport = () => {
   // dependency just makes this re-run as each chunk streams in.
   const totals = useMemo(() => {
     const toNum = v => Number(v || 0);
-    const all = allRecordsRef.current;
+    const all = allRecordsRef.current.map(r => adjustRec(r, gstMode));
     return {
       count: all.length,
       totalSales: all.reduce((sum, rec) => sum + toNum(rec.totalSales), 0),
       profitLoss: all.reduce((sum, rec) => sum + toNum(rec.profitLoss), 0),
     };
-  }, [records]);
+  }, [records, gstMode]);
 
   const ensureAndroidDownloadPermission = async () => {
     if (Platform.OS !== 'android') return true;
@@ -384,7 +386,34 @@ const ProfitLossReport = () => {
     return true;
   };
 
-  const buildHTML = () => {
+    // 'gst' = amounts as stored (incl. GST). 'non-gst' = GST taken out of sales.
+  // Backend sends both versions on every row:
+  //   Without GST -> totalSales / totalPurchase / profitLoss
+  //   With GST    -> totalSalesWithGst / totalPurchaseWithGst / profitLossWithGst
+  function adjustRec(rec, kind) {
+    if (kind !== 'gst') return rec;
+    return {
+      ...rec,
+      totalSales: Number(rec?.totalSalesWithGst ?? rec?.totalSales ?? 0),
+      totalPurchase: Number(
+        rec?.totalPurchaseWithGst ?? rec?.totalPurchase ?? 0,
+      ),
+      profitLoss: Number(rec?.profitLossWithGst ?? rec?.profitLoss ?? 0),
+    };
+  };
+
+  const getExportTotals = (rows, kind) => {
+    const adj = rows.map(r => adjustRec(r, kind));
+    return {
+      count: adj.length,
+      totalSales: adj.reduce((s, r) => s + Number(r.totalSales || 0), 0),
+      profitLoss: adj.reduce((s, r) => s + Number(r.profitLoss || 0), 0),
+    };
+  };
+
+
+
+  const buildHTML = kind => {
     const currency = n => `₹${Number(n || 0).toFixed(2)}`;
     const safe = v =>
       v === undefined || v === null || v === '' ? '-' : String(v);
@@ -393,6 +422,8 @@ const ProfitLossReport = () => {
     const sorted = [...allRecordsRef.current].sort(
       (a, b) => new Date(a.invoiceDate) - new Date(b.invoiceDate),
     );
+
+    const totals = getExportTotals(sorted, kind);
 
     const headRow = `
       <tr>
@@ -405,6 +436,7 @@ const ProfitLossReport = () => {
       </tr>`;
 
     const bodyRows = sorted
+      .map(rec => adjustRec(rec, kind))
       .map(rec => {
         const date = rec.invoiceDate
           ? new Date(rec.invoiceDate).toLocaleDateString()
@@ -543,7 +575,7 @@ const ProfitLossReport = () => {
           </div>
 
           <div class="page-content">
-            <h1>Profit / Loss Report</h1>
+            <h1>Profit / Loss Report - ${kind === 'gst' ? 'With GST' : 'Without GST'}</h1>
             <div class="muted">Period From : ${formattedRange}</div>
 
             <div class="summary">
@@ -627,17 +659,18 @@ const ProfitLossReport = () => {
       </html>`;
   };
 
-  const exportPDF = async () => {
+  const exportPDF = async kind => {
     if (!allRecordsRef.current.length) {
       Alert.alert('No Data', 'Generate a report first.');
       return;
     }
+
     try {
       const storageOk = await ensureStoragePermission();
       const downloadsOk = await ensureAndroidDownloadPermission();
       if (!storageOk || !downloadsOk) return;
 
-      const html = buildHTML();
+      const html = buildHTML(kind);
       const pdfOptions = {
         html,
         fileName: `Profit_Loss_Report_${Date.now()}`,
@@ -651,7 +684,7 @@ const ProfitLossReport = () => {
           : RNFS.DocumentDirectoryPath;
       const suggested = `Profit_Loss_Report_${new Date()
         .toISOString()
-        .slice(0, 10)}.pdf`;
+        .slice(0, 10)}_${kind === 'gst' ? 'GST' : 'NonGST'}.pdf`;
       let finalPath = `${downloadsDir}/${suggested}`;
       if (await RNFS.exists(finalPath)) {
         finalPath = `${downloadsDir}/Profit_Loss_Report_${new Date()
@@ -676,11 +709,12 @@ const ProfitLossReport = () => {
     }
   };
 
-  const exportExcel = async () => {
+  const exportExcel = async kind => {
     if (!allRecordsRef.current.length) {
       Alert.alert('No Data', 'No records to export.');
       return;
     }
+
     const storageOk = await ensureStoragePermission();
     const downloadsOk = await ensureAndroidDownloadPermission();
     if (!storageOk || !downloadsOk) return;
@@ -690,7 +724,9 @@ const ProfitLossReport = () => {
       const sorted = [...allRecordsRef.current].sort(
         (a, b) => new Date(a.invoiceDate) - new Date(b.invoiceDate),
       );
-      const data = sorted.map(rec => ({
+      const data = sorted
+        .map(rec => adjustRec(rec, kind))
+        .map(rec => ({
         Date: rec.invoiceDate
           ? new Date(rec.invoiceDate).toLocaleDateString()
           : '-',
@@ -714,7 +750,7 @@ const ProfitLossReport = () => {
           : RNFS.DocumentDirectoryPath;
       const baseName = `Profit_Loss_Report_${new Date()
         .toISOString()
-        .slice(0, 10)}`;
+        .slice(0, 10)}_${kind === 'gst' ? 'GST' : 'NonGST'}`;
       let finalPath = `${downloadsDir}/${baseName}.xlsx`;
       if (await RNFS.exists(finalPath)) {
         finalPath = `${downloadsDir}/${baseName}_${Date.now()}.xlsx`;
@@ -883,14 +919,14 @@ const ProfitLossReport = () => {
             <IconButton
               icon="file-pdf-box"
               iconColor="red"
-              onPress={exportPDF}
+              onPress={() => exportPDF(gstMode)}
               disabled={!records.length || loading}
               accessibilityLabel="Export PDF"
             />
             <IconButton
               icon="file-excel"
               iconColor="green"
-              onPress={exportExcel}
+              onPress={() => exportExcel(gstMode)}
               disabled={!records.length || loading}
               accessibilityLabel="Export Excel"
             />
@@ -980,6 +1016,18 @@ const ProfitLossReport = () => {
         </View>
       </View>
 
+      <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
+        <SegmentedButtons
+          value={gstMode}
+          onValueChange={setGstMode}
+          density="small"
+          buttons={[
+            { value: 'non-gst', label: 'Without GST' },
+            { value: 'gst', label: 'With GST' },
+          ]}
+        />
+      </View>
+
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator />
@@ -1053,7 +1101,7 @@ const ProfitLossReport = () => {
             </Card>
           </View>
           <FlatList
-            data={records}
+            data={records.map(r => adjustRec(r, gstMode))}
             keyExtractor={(item, idx) =>
               String(item._id || item.invoiceNumber || idx)
             }
@@ -1101,6 +1149,7 @@ const ProfitLossReport = () => {
           </Dialog.Actions>
         </Dialog>
       </Portal>
+
     </SafeAreaView>
   );
 };

@@ -57,7 +57,13 @@ export default function InvoiceDetail() {
   const navigation = useNavigation();
   const route = useRoute();
   const theme = useTheme();
-  const { authState, subscription, hasPermission, isMrpEnabled } = useAuth();
+  const {
+    authState,
+    subscription,
+    hasPermission,
+    isMrpEnabled,
+    isNetRateEnabled,
+  } = useAuth();
   const prvstoredata = authState?.user?.store;
 
   const { invoice: passedInvoice, invoiceId } = route.params || {};
@@ -140,23 +146,6 @@ export default function InvoiceDetail() {
     // native render process has actually died (Android kills it under
     // memory pressure — e.g. after backgrounding or heavy navigation).
     setReloadKey(k => k + 1);
-  }, []);
-
-  // ── Load print mode preference on mount ──────────────────────────────────
-  // Covers the very first mount, independent of focus-effect timing.
-  useEffect(() => {
-    let isActive = true;
-    (async () => {
-      try {
-        const savedMode = await AsyncStorage.getItem('printMode');
-        if (isActive && savedMode) setPrintMode(savedMode);
-      } catch (e) {
-        console.error('Load print mode error:', e);
-      }
-    })();
-    return () => {
-      isActive = false;
-    };
   }, []);
 
   // ── Re-sync print mode every time this screen regains focus ─────────────
@@ -438,6 +427,7 @@ export default function InvoiceDetail() {
       storedata: effectiveStoredata,
       isGstInvoice,
       isMrpEnabled,
+      isNetRateEnabled,
       isFreePlan,
       payment: {
         paid: paidAmount,
@@ -489,7 +479,15 @@ export default function InvoiceDetail() {
         setHtml('');
       }
     }
-  }, [invoice, invoiceComputed, printMode, effectiveStoredata, isFreePlan]);
+  }, [
+    invoice,
+    invoiceComputed,
+    printMode,
+    effectiveStoredata,
+    isFreePlan,
+    isMrpEnabled,
+    isNetRateEnabled,
+  ]);
 
   // ── Helper: PDF convert options ─────────────────────────────────────────────
   const getPdfOptions = fileName => ({
@@ -962,6 +960,7 @@ export default function InvoiceDetail() {
             onPress={() =>
               navigation.replace('NewSale', {
                 mode: 'edit',
+                invoiceIsComplete: true,
                 invoiceData: invoice,
               })
             }
