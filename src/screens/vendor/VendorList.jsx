@@ -1,3 +1,6 @@
+import PartySuggestions from '../../components/PartySuggestions';
+import { TourTarget } from '../../components/TourTarget';
+import { VoiceSearchbar } from '../../components/VoiceSearch';
 // src/screens/Party/VendorList.jsx
 import React, {
   useCallback,
@@ -22,14 +25,13 @@ import {
   useTheme,
   Text,
   Icon,
-  Searchbar,
   ActivityIndicator,
   FAB,
   IconButton,
 } from 'react-native-paper';
 import api from '../../utils/api';
 import Toast from 'react-native-toast-message';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import CustomAlert from '../../components/CustomAlert';
 import Navbar from '../../components/Navbar';
 import {
@@ -49,6 +51,7 @@ const VendorList = ({ isNavbar = true }) => {
 
   const [vendors, setVendors] = useState([]);
   const [filteredVendors, setFilteredVendors] = useState([]);
+  const [suggesting, setSuggesting] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -76,6 +79,11 @@ const VendorList = ({ isNavbar = true }) => {
 
   const isDueFetchingRef = useRef(false);
 
+  const [paidVendors, setPaidVendors] = useState([]);
+  const [paidLoading, setPaidLoading] = useState(false);
+  const [paidRefreshing, setPaidRefreshing] = useState(false);
+  const isPaidFetchingRef = useRef(false);
+
   const isFetchingRef = useRef(false);
   const searchDebounceRef = useRef(null);
   const mountedRef = useRef(true);
@@ -91,11 +99,14 @@ const VendorList = ({ isNavbar = true }) => {
   const showAlert = cfg => setAlertConfig({ visible: true, ...cfg });
   const hideAlert = () => setAlertConfig(prev => ({ ...prev, visible: false }));
 
-  const [tabIndex, setTabIndex] = useState(0);
+  const defaultTab = useRoute().params?.defaultTab;
+  const [tabIndex, setTabIndex] = useState(defaultTab === 'due' ? 1 : 0);
+  useEffect(() => { setTabIndex(defaultTab === 'due' ? 1 : 0); }, [defaultTab]);
 
   const [routes] = useState([
     { key: 'all', title: 'All Vendors' },
     { key: 'due', title: 'Due Vendors' },
+    { key: 'duePaid', title: 'Due Paid' },
   ]);
 
   const transformVendor = v => ({
@@ -210,14 +221,51 @@ const VendorList = ({ isNavbar = true }) => {
     }
   }, []);
 
-  // console.log('-->', dueVendors);
+  const fetchPaidVendors = useCallback(async () => {
+    if (isPaidFetchingRef.current) return;
+    isPaidFetchingRef.current = true;
+    setPaidLoading(true);
+    try {
+      const res = await api.get('/purchase/due-paid/vendors?limit=20000');
+      if (res.success) {
+        setPaidVendors(
+          (res.data.docs || []).map(v => ({
+            id: v._id,
+            name: v.name,
+            mobile: v.mobile,
+            totalPaid: v.totalAmount || 0,
+            paymentCount: v.paymentCount || 0,
+            cancelledCount: v.cancelledCount || 0,
+          })),
+        );
+      }
+    } catch (err) {
+      Toast.show({
+        type: 'error',
+        text1: 'Due Paid',
+        text2: err.response?.data?.message || 'Failed to load due paid vendors',
+      });
+    } finally {
+      isPaidFetchingRef.current = false;
+      setPaidLoading(false);
+    }
+  }, []);
+
+  const onPaidRefresh = useCallback(() => {
+    if (isPaidFetchingRef.current) return;
+    setPaidRefreshing(true);
+    fetchPaidVendors().finally(() => {
+      if (mountedRef.current) setPaidRefreshing(false);
+    });
+  }, [fetchPaidVendors]);
 
   // initial + refresh on focus
   useFocusEffect(
     useCallback(() => {
       fetchVendors(1, false);
       fetchDueVendors(); // ADD THIS
-    }, [fetchVendors, fetchDueVendors]),
+      fetchPaidVendors();
+    }, [fetchVendors, fetchDueVendors, fetchPaidVendors]),
   );
 
   // pull-to-refresh
@@ -371,6 +419,7 @@ const VendorList = ({ isNavbar = true }) => {
         contentContainerStyle={[
           styles.listContainer,
           filteredDueVendors.length === 0 && styles.emptyListContainer,
+          { paddingBottom: 100 + bottom },
         ]}
         refreshControl={
           <RefreshControl refreshing={dueRefreshing} onRefresh={onDueRefresh} />
@@ -381,6 +430,50 @@ const VendorList = ({ isNavbar = true }) => {
         removeClippedSubviews={true}
         maxToRenderPerBatch={10}
         windowSize={10}
+      />
+    );
+  };
+
+  const DuePaidVendorsRoute = () => {
+    if (paidLoading && !paidRefreshing && paidVendors.length === 0) {
+      return <PartyListSkeleton count={4} />;
+    }
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = q
+      ? paidVendors.filter(
+          v =>
+            (v.name || '').toLowerCase().includes(q) ||
+            (v.mobile || '').toString().includes(q),
+        )
+      : paidVendors;
+
+    return (
+      <FlatList
+        data={filtered}
+        renderItem={({ item }) => renderVendorPaidCard(item)}
+        keyExtractor={item => item.id}
+        ListHeaderComponent={
+          <Text style={{ color: '#059669', padding: 12 }}>
+            {paidVendors.length} vendors · ₹
+            {paidVendors
+              .reduce((sum, v) => sum + v.totalPaid, 0)
+              .toLocaleString('en-IN', { maximumFractionDigits: 2 })}{' '}
+            paid
+          </Text>
+        }
+        ListEmptyComponent={
+          <Text style={{ padding: 24, textAlign: 'center' }}>
+            {q ? 'No matching vendors' : 'No due payments made yet'}
+          </Text>
+        }
+        contentContainerStyle={[
+          styles.listContainer,
+          { paddingBottom: 100 + bottom },
+        ]}
+        refreshControl={
+          <RefreshControl refreshing={paidRefreshing} onRefresh={onPaidRefresh} />
+        }
+        showsVerticalScrollIndicator={false}
       />
     );
   };
@@ -398,6 +491,7 @@ const VendorList = ({ isNavbar = true }) => {
   const renderScene = SceneMap({
     all: AllVendorsRoute,
     due: DueVendorsRoute,
+    duePaid: DuePaidVendorsRoute,
   });
 
   const EmptyVendorList = ({ isDue = false }) => (
@@ -424,7 +518,7 @@ const VendorList = ({ isNavbar = true }) => {
           : 'Start by adding your first vendor to begin tracking sales and payments.'}
       </Text>
       {!searchQuery && !isDue && (
-        <TouchableOpacity
+        <TourTarget as={TouchableOpacity} hint="Add your first vendor here."
           onPress={() => navigation.navigate('AddParty')}
           style={styles.emptyActionButton}
         >
@@ -435,7 +529,7 @@ const VendorList = ({ isNavbar = true }) => {
           >
             Add Vendor
           </Text>
-        </TouchableOpacity>
+        </TourTarget>
       )}
     </View>
   );
@@ -467,7 +561,7 @@ const VendorList = ({ isNavbar = true }) => {
     return (
       <Card
         style={{
-          marginBottom: 8,
+          marginBottom: 4,
           borderRadius: 12,
           backgroundColor: theme.colors.surface,
         }}
@@ -571,109 +665,98 @@ const VendorList = ({ isNavbar = true }) => {
     );
   };
 
-  const renderVendorDueCard = vendor => {
-    const getDueSeverity = amount => {
-      if (amount >= 10000)
-        return { level: 'critical', color: theme.colors.error };
-      if (amount >= 5000) return { level: 'warning', color: '#F57C00' };
-      return { level: 'normal', color: theme.colors.primary };
-    };
-
-    const showDueBadge = vendor.totalDue > 0;
-    const dueSeverity = showDueBadge ? getDueSeverity(vendor.totalDue) : null;
-    return (
-      <Card
-        theme={{ roundness: 12 }}
+  const renderCompactVendorCard = ({
+    vendor,
+    amount,
+    amountColor,
+    leftText,
+    rightText,
+    onPress,
+  }) => (
+    <View
+      style={[
+        styles.compactDueCard,
+        {
+          backgroundColor: theme.colors.surface,
+          borderColor: theme.colors.outlineVariant,
+        },
+      ]}
+    >
+      <TouchableOpacity
+        style={styles.compactDueBody}
+        onPress={onPress}
         accessibilityRole="button"
-        onPress={() =>
-          navigation.navigate('VendorDueDetails', { id: vendor.id })
-        }
-        style={[
-          styles.card,
-          { borderLeftWidth: 4, borderLeftColor: theme.colors.error },
-        ]}
+        accessibilityLabel={`${vendor.name || 'No Name'}, ₹${amount || 0}`}
       >
-        <Card.Content>
-          <View style={styles.topRow}>
-            <View style={{ flex: 1 }}>
-              <Text variant="titleMedium" numberOfLines={1} style={styles.name}>
-                {vendor.name || '—'}
-              </Text>
-              {/* <Text variant="bodySmall" style={styles.subText}>
-                            {vendor.state ? `${vendor.state}${vendor.country ? ', ' + vendor.country : ''}` : vendor.country || '—'}
-                        </Text> */}
-            </View>
+        <View style={styles.compactDueRow}>
+          <Text
+            numberOfLines={1}
+            style={[styles.compactDueName, { color: theme.colors.onSurface }]}
+          >
+            {vendor.name || 'No Name'}
+          </Text>
+          <Text style={{ color: amountColor, fontWeight: '700', fontSize: 16 }}>
+            ₹
+            {Number(amount || 0).toLocaleString('en-IN', {
+              maximumFractionDigits: 2,
+            })}
+          </Text>
+        </View>
+        <View style={styles.compactDueRow}>
+          <Text
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              color: theme.colors.onSurfaceVariant,
+              fontSize: 12,
+            }}
+          >
+            {vendor.mobile || 'No mobile'}
+          </Text>
+        </View>
+        <View style={styles.compactDueRow}>
+          <Text style={{ color: theme.colors.onSurfaceVariant, fontSize: 12 }}>
+            {leftText}
+          </Text>
+          <Text style={{ color: theme.colors.onSurfaceVariant, fontSize: 12 }}>
+            {rightText}
+          </Text>
+        </View>
+      </TouchableOpacity>
+      <IconButton
+        icon="phone-outline"
+        size={20}
+        iconColor={theme.colors.primary}
+        disabled={!vendor.mobile}
+        accessibilityLabel={`Call ${vendor.name || vendor.mobile || 'vendor'}`}
+        onPress={() => handleOpenCall(vendor.mobile)}
+        style={{ margin: 0 }}
+      />
+    </View>
+  );
 
-            {/* <View style={styles.actions}>
-              <IconButton accessibilityLabel={`Edit ${item.name}`} icon="pencil" size={18} onPress={() => handleNavigateToEdit(item)} />
-              <IconButton accessibilityLabel={`Delete ${item.name}`} icon="delete-outline" size={18} onPress={() => handleDelete(item.id)} />
-            </View> */}
-          </View>
+  const renderVendorDueCard = vendor =>
+    renderCompactVendorCard({
+      vendor,
+      amount: vendor.totalDue,
+      amountColor: theme.colors.error,
+      leftText: vendor.state || vendor.country || '—',
+      rightText: `${vendor.pendingPurchaseCount || 0} pending`,
+      onPress: () => navigation.navigate('VendorDueDetails', { id: vendor.id }),
+    });
 
-          <View style={styles.contactRow}>
-            <View style={styles.mobileSection}>
-              <Icon
-                source="phone-outline"
-                size={16}
-                color={theme.colors.onSurfaceVariant}
-              />
-              <Text variant="bodyMedium" style={styles.mobileText}>
-                {vendor.mobile || '—'}
-              </Text>
-            </View>
-
-            {vendor.mobile ? (
-              <IconButton
-                icon="phone"
-                size={18}
-                iconColor="#fff"
-                onPress={() => handleOpenCall(vendor.mobile)}
-                accessibilityLabel={`Call ${vendor.name}`}
-                accessibilityRole="button"
-                style={styles.callBtn}
-              />
-            ) : null}
-          </View>
-          {showDueBadge && dueSeverity && (
-            <View
-              style={[styles.dueSection, { borderColor: dueSeverity.color }]}
-            >
-              <View style={styles.dueLeft}>
-                <Text variant="labelSmall" style={styles.dueLabel}>
-                  OUTSTANDING
-                </Text>
-                <Text
-                  variant="headlineSmall"
-                  style={[styles.dueAmount, { color: dueSeverity.color }]}
-                >
-                  ₹{vendor.totalDue.toLocaleString('en-IN')}
-                </Text>
-              </View>
-              <View style={styles.dueRight}>
-                <View
-                  style={[
-                    styles.dueBadge,
-                    { backgroundColor: `${dueSeverity.color}15` },
-                  ]}
-                >
-                  <Icon
-                    source="file-document"
-                    size={14}
-                    color={dueSeverity.color}
-                  />
-                  <Text
-                    style={[styles.dueBadgeText, { color: dueSeverity.color }]}
-                  >
-                    {vendor.pendingInvoiceCount} Pending
-                  </Text>
-                </View>
-              </View>
-            </View>
-          )}
-        </Card.Content>
-      </Card>
-    );
-  };
+  const renderVendorPaidCard = vendor =>
+    renderCompactVendorCard({
+      vendor,
+      amount: vendor.totalPaid,
+      amountColor: '#DC2626',
+      leftText: `${vendor.cancelledCount || 0} cancelled`,
+      rightText: `${vendor.paymentCount || 0} payment${
+        vendor.paymentCount === 1 ? '' : 's'
+      }`,
+      onPress: () =>
+        navigation.navigate('VendorDuePaidDetails', { id: vendor.id }),
+    });
 
   const renderVendorCard = useCallback(
     ({ item }) => (
@@ -685,7 +768,7 @@ const VendorList = ({ isNavbar = true }) => {
         onPress={() => handleNavigateToEdit(item)}
       >
         <Card.Content style={styles.cardContent}>
-          <View style={styles.topRow}>
+          <TourTarget hint="Open a vendor to review their account." style={styles.topRow}>
             <View style={{ flex: 1 }}>
               <Text variant="titleMedium" numberOfLines={1} style={styles.name}>
                 {item.name || '—'}
@@ -701,7 +784,7 @@ const VendorList = ({ isNavbar = true }) => {
               <IconButton accessibilityLabel={`Edit ${item.name}`} icon="pencil" size={18} onPress={() => handleNavigateToEdit(item)} />
               <IconButton accessibilityLabel={`Delete ${item.name}`} icon="delete-outline" size={18} onPress={() => handleDelete(item.id)} />
             </View> */}
-          </View>
+          </TourTarget>
 
           <View style={styles.contactRow}>
             <View style={styles.mobileSection}>
@@ -731,7 +814,6 @@ const VendorList = ({ isNavbar = true }) => {
       </Card>
     ),
     [
-      handleDelete,
       handleNavigateToEdit,
       handleOpenCall,
       theme.colors.onSurfaceVariant,
@@ -790,7 +872,7 @@ const VendorList = ({ isNavbar = true }) => {
           { backgroundColor: theme.colors.background },
         ]}
       >
-        <View
+        <TourTarget hint="Switch between vendor balances and payments."
           style={[
             styles.segmentedControl,
             { backgroundColor: theme.colors.background },
@@ -799,7 +881,12 @@ const VendorList = ({ isNavbar = true }) => {
           {props.navigationState.routes.map((route, index) => {
             const isActive = index === navigationState.index;
             const isDueTab = route.key === 'due';
-            const dueCount = isDueTab ? dueVendors.length : 0;
+            const isPaidTab = route.key === 'duePaid';
+            const dueCount = isPaidTab
+              ? paidVendors.length
+              : isDueTab
+              ? dueVendors.length
+              : 0;
 
             return (
               <TouchableOpacity
@@ -808,7 +895,9 @@ const VendorList = ({ isNavbar = true }) => {
                   styles.segment,
                   {
                     backgroundColor: isActive
-                      ? theme.colors.primary
+                      ? isPaidTab
+                        ? '#059669'
+                        : theme.colors.primary
                       : theme.colors.primaryContainer,
                     position: 'relative',
                   },
@@ -818,7 +907,13 @@ const VendorList = ({ isNavbar = true }) => {
               >
                 <View style={styles.segmentContent}>
                   <Icon
-                    source={isDueTab ? 'cash-clock' : 'account-group'}
+                    source={
+                      isPaidTab
+                        ? 'cash-check'
+                        : isDueTab
+                        ? 'cash-clock'
+                        : 'account-group'
+                    }
                     size={18}
                     color={isActive ? '#fff' : theme.colors.onSurfaceVariant}
                   />
@@ -835,15 +930,17 @@ const VendorList = ({ isNavbar = true }) => {
                   >
                     {route.title}
                   </Text>
-                  {isDueTab && dueCount > 0 && (
+                  {(isDueTab || isPaidTab) && dueCount > 0 && (
                     <View
                       style={[
                         styles.countBadge,
                         {
-                          backgroundColor: theme.colors.error,
+                          backgroundColor: isPaidTab
+                            ? '#059669'
+                            : theme.colors.error,
                           position: 'absolute',
-                          right: -20,
-                          top: -15,
+                          right: -4,
+                          top: -6,
                         },
                       ]}
                     >
@@ -865,7 +962,7 @@ const VendorList = ({ isNavbar = true }) => {
               </TouchableOpacity>
             );
           })}
-        </View>
+        </TourTarget>
       </View>
     );
   };
@@ -881,8 +978,10 @@ const VendorList = ({ isNavbar = true }) => {
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
         {isNavbar && <Navbar title="Vendors" />}
 
-        <View style={styles.searchContainer}>
-          <Searchbar
+        <TourTarget hint="Find a supplier by name, phone or state." style={styles.searchContainer}>
+          <VoiceSearchbar
+            onFocus={() => setSuggesting(true)}
+            onBlur={() => setSuggesting(false)}
             placeholder="Search name, phone or state"
             onChangeText={q => setSearchQuery(q)}
             value={searchQuery}
@@ -892,7 +991,13 @@ const VendorList = ({ isNavbar = true }) => {
             accessibilityLabel="Search vendors"
             placeholderTextColor={theme.colors.onSurfaceVariant}
           />
-        </View>
+        </TourTarget>
+        {suggesting && <PartySuggestions query={searchQuery}
+          records={[vendors, dueVendors, paidVendors][tabIndex] || []}
+          onSelect={row => {
+            setSuggesting(false);
+            setSearchQuery(String(row.mobile || row.name));
+          }} />}
 
         <TabView
           navigationState={{ index: tabIndex, routes }}
@@ -951,6 +1056,31 @@ const VendorList = ({ isNavbar = true }) => {
 };
 
 const styles = StyleSheet.create({
+  compactDueCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 12,
+    marginBottom: 8,
+    paddingRight: 4,
+  },
+  compactDueBody: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    gap: 6,
+  },
+  compactDueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  compactDueName: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+  },
   searchContainer: {
     paddingHorizontal: 16,
     backgroundColor: 'transparent',
@@ -1001,7 +1131,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   statRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
-  statText: { fontSize: 13, color: '#666' },
   emptyContainer: {
     flex: 1,
     justifyContent: 'center',
@@ -1044,7 +1173,7 @@ const styles = StyleSheet.create({
   segment: {
     flex: 1,
     paddingVertical: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 4,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1065,13 +1194,13 @@ const styles = StyleSheet.create({
   },
 
   segmentContent: {
-    flexDirection: 'row',
+    flexDirection: 'column',
     alignItems: 'center',
     gap: 6,
   },
 
   segmentText: {
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: '600',
   },
 

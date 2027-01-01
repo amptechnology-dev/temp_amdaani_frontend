@@ -1,3 +1,5 @@
+import { TourTarget } from '../../components/TourTarget';
+import GraphLoader from '../../components/GraphLoader';
 import React, { useState, useMemo, useCallback, useRef } from 'react';
 import { format } from 'date-fns';
 import { Icon } from 'react-native-paper';
@@ -33,6 +35,16 @@ import Navbar from '../../components/Navbar';
 import FileViewer from 'react-native-file-viewer';
 import { useAuth } from '../../context/AuthContext';
 import { useNavigation } from '@react-navigation/native';
+import {
+  ReportScreen,
+  ReportFilters,
+  DateRangeFilter,
+  PresetChips,
+  GenerateButton,
+  SummaryCard,
+  StatRow,
+  ReportBody,
+} from '../../components/ReportLayout';
 
 const SundryCreditorsReport = () => {
   const theme = useTheme();
@@ -703,7 +715,7 @@ const SundryCreditorsReport = () => {
       return (
         <Card style={styles.card} mode="outlined">
           {/* ── Vendor header row (always visible) ── */}
-          <TouchableOpacity
+          <TourTarget as={TouchableOpacity} hint="Check the vendor balance. Open the row to review outstanding bills."
             activeOpacity={0.75}
             onPress={() => toggleVendor(vendor._id)}
             style={styles.vendorHeader}
@@ -762,80 +774,29 @@ const SundryCreditorsReport = () => {
               size={20}
               color={theme.colors.onSurfaceVariant}
             />
-          </TouchableOpacity>
+          </TourTarget>
 
-          {/* ── Vendor summary chips ── */}
-          <View
-            style={[
-              styles.vendorSummary,
-              { borderTopColor: theme.colors.outlineVariant },
+          <StatRow
+            stats={[
+              { label: 'Invoices', value: vendor.totalInvoices || 0 },
+              {
+                label: 'Purchase',
+                value: currency(vendor.totalPurchaseAmount),
+              },
+              {
+                label: 'Paid',
+                value: currency(vendor.totalPaidAmount),
+                color: '#2e7d32',
+                labelColor: '#2e7d32',
+              },
+              {
+                label: 'Due',
+                value: currency(vendor.totalDueAmount),
+                color: vendor.totalDueAmount > 0 ? '#c62828' : '#2e7d32',
+                labelColor: vendor.totalDueAmount > 0 ? '#c62828' : '#2e7d32',
+              },
             ]}
-          >
-            <View style={styles.summaryChip}>
-              <Text
-                variant="labelSmall"
-                style={{ color: theme.colors.onSurfaceVariant }}
-              >
-                Invoices
-              </Text>
-              <Text variant="titleSmall">{vendor.totalInvoices || 0}</Text>
-            </View>
-            <View
-              style={[
-                styles.summaryDivider,
-                { backgroundColor: theme.colors.outlineVariant },
-              ]}
-            />
-            <View style={styles.summaryChip}>
-              <Text
-                variant="labelSmall"
-                style={{ color: theme.colors.onSurfaceVariant }}
-              >
-                Purchase
-              </Text>
-              <Text variant="titleSmall">
-                {currency(vendor.totalPurchaseAmount)}
-              </Text>
-            </View>
-            <View
-              style={[
-                styles.summaryDivider,
-                { backgroundColor: theme.colors.outlineVariant },
-              ]}
-            />
-            <View style={styles.summaryChip}>
-              <Text variant="labelSmall" style={{ color: '#2e7d32' }}>
-                Paid
-              </Text>
-              <Text variant="titleSmall" style={{ color: '#2e7d32' }}>
-                {currency(vendor.totalPaidAmount)}
-              </Text>
-            </View>
-            <View
-              style={[
-                styles.summaryDivider,
-                { backgroundColor: theme.colors.outlineVariant },
-              ]}
-            />
-            <View style={styles.summaryChip}>
-              <Text
-                variant="labelSmall"
-                style={{
-                  color: vendor.totalDueAmount > 0 ? '#c62828' : '#2e7d32',
-                }}
-              >
-                Due
-              </Text>
-              <Text
-                variant="titleSmall"
-                style={{
-                  color: vendor.totalDueAmount > 0 ? '#c62828' : '#2e7d32',
-                }}
-              >
-                {currency(vendor.totalDueAmount)}
-              </Text>
-            </View>
-          </View>
+          />
 
           {/* ── Expandable invoice rows ── */}
           {isExpanded && (
@@ -846,7 +807,7 @@ const SundryCreditorsReport = () => {
               ]}
             >
               {/* Column headers */}
-              <View
+              <TourTarget hint="Compare each bill with payments already made."
                 style={[
                   styles.invoiceRow,
                   styles.invoiceHeaderRow,
@@ -911,7 +872,7 @@ const SundryCreditorsReport = () => {
                 >
                   Status
                 </Text>
-              </View>
+              </TourTarget>
 
               {sortedInvoices.length === 0 ? (
                 <Text style={styles.noInvoices}>No invoices</Text>
@@ -1012,238 +973,75 @@ const SundryCreditorsReport = () => {
 
   // ── Main render ───────────────────────────────────────────────────────────
   return (
-    <SafeAreaView
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
+    <ReportScreen
+      title="Sundry Creditors Report"
+      onExportPDF={exportPDF}
+      onExportExcel={exportExcel}
+      exportDisabled={!vendors.length || loading}
     >
-      <Navbar
-        showBackButton
-        title="Sundry Creditors Report"
-        rightComponent={
-          <>
-            <IconButton
-              icon="file-pdf-box"
-              iconColor="red"
-              onPress={exportPDF}
-              disabled={!vendors.length || loading}
-              accessibilityLabel="Export PDF"
-            />
-            <IconButton
-              icon="file-excel"
-              iconColor="green"
-              onPress={exportExcel}
-              disabled={!vendors.length || loading}
-              accessibilityLabel="Export Excel"
-            />
-          </>
-        }
-      />
+      <ReportFilters>
+        <DateRangeFilter
+          startDate={startDate}
+          endDate={endDate}
+          formatDate={formatDate}
+          onPressStart={() => setPickerMode('start')}
+          onPressEnd={() => setPickerMode('end')}
+          onClear={() => {
+            setStartDate(null);
+            setEndDate(null);
+          }}
+          clearDisabled={loading || (!startDate && !endDate)}
+        />
+        <PresetChips
+          presets={[
+            { label: 'This Year', onPress: applyThisYear },
+            { label: 'This Month', onPress: applyThisMonth },
+            { label: 'Prev Month', onPress: applyPreviousMonth },
+          ]}
+        />
+        <GenerateButton loading={loading} onPress={fetchReport} />
+      </ReportFilters>
 
-      {/* ── Filters ── */}
-      <View style={[styles.header, compact && { paddingHorizontal: 12 }]}>
-        {/* Date range row */}
-        <View style={[styles.row, compact && { gap: 6 }]}>
-          <Button
-            mode="outlined"
-            onPress={() => setPickerMode('start')}
-            style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
-            icon="calendar-start"
-            contentStyle={{ flexDirection: 'row-reverse' }}
-          >
-            {startDate ? formatDate(startDate) : 'Start Date'}
-          </Button>
-          <Button
-            mode="outlined"
-            onPress={() => setPickerMode('end')}
-            style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
-            icon="calendar-end"
-            contentStyle={{ flexDirection: 'row-reverse' }}
-          >
-            {endDate ? formatDate(endDate) : 'End Date'}
-          </Button>
-          <IconButton
-            icon="calendar-remove"
-            mode="contained-tonal"
-            size={20}
-            onPress={() => {
-              setStartDate(null);
-              setEndDate(null);
-            }}
-            style={styles.iconBtn}
-            disabled={loading || (!startDate && !endDate)}
-          />
-        </View>
-
-        {/* Quick preset row */}
-        <View style={[styles.row, compact && { gap: 4 }]}>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyThisYear}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            This Year
-          </Button>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyThisMonth}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            This Month
-          </Button>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyPreviousMonth}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            Prev Month
-          </Button>
-        </View>
-
-        {/* Generate row */}
-        <View style={styles.row}>
-          <Button
-            mode="contained"
-            onPress={fetchReport}
-            style={{ flex: 1 }}
-            icon={loading ? 'progress-clock' : 'refresh'}
-            labelStyle={{ color: theme.colors.onPrimary }}
-          >
-            {loading ? 'Loading...' : 'Generate'}
-          </Button>
-        </View>
-      </View>
-
-      {/* ── Body ── */}
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator />
-          <Text style={styles.mt8}>Loading...</Text>
-        </View>
-      ) : vendors.length === 0 ? (
-        <View style={styles.center}>
-          <Text style={styles.muted}>
-            No records. Select a date range and Generate.
-          </Text>
-        </View>
-      ) : (
-        <>
-          {/* Summary card */}
-          <View style={styles.summaryWrap}>
-            <Card mode="elevated" style={styles.summaryCard}>
-              <Card.Content style={styles.summaryContent}>
-                <View style={styles.summaryHeader}>
-                  <Text variant="labelSmall" style={styles.summaryLabel}>
-                    Period
-                  </Text>
-                  <Text
-                    variant="titleSmall"
-                    numberOfLines={1}
-                    style={styles.summaryValue}
-                  >
-                    {formattedRange}
-                  </Text>
-                </View>
-                <Divider
-                  style={[styles.hr, { backgroundColor: theme.colors.outline }]}
-                />
-                <View style={styles.summaryRow}>
-                  <View style={styles.summaryCol}>
-                    <Text variant="labelSmall" style={styles.summaryLabel}>
-                      Vendors
-                    </Text>
-                    <Text variant="titleMedium" style={styles.summaryValue}>
-                      {totals.vendorCount}
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.vDivider,
-                      { backgroundColor: theme.colors.outline },
-                    ]}
-                  />
-                  <View style={styles.summaryCol}>
-                    <Text variant="labelSmall" style={styles.summaryLabel}>
-                      Purchase
-                    </Text>
-                    <Text variant="titleMedium" style={styles.summaryValue}>
-                      ₹{totals.totalPurchase.toFixed(2)}
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.vDivider,
-                      { backgroundColor: theme.colors.outline },
-                    ]}
-                  />
-                  <View style={styles.summaryCol}>
-                    <Text
-                      variant="labelSmall"
-                      style={[styles.summaryLabel, { color: '#2e7d32' }]}
-                    >
-                      Paid
-                    </Text>
-                    <Text
-                      variant="titleMedium"
-                      style={[styles.summaryValue, { color: '#2e7d32' }]}
-                    >
-                      ₹{totals.totalPaid.toFixed(2)}
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.vDivider,
-                      { backgroundColor: theme.colors.outline },
-                    ]}
-                  />
-                  <View style={styles.summaryCol}>
-                    <Text
-                      variant="labelSmall"
-                      style={[
-                        styles.summaryLabel,
-                        { color: totals.totalDue > 0 ? '#c62828' : '#2e7d32' },
-                      ]}
-                    >
-                      Due
-                    </Text>
-                    <Text
-                      variant="titleMedium"
-                      style={[
-                        styles.summaryValue,
-                        { color: totals.totalDue > 0 ? '#c62828' : '#2e7d32' },
-                      ]}
-                    >
-                      ₹{totals.totalDue.toFixed(2)}
-                    </Text>
-                  </View>
-                </View>
-              </Card.Content>
-            </Card>
-          </View>
-
-          <FlatList
-            data={vendors}
-            keyExtractor={item => item._id}
-            renderItem={renderVendorCard}
-            contentContainerStyle={styles.list}
-            onEndReached={handleEndReached}
-            onEndReachedThreshold={0.5}
-            ListFooterComponent={
-              loadingMore ? (
-                <ActivityIndicator style={{ marginVertical: 12 }} />
-              ) : null
-            }
-            initialNumToRender={15}
-            maxToRenderPerBatch={15}
-            windowSize={7}
-            removeClippedSubviews={true}
-          />
-        </>
-      )}
+      <ReportBody
+        loading={loading}
+        isEmpty={vendors.length === 0}
+        emptyMessage="No records. Select a date range and Generate."
+      >
+        <SummaryCard
+          period={formattedRange}
+          stats={[
+            { label: 'Vendors', value: totals.vendorCount },
+            { label: 'Purchase', value: `₹${totals.totalPurchase.toFixed(2)}` },
+            {
+              label: 'Paid',
+              value: `₹${totals.totalPaid.toFixed(2)}`,
+              color: '#2e7d32',
+            },
+            {
+              label: 'Due',
+              value: `₹${totals.totalDue.toFixed(2)}`,
+              color: totals.totalDue > 0 ? '#c62828' : '#2e7d32',
+            },
+          ]}
+        />
+        <FlatList
+          data={vendors}
+          keyExtractor={item => item._id}
+          renderItem={renderVendorCard}
+          contentContainerStyle={styles.list}
+          onEndReached={handleEndReached}
+          onEndReachedThreshold={0.5}
+          ListFooterComponent={
+            loadingMore ? (
+              <ActivityIndicator style={{ marginVertical: 12 }} />
+            ) : null
+          }
+          initialNumToRender={15}
+          maxToRenderPerBatch={15}
+          windowSize={7}
+          removeClippedSubviews={true}
+        />
+      </ReportBody>
 
       <DateTimePickerModal
         isVisible={!!pickerMode}
@@ -1272,7 +1070,7 @@ const SundryCreditorsReport = () => {
           </Dialog.Actions>
         </Dialog>
       </Portal>
-    </SafeAreaView>
+    </ReportScreen>
   );
 };
 

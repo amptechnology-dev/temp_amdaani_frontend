@@ -1,3 +1,14 @@
+import {BatchLink} from './PurchaseBatchPicker';
+import {checkPurchaseStock, priceError, purchaseIdentity, isRenamedLine, purchasePickerItems, rememberPurchaseLine} from '../../utils/purchaseReplacement';
+import {blankPurchaseLine, purchaseBatchNumber, purchaseEditorFields, purchaseLineFields} from '../../utils/purchaseFields';
+import { DeviceEventEmitter } from 'react-native';
+import { DraftCaptureButton } from '../sales/DraftCapture';
+import { isService } from '../../utils/itemType';
+import { BillDraftEditor, InvoiceParty } from '../sales/BillDraft';
+import { TourTarget } from '../../components/TourTarget';
+import BarcodeScannerModal from '../../components/BarcodeScannerModal';
+import { normalizeBarcode, productHasBarcode } from '../../utils/barcode';
+import { VoiceSearchInput } from '../../components/VoiceSearch';
 import * as React from 'react';
 import {
   View,
@@ -9,15 +20,15 @@ import {
   BackHandler,
   Vibration,
   Keyboard,
-  useWindowDimensions,
   TouchableWithoutFeedback,
+    TextInput as RNTextInput,
+  Modal,
 } from 'react-native';
 import {
   Text,
   useTheme,
   TextInput,
   Surface,
-  Portal,
   ActivityIndicator,
   TouchableRipple,
   Icon,
@@ -26,14 +37,16 @@ import {
   Button,
   Divider,
   Chip,
+  IconButton,
 } from 'react-native-paper';
 import { TextSkeleton } from '../../components/Skeletons';
 import {
   SafeAreaView,
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
-import { WebView } from 'react-native-webview';
 import Navbar from '../../components/Navbar';
+import { WebView } from 'react-native-webview';
+import { generatePurchaseHTML } from '../../utils/purchaseTemplate';
 import { Formik } from 'formik';
 import * as Yup from 'yup';
 import { useState, useEffect, useMemo } from 'react';
@@ -43,20 +56,20 @@ import {
   useRoute,
 } from '@react-navigation/native';
 import { useAuth, permissions } from '../../context/AuthContext';
+import PurchaseRateInfo from '../../components/PurchaseRateInfo';
+import { useRefreshStoreSettings } from '../../hooks/useRefreshStoreSettings';
 import api from '../../utils/api';
 import Toast from 'react-native-toast-message';
-import { FlatList, TouchableOpacity, Animated, Pressable } from 'react-native';
+import { FlatList, TouchableOpacity, ScrollView, Pressable } from 'react-native';
 import debounce from 'lodash.debounce';
 import { format, set, sub } from 'date-fns';
 import CustomAlert from '../../components/CustomAlert';
-import CustomerDetailBottomSheet from '../../components/BottomSheet/CustomerDetailsSheet';
 import Sound from 'react-native-sound';
 import BaseBottomSheet from '../../components/BottomSheet/BaseBottomSheet';
 import DiscountBottomSheet from '../../components/BottomSheet/DiscountBottomSheet';
 import { Dropdown } from 'react-native-element-dropdown';
-import PaymentMethodBottomSheet from '../../components/BottomSheet/PaymentMethodBottomSheet';
+import PaymentMenu from '../sales/PaymentMenu';
 import { BlurView } from '@react-native-community/blur';
-import VendorDetailBottomSheet from '../../components/BottomSheet/VendorDetailsSheet';
 import InvoiceItemCard from '../../components/InvoiceItemCard';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
@@ -64,7 +77,12 @@ import InvoiceSummaryBox from '../../components/InvoiceSummaryBox';
 import PurchaseInviceItemCard from '../../components/purchaseInviceItemCard';
 import PurchaseSummaryBox from '../../components/purchaseSummaryBox';
 
-import { generatePurchaseHTML } from '../../utils/purchaseTemplate';
+import { usePrintMode } from '../../hooks/usePrintMode';
+import { useInvoiceCatalogue } from '../../hooks/useInvoiceCatalogue';
+import { useBottomSheet } from '../../hook/useBottomSheet';
+import PurchaseCartItemBottomSheet from '../../components/BottomSheet/PurchaseCartItemBottomSheet';
+import { useChromeInsets } from '../../hooks/useScrollChrome';
+import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 
 Sound.setCategory('Ambient', true);
 const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
@@ -88,13 +106,732 @@ const validationSchema = Yup.object().shape({
     .min(10, 'Contact number must be at least 10 digits'),
 });
 
+// ───────── Inline purchase item picker ─────────
+const round3 = n => Math.round((n + Number.EPSILON) * 1000) / 1000;
+const pKey = i => isRenamedLine(i) ? "draft:" + (i._lineId ?? i.name) : String(i?._id ?? i?.productId ?? i?.product ?? i?.name ?? '');
+const samePItem = (a, b) => a?._lineId && b?._lineId ? a._lineId === b._lineId : pKey(a) === pKey(b) || (!isRenamedLine(a) && !isRenamedLine(b) && a?.name === b?.name);
+const purchaseRate = p =>
+  Number(
+    p?.costPrice > 0
+      ? p.costPrice
+      : p?.lastPurchasePrice > 0
+      ? p.lastPurchasePrice
+      : 0,
+  );
+
+const buildPurchaseItem = (product, qty, startBlank) => {
+  if (isRenamedLine(product)) return {...product, qty, quantity: qty};
+  const rate = purchaseRate(product);
+  const line = {
+    ...product,
+    productId: product._id,
+    product: product._id,
+    qty,
+    quantity: qty,
+    price: rate,
+    costPrice: rate,
+    rate,
+    purchaseDiscount: Number(product.purchaseDiscount ?? 0),
+    purchaseDiscountType: product.purchaseDiscountType ?? 'amount',
+    purchaseDiscountPercentage: Number(product.purchaseDiscountPercentage ?? 0),
+    purchaseGstRate: Number(product.purchaseGstRate ?? 0),
+    isPurchaseTaxInclusive: Boolean(product.isPurchaseTaxInclusive),
+    sellingPrice: Number(product.sellingPrice ?? 0),
+    mrp: Number(product.mrp) > 0 ? Number(product.mrp) : 0,
+    hsn: product.hsn || '',
+    previousQty: 0,
+    _lineId: `${product._id}-${Date.now()}`,
+  };
+  return startBlank && !isService(product) ? blankPurchaseLine(line) : line;
+};
+
+const pStyles = StyleSheet.create({
+  searchWrap: { paddingHorizontal: 12, paddingTop: 4, paddingBottom: 6 },
+  searchAction: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    paddingBottom: 4,
+  },
+  list: { flexGrow: 1, paddingBottom: 20 },
+  itemContainer: {
+    position: 'relative',
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+  },
+  itemMain: { flex: 1, paddingHorizontal: 16, paddingVertical: 6 },
+  productName: {
+    width: '50%',
+    lineHeight: 16,
+    marginRight: 8,
+    marginBottom: 6,
+    textTransform: 'capitalize',
+  },
+  priceRow: { flexDirection: 'row', alignItems: 'center' },
+  original: {
+    fontSize: 13,
+    color: '#888',
+    textDecorationLine: 'line-through',
+    marginRight: 4,
+  },
+  perUnit: { fontSize: 13, color: '#666' },
+  stockBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignSelf: 'flex-start',
+    marginTop: 4,
+  },
+  qtySection: {
+    position: 'absolute',
+    right: 12,
+    alignItems: 'center',
+    flexDirection: 'row',
+  },
+  qtyControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 12,
+    padding: 2,
+  },
+  stepBtn: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  qtyDisplay: { alignItems: 'center', marginHorizontal: 8, minWidth: 32 },
+  qtyText: { fontSize: 16, fontWeight: '600' },
+  qtyInput: {
+    minWidth: 48,
+    textAlign: 'center',
+    paddingVertical: 0,
+    paddingHorizontal: 0,
+  },
+  deleteBtn: {
+    marginLeft: 6,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#fff',
+  },
+  bar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+  },
+  empty: { alignItems: 'center', padding: 40 },
+});
+
+// ───────── Line summary: discount, taxable, GST, stock ─────────
+const money = n => '₹' + Number(n || 0).toFixed(2);
+
+const LineSummary = ({ item, line }) => {
+  const theme = useTheme();
+  if (!line) return null;
+
+  const qty = Number(line.qty || 0);
+  const discount = Number(line.purchaseDiscount || 0) * qty;
+  const percent =
+    item.purchaseDiscountType === 'percentage'
+      ? Number(item.purchaseDiscountPercentage || 0)
+      : 0;
+  const stock = item.currentStock;
+
+  const green = theme.dark ? '#81c784' : '#2e7d32';
+  const stockColor =
+    stock <= 5
+      ? theme.colors.error
+      : stock <= 20
+      ? theme.dark ? '#ffcc80' : '#b45309'
+      : green;
+  const muted = { color: theme.colors.onSurfaceVariant };
+  const strong = { color: theme.colors.onSurface, fontWeight: '700' };
+
+  return (
+    <View style={summaryStyles.row}>
+      {discount > 0 && (
+        <Text style={[summaryStyles.text, { color: green, fontWeight: '700' }]}>
+          −{money(discount)}{percent ? ` (${percent}%)` : ''} off
+        </Text>
+      )}
+      <Text style={[summaryStyles.text, muted]}>
+        Taxable <Text style={[summaryStyles.text, strong]}>{money(line.taxableValue)}</Text>
+      </Text>
+      <Text style={[summaryStyles.text, muted]}>
+        GST <Text style={[summaryStyles.text, strong]}>{money(line.gstAmount)}</Text>
+        {line.isPurchaseTaxInclusive ? ' incl.' : ' excl.'}
+      </Text>
+      {stock != null && (
+        <Text style={[summaryStyles.text, { color: stockColor, fontWeight: '600' }]}>
+          {stock} in stock
+        </Text>
+      )}
+    </View>
+  );
+};
+
+const summaryStyles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    columnGap: 10,
+    rowGap: 2,
+  },
+  text: { fontSize: 11.5, lineHeight: 16 },
+});
+
+
+const PurchaseItemRow = React.memo(function PurchaseItemRow({
+  product,
+  cartItem,
+  showStock,
+  onOpen,
+  onSetQty,
+}) {
+  const theme = useTheme();
+  const inCart = !!cartItem;
+  const qty = inCart ? Number(cartItem.qty || 0) : 0;
+  const [qtyDraft, setQtyDraft] = React.useState(null);
+  const rate = inCart
+    ? Number(cartItem.costPrice ?? cartItem.price ?? 0)
+    : purchaseRate(product);
+  const disc = Number((inCart ? cartItem : product).purchaseDiscount ?? 0);
+  const stock = product.currentStock;
+  const fg = inCart ? theme.colors.surface : theme.colors.primary;
+
+  const stockColors =
+    stock <= 5
+      ? { bg: '#ffebee', border: '#f44336', text: '#c62828' }
+      : stock <= 20
+      ? { bg: '#fff3e0', border: '#ff9800', text: '#e65100' }
+      : { bg: '#e8f5e9', border: '#4caf50', text: '#2e7d32' };
+
+  return (
+    <View
+      style={[
+        pStyles.itemContainer,
+        inCart && {
+          backgroundColor: theme.colors.primary + '10',
+          borderLeftWidth: 4,
+          borderLeftColor: theme.colors.primary,
+        },
+        { borderBottomColor: theme.colors.outline },
+      ]}
+    >
+      <Pressable
+        onPress={() => onOpen(product, cartItem)}
+        android_ripple={{ color: theme.colors.primary + '20' }}
+        style={[
+          pStyles.itemMain,
+          inCart && { backgroundColor: theme.colors.surface },
+        ]}
+      >
+        <Text
+          style={[
+            pStyles.productName,
+            inCart && { color: theme.colors.primary, fontWeight: '600' },
+          ]}
+          numberOfLines={2}
+          ellipsizeMode="tail"
+        >
+          {product.name}{isRenamedLine(product) ? ' · New product' : isService(product) ? ' · Service' : ''}
+        </Text>
+        <View style={pStyles.priceRow}>
+          <Text
+            style={{
+              color: theme.colors.primary,
+              fontWeight: '700',
+              fontSize: 15,
+              marginRight: 6,
+            }}
+          >
+            ₹{Math.max(0, rate - disc).toFixed(2)}
+          </Text>
+          {disc > 0 && <Text style={pStyles.original}>₹{rate.toFixed(2)}</Text>}
+          <Text style={pStyles.perUnit}> per {product.unit || 'pcs'}</Text>
+        </View>
+        <PurchaseRateInfo product={product} context="purchase" />
+        {showStock && stock !== undefined && (
+          <View
+            style={[
+              pStyles.stockBadge,
+              {
+                backgroundColor: stockColors.bg,
+                borderColor: stockColors.border,
+              },
+            ]}
+          >
+            <Text
+              style={{
+                fontSize: 10,
+                fontWeight: '600',
+                color: stockColors.text,
+              }}
+            >
+              {stock} in stock
+            </Text>
+          </View>
+        )}
+      </Pressable>
+
+      <TourTarget hint="Adjust the quantity received for this item." style={pStyles.qtySection}>
+        {inCart && (
+          <TouchableOpacity
+            style={pStyles.deleteBtn}
+            onPress={() => onSetQty(product, 0)}
+            hitSlop={8}
+          >
+            <MaterialCommunityIcons
+              name="trash-can-outline"
+              size={16}
+              color={theme.colors.error}
+            />
+          </TouchableOpacity>
+        )}
+        <View
+          style={[
+            pStyles.qtyControls,
+            {
+              backgroundColor: inCart
+                ? theme.colors.primary
+                : theme.colors.surfaceVariant,
+            },
+          ]}
+        >
+          <TouchableOpacity
+            style={pStyles.stepBtn}
+            disabled={qty <= 0}
+            onPress={() => onSetQty(product, round3(qty - 1))}
+          >
+            <MaterialCommunityIcons
+              name="minus"
+              size={20}
+              color={qty <= 0 ? theme.colors.onSurfaceDisabled : fg}
+            />
+          </TouchableOpacity>
+
+          <View style={pStyles.qtyDisplay}>
+            <RNTextInput
+              style={[pStyles.qtyText, pStyles.qtyInput, { color: fg }]}
+              value={qtyDraft ?? String(qty)}
+              keyboardType="decimal-pad"
+              selectTextOnFocus
+              maxLength={10}
+              onFocus={() => setQtyDraft(qty === 0 ? '' : String(qty))}
+              onChangeText={txt => {
+                let v = txt.replace(/,/g, '.').replace(/[^0-9.]/g, '');
+                const [i, d] = v.split('.');
+                v = d === undefined ? i : `${i}.${d.slice(0, 3)}`;
+                setQtyDraft(v);
+                const n = parseFloat(v);
+                if (!isNaN(n) && n > 0) onSetQty(product, round3(n));
+              }}
+              onBlur={() => {
+                const n = parseFloat(qtyDraft);
+                setQtyDraft(null);
+                if (!isNaN(n) && n <= 0) onSetQty(product, 0);
+              }}
+            />
+          </View>
+
+          <TouchableOpacity
+            style={pStyles.stepBtn}
+            onPress={() => onSetQty(product, round3(qty + 1))}
+          >
+            <MaterialCommunityIcons name="plus" size={20} color={fg} />
+          </TouchableOpacity>
+        </View>
+      </TourTarget>
+    </View>
+  );
+});
+
+const PurchaseInlinePicker = React.memo(function PurchaseInlinePicker({
+  isEditMode,
+  cartItems,
+  rememberedLines,
+  setCartItems,
+  onCartChanged,
+  onReview,
+  onEditItem,
+  totalAmount,
+  catalogue,
+  hideReviewBar,
+
+}) {
+  const theme = useTheme();
+  const chromeInset = useChromeInsets();
+  const { isStockEnabled, isBatchTrackingEnabled, hasPermission, authState } =
+    useAuth();
+  const isBatchNumberEnabled =
+    authState?.user?.store?.settings?.batchNumberTracking === true;
+  const navigation = useNavigation();
+  const scanRoute = useRoute();
+  const [scannerVisible, setScannerVisible] = useState(false);
+
+  const [scannedBarcode, setScannedBarcode] = useState(
+    () => scanRoute.params?.scannedBarcode || '',
+  );
+  const [createdProducts, setCreatedProducts] = useState([]);
+  const {
+    records: products,
+    loading,
+    loadingMore,
+    error: catalogueError,
+    retry,
+    hasNextPage,
+    loadAll,
+  } = catalogue;
+  const [query, setQuery] = useState(
+    () => scanRoute.params?.scannedBarcode || '',
+  );
+  useEffect(() => {
+    if (scanRoute.params?.scannedBarcode) {
+      loadAll();
+      navigation.setParams({ scannedBarcode: undefined });
+    }
+  }, [scanRoute.params?.scannedBarcode, navigation, loadAll]);
+  const deferredQuery = React.useDeferredValue(query);
+
+  const filtered = useMemo(
+    () => purchasePickerItems(cartItems, createdProducts, products, deferredQuery, rememberedLines),
+    [cartItems, createdProducts, products, deferredQuery, rememberedLines],
+  );
+
+  const totalQty = (cartItems || []).reduce(
+    (s, i) => s + Number(i.qty || 0),
+    0,
+  );
+
+  const cartMap = useMemo(() => {
+    const m = new Map();
+    (cartItems || []).forEach(c => {
+      m.set(pKey(c), c);
+      if (c?.name && !isRenamedLine(c)) m.set('n:' + c.name, c);
+    });
+    return m;
+  }, [cartItems]);
+
+  const startBlank = !isEditMode && (isBatchNumberEnabled || isBatchTrackingEnabled);
+  const setQty = React.useCallback(
+    (product, qty) => {
+      setCartItems(prev => {
+        const idx = prev.findIndex(i => samePItem(i, product));
+        if (qty <= 0) return idx >= 0 ? prev.filter((_, n) => n !== idx) : prev;
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...next[idx], qty, quantity: qty };
+          return next;
+        }
+        return [...prev, buildPurchaseItem(product, qty, startBlank)];
+      });
+      onCartChanged?.();
+    },
+    [setCartItems, onCartChanged, startBlank],
+  );
+
+  const handleOpen = React.useCallback(
+    (product, cartItem) => {
+      if (cartItem) {
+        onEditItem?.(cartItem);
+        return;
+      }
+      const item = buildPurchaseItem(product, 1, startBlank);
+      setCartItems(prev =>
+        prev.some(i => samePItem(i, product)) ? prev : [...prev, item],
+      );
+      onCartChanged?.();
+      onEditItem?.(item);
+    },
+    [setCartItems, onCartChanged, onEditItem, startBlank],
+  );
+
+  useEffect(() => {
+    if (!scannedBarcode) return;
+    const product = [...createdProducts, ...products].find(item =>
+      productHasBarcode(item, scannedBarcode),
+    );
+    if (product) {
+      setScannedBarcode('');
+      handleOpen(product, cartMap.get(pKey(product)));
+    } else if (!loading && !loadingMore && catalogueError) {
+      setScannedBarcode('');
+      Toast.show({
+        type: 'error',
+        text1: 'Could not complete barcode lookup',
+        text2: 'Retry loading items, then scan again.',
+      });
+    } else if (!loading && !loadingMore && !hasNextPage) {
+      setScannedBarcode('');
+      if (!hasPermission(permissions.CAN_MANAGE_PRODUCTS)) {
+        Toast.show({
+          type: 'info',
+          text1: 'No item found',
+          text2: 'You do not have permission to add items.',
+        });
+        return;
+      }
+      navigation.push('AddItem', {
+        barcode: scannedBarcode,
+        onItemCreated: newItem => {
+          setCreatedProducts(prev => [
+            newItem,
+            ...prev.filter(p => p._id !== newItem._id),
+          ]);
+          setQuery('');
+          setQty(newItem, 1);
+        },
+      });
+    }
+  }, [
+    scannedBarcode,
+    createdProducts,
+    products,
+    cartMap,
+    handleOpen,
+    loading,
+    loadingMore,
+    catalogueError,
+    hasNextPage,
+    hasPermission,
+    navigation,
+    setQty,
+  ]);
+
+  const renderItem = React.useCallback(
+    ({ item: product }) => {
+      const selected =
+        cartMap.get(pKey(product)) ?? (isRenamedLine(product) ? undefined : cartMap.get('n:' + product.name));
+
+      return (
+        <View>
+          <PurchaseItemRow
+            product={product}
+            cartItem={selected}
+            showStock={isStockEnabled && !isRenamedLine(product) && !isService(product) && !isService(selected)}
+            onOpen={handleOpen}
+            onSetQty={setQty}
+          />
+          {selected && !isService(selected) && !isService(product) && (isBatchNumberEnabled || isBatchTrackingEnabled) && (
+            <BatchLink item={selected} onEdit={onEditItem} />
+          )}
+
+        </View>
+      );
+    },
+    [
+      cartMap,
+      onEditItem,
+      isStockEnabled,
+      isBatchTrackingEnabled,
+      isBatchNumberEnabled,
+      handleOpen,
+      setQty,
+    ],
+  );
+
+  const keyExtractor = React.useCallback(
+    (p, i) => pKey(p) || String(i),
+    [],
+  );
+
+  return (
+    <View style={{ flex: 1 }}>
+      <BarcodeScannerModal
+        visible={scannerVisible}
+        onClose={() => setScannerVisible(false)}
+        onScanned={code => {
+          const value = normalizeBarcode(code);
+          setScannerVisible(false);
+          setQuery(value);
+          setScannedBarcode(value);
+          loadAll();
+        }}
+      />
+
+      <TourTarget hint="Find the products you received by name, SKU or HSN."
+        style={[
+          pStyles.searchWrap,
+          { flexDirection: 'row', alignItems: 'center', gap: 8 },
+        ]}
+      >
+        <VoiceSearchInput
+          searchBar
+          mode="outlined"
+          dense
+          style={{ flex: 1 }}
+          placeholder="Search items by name, SKU or HSN"
+          value={query}
+          onChangeText={setQuery}
+          right={
+            query ? (
+              <TextInput.Icon icon="close" onPress={() => setQuery('')} />
+            ) : null
+          }
+          theme={{ roundness: 12 }}
+        />
+
+        {hasPermission(permissions.CAN_MANAGE_PRODUCTS) && (
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Create item"
+            style={[
+              pStyles.searchAction,
+              { backgroundColor: theme.colors.primary },
+            ]}
+            onPress={() =>
+              navigation.push('AddPurchaseItem', {
+                name: query,
+                onItemCreated: newItem => {
+                  setCreatedProducts(prev => [
+                    newItem,
+                    ...prev.filter(p => p._id !== newItem._id),
+                  ]);
+                  setQuery('');
+                  setQty(newItem, 1);
+                },
+              })
+            }
+          >
+            <Icon source="plus" size={24} color={theme.colors.onPrimary} />
+          </TouchableOpacity>
+        )}
+
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Scan barcode"
+          style={[
+            pStyles.searchAction,
+            { backgroundColor: theme.colors.primaryContainer },
+          ]}
+          onPress={() => setScannerVisible(true)}
+        >
+          <Icon source="barcode-scan" size={22} color={theme.colors.primary} />
+        </TouchableOpacity>
+      </TourTarget>
+
+      <View style={pStyles.headerRow}>
+        <Text variant="labelLarge">Items</Text>
+        {cartItems.length > 0 && (
+          <Text variant="labelMedium" style={{ color: theme.colors.primary }}>
+            {cartItems.length} added
+          </Text>
+        )}
+      </View>
+
+      {loading ? (
+        <ActivityIndicator style={{ marginTop: 32 }} />
+      ) : (
+        <FlatList
+
+          data={filtered}
+          ListFooterComponent={
+            catalogueError ? (
+              <Button onPress={retry}>{catalogueError} Retry</Button>
+            ) : loadingMore ? (
+              <Text style={{ padding: 16 }}>Loading more items…</Text>
+            ) : null
+          }
+          extraData={cartMap}
+          keyExtractor={keyExtractor}
+          renderItem={renderItem}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          updateCellsBatchingPeriod={50}
+          windowSize={5}
+          removeClippedSubviews
+          contentContainerStyle={[
+            pStyles.list,
+            { paddingBottom: 20 + chromeInset },
+          ]}
+          ListEmptyComponent={
+            <View style={pStyles.empty}>
+              <Icon
+                source="package-variant"
+                size={48}
+                color={theme.colors.onSurfaceVariant}
+              />
+              <Text
+                variant="bodyLarge"
+                style={{ marginTop: 8, color: theme.colors.onSurfaceVariant }}
+              >
+                {query ? 'No matching items' : 'No items found'}
+              </Text>
+            </View>
+          }
+        />
+      )}
+
+      {!hideReviewBar && cartItems.length > 0 && (
+        <Surface
+          elevation={6}
+          style={[
+            pStyles.bar,
+            { backgroundColor: theme.colors.surfaceVariant },
+          ]}
+        >
+          <View>
+            <Text variant="labelMedium">{totalQty} items</Text>
+            <Text
+              variant="titleMedium"
+              style={{ color: theme.colors.primary, fontWeight: 'bold' }}
+            >
+              ₹{Number(totalAmount || 0).toFixed(2)}
+            </Text>
+          </View>
+          <Button
+            mode="contained"
+            icon="arrow-right"
+            contentStyle={{ flexDirection: 'row-reverse' }}
+            onPress={onReview}
+          >
+            Review Invoice
+          </Button>
+        </Surface>
+      )}
+    </View>
+  );
+});
+
 export default function Purchase() {
+  useRefreshStoreSettings();
   const navigation = useNavigation();
   const route = useRoute();
   const formikRef = React.useRef(null);
 
   const isEditMode = route?.params?.mode === 'edit';
-  const existingPurchase = route?.params?.purchaseData;
+  const purchaseDraft = !isEditMode ? route.params?.purchaseDraft : null;
+  const originalLines = React.useRef([]);
+  const existingPurchase = purchaseDraft || route?.params?.purchaseData;
+  const catalogue = useInvoiceCatalogue();
+
+  const {
+    bottomSheetRef: itemSheetRef,
+    expand: presentItemSheet,
+    close: closeItemSheet,
+  } = useBottomSheet();
+  const [selectedCartItem, setSelectedCartItem] = useState(null);
 
   useEffect(() => {
     setTimeout(() => {
@@ -112,9 +849,17 @@ export default function Purchase() {
     fetchSubscription,
     hasPermission,
     isNetRateEnabled,
+    isBatchTrackingEnabled,
   } = useAuth();
+  // AuthContext recreates this function when the subscription changes.
+  const refreshSubscription = React.useRef(fetchSubscription);
+  refreshSubscription.current = fetchSubscription;
   const storedata = authState?.user?.store;
-  const [afterStoredata, setAfterStoredata] = useState({});
+  const printMode = usePrintMode(storedata);
+    const [afterStoredata, setAfterStoredata] = useState({});
+  const [pickingItems, setPickingItems] = useState(false);
+  const [showReviewModal, setShowReviewModal] = useState(false);
+  const [invoicePreviewWidth, setInvoicePreviewWidth] = useState(0);
   const [permissionDenied, setPermissionDenied] = useState(false);
 
   useEffect(() => {
@@ -167,55 +912,20 @@ export default function Purchase() {
   const [manualPurchaseNo, setManualPurchaseNo] = useState('');
   const [loadingPurchaseNo, setLoadingPurchaseNo] = useState(false);
 
-  const [isMobileFocused, setIsMobileFocused] = useState(false);
-  const [isNameFocused, setIsNameFocused] = useState(false);
 
   const insets = useSafeAreaInsets();
-  const windowDims = useWindowDimensions();
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   const [paymentMethod, setPaymentMethod] = useState('cash');
+  const [remarks, setRemarks] = useState('');
+  const [showRemarks, setShowRemarks] = useState(false);
   const [paymentNote, setPaymentNote] = useState('');
-  const paymentSheetRef = React.useRef(null);
 
   const [paidAmount, setPaidAmount] = React.useState(0);
   const [paidAmountText, setPaidAmountText] = React.useState('');
 
   const hasUserEditedPaid = React.useRef(false);
 
-  const webViewRef = React.useRef(null);
-  const [zoomLevel, setZoomLevel] = React.useState(1);
 
-  const smoothZoom = newZoom => {
-    webViewRef.current?.injectJavaScript(`
-    (function() {
-      document.body.style.transformOrigin = '0 0';
-      document.body.style.transition = 'transform 0.3s ease-out';
-      document.body.style.transform = 'scale(${newZoom})';
-    })();
-    true;
-  `);
-  };
-
-  const handleZoomIn = () => {
-    const newZoom = Math.min(zoomLevel + 0.2, 3);
-    setZoomLevel(newZoom);
-    smoothZoom(newZoom);
-  };
-
-  const handleZoomOut = () => {
-    const newZoom = Math.max(zoomLevel - 0.2, 1);
-    setZoomLevel(newZoom);
-    smoothZoom(newZoom);
-  };
-
-  const paymentMethodOptions = [
-    { label: 'Cash', value: 'cash', icon: 'cash' },
-    { label: 'UPI', value: 'upi', icon: 'qrcode-scan' },
-    { label: 'Card', value: 'card', icon: 'credit-card' },
-    { label: 'Bank Transfer', value: 'bank_transfer', icon: 'bank' },
-    { label: 'Cheque', value: 'cheque', icon: 'checkbook' },
-  ];
 
   React.useEffect(() => {
     if (!hasUserEditedPaid.current) {
@@ -227,41 +937,11 @@ export default function Purchase() {
     }
   }, [paidAmount]);
 
-  useEffect(() => {
-    const showSub = Keyboard.addListener('keyboardDidShow', e => {
-      setKeyboardHeight(e.endCoordinates ? e.endCoordinates.height : 0);
-    });
-    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
-      setKeyboardHeight(0);
-    });
-
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, []);
-
-  const computeFabBottom = offset =>
-    keyboardHeight
-      ? keyboardHeight + insets.bottom + offset
-      : insets.bottom + offset;
-
-  const pencilOffset = Math.round(windowDims.height * 0.005);
-  const discountOffset = Math.round(windowDims.height * 0.065);
-  const fabRight = Math.max(12, Math.round(windowDims.width * 0.03));
-
   const [showDropdown, setShowDropdown] = useState(false);
-  const dropdownAnim = React.useRef(new Animated.Value(0)).current;
-  const [inputLayout, setInputLayout] = useState({
-    x: 0,
-    y: 0,
-    width: 0,
-    height: 0,
-  });
   const mobileInputRef = React.useRef(null);
   const nameInputRef = React.useRef(null);
 
-  const customerSheetRef = React.useRef(null);
+
 
   const handleCustomerSave = data => {
     setSelectedCustomer(data);
@@ -271,6 +951,7 @@ export default function Purchase() {
       ...formikRef.current?.values,
       vendorName: data.name || '',
       vendorNumber: data.mobile || '',
+      panNumber: data.panNumber || '',
       gstNumber: data.gstNumber || '',
       address: data.address || '',
       city: data.city || '',
@@ -292,8 +973,102 @@ export default function Purchase() {
   };
 
   const [cartItems, setCartItems] = useState([]);
+  const [rememberedLines, setRememberedLines] = useState([]);
 
-  const [showPreview, setShowPreview] = useState(false);
+  const [showPreview, setShowPreview] = useState(true);
+
+  const handleCartChanged = React.useCallback(() => {
+    hasUserEditedPaid.current = false;
+  }, []);
+
+  const handleReview = React.useCallback(() => {
+    const problem = priceError(cartItems);
+    if (problem) return Toast.show({type: 'error', text1: 'Check item prices', text2: problem});
+    const fv = formikRef.current?.values || {};
+    if (cartItems.length === 0) {
+      Toast.show({
+        type: 'error',
+        text1: 'No items added',
+        text2: 'Please add items to the purchase.',
+      });
+      return;
+    }
+    if (!manualPurchaseNo.trim() && !isEditMode) {
+      Toast.show({
+        type: 'error',
+        text1: 'Purchase Number Required',
+        text2: 'Please enter the purchase invoice number.',
+      });
+      return;
+    }
+    if (!fv.vendorNumber || fv.vendorNumber.trim().length < 10) {
+      Toast.show({
+        type: 'error',
+        text1: 'Vendor Mobile Required',
+        text2: 'Please enter a valid vendor mobile number.',
+      });
+      return;
+    }
+    if (!fv.vendorName || fv.vendorName.trim().length < 2) {
+      Toast.show({
+        type: 'error',
+        text1: 'Vendor Name Required',
+        text2: 'Please enter vendor name.',
+      });
+      return;
+    }
+    Keyboard.dismiss();
+    setShowReviewModal(true);
+  }, [cartItems, manualPurchaseNo, isEditMode]);
+
+  const [openBatch, setOpenBatch] = useState(false);
+  const handleEditItem = React.useCallback(
+    (item, batch = false) => {
+      setOpenBatch(batch);
+      Keyboard.dismiss();
+      setSelectedCartItem({ ...item, previousQty: item.previousQty ?? 0 });
+      presentItemSheet();
+    },
+    [presentItemSheet],
+  );
+
+  const onItemSheetUpdate = React.useCallback(
+    async updated => {
+      const qty = Number(updated.qty || 0);
+      const price = Number(updated.price ?? updated.costPrice ?? 0);
+      const next = {
+        ...updated,
+        price,
+        costPrice: price,
+        rate: price,
+        qty,
+        quantity: qty,
+        _manualDiscountApplied:
+          Number(updated.discountPrice) > 0 ||
+          Number(updated.discountPercent) > 0,
+      };
+      if (isEditMode) {
+        const source = originalLines.current.find(row => row._lineId === next._lineId);
+        if (source) {
+          await checkPurchaseStock([source], [next], api,
+            isBatchTrackingEnabled || storedata?.settings?.batchNumberTracking, next._lineId);
+        }
+      }
+      setRememberedLines(lines => rememberPurchaseLine(lines, next));
+      setCartItems(prev =>
+        qty <= 0
+          ? prev.filter(i => !samePItem(i, next))
+          : prev.map(i =>
+              samePItem(i, next)
+                ? { ...next, _saleTaxChanged: next._saleTaxChanged || i._saleTaxChanged || !!i.isTaxInclusive !== !!next.isTaxInclusive, previousQty: i.previousQty ?? 0 }
+                : i,
+            ),
+      );
+      hasUserEditedPaid.current = false;
+      closeItemSheet();
+    },
+    [closeItemSheet, isEditMode, isBatchTrackingEnabled, storedata?.settings?.batchNumberTracking],
+  );
   const [invoiceKind, setInvoiceKind] = useState(
     storedata?.gstNumber ? 'gst' : 'non-gst',
   );
@@ -305,7 +1080,7 @@ export default function Purchase() {
 
   const initialValues = useMemo(
     () =>
-      isEditMode && existingPurchase
+      existingPurchase
         ? {
             vendorName: existingPurchase.vendorName || '',
             vendorNumber: existingPurchase.vendorMobile || '',
@@ -316,6 +1091,7 @@ export default function Purchase() {
             country: 'India',
             postalCode: existingPurchase.vendorPostalCode || '',
             purchaseNumber: existingPurchase.invoiceNumber,
+            panNumber: existingPurchase.vendorPanNumber || '',
           }
         : {
             vendorName: '',
@@ -328,7 +1104,7 @@ export default function Purchase() {
             postalCode: '',
             purchaseNumber: '',
           },
-    [isEditMode, existingPurchase],
+    [existingPurchase],
   );
 
   const [alertConfig, setAlertConfig] = useState({
@@ -352,10 +1128,15 @@ export default function Purchase() {
   useFocusEffect(
     React.useCallback(() => {
       const onBackPress = () => {
+        if (pickingItems) {
+          Keyboard.dismiss();
+          setPickingItems(false);
+          return true;
+        }
         if (
           invoiceLoaded &&
           showPreview &&
-          (invoiceCalculations.computedItems || cartItems).length > 0
+          cartItems.length > 0
         ) {
           showAlert(
             'Cancel',
@@ -388,13 +1169,13 @@ export default function Purchase() {
         onBackPress,
       );
       return () => sub.remove();
-    }, [invoiceLoaded, showPreview, cartItems, navigation, theme.colors.error]),
+    }, [invoiceLoaded, showPreview, cartItems, navigation, theme.colors.error, pickingItems]),
   );
 
   useFocusEffect(
     React.useCallback(() => {
       const onFocus = async () => {
-        await fetchSubscription();
+        await refreshSubscription.current();
       };
 
       onFocus();
@@ -522,7 +1303,7 @@ export default function Purchase() {
   const handleMobileChange = text => {
     setMobileQuery(text);
     formikRef.current?.setFieldValue?.('vendorNumber', text);
-    if (selectedCustomer && text !== selectedCustomer.mobile) {
+    if (selectedCustomer && text !== selectedCustomer.mobile && !(purchaseDraft && !selectedCustomer.mobile && selectedCustomer._id === purchaseDraft.vendor)) {
       setSelectedCustomer(null);
     }
     debouncedSearch(text, nameQuery);
@@ -537,57 +1318,14 @@ export default function Purchase() {
     debouncedSearch(mobileQuery, text);
   };
 
-  const clearCustomerInputs = () => {
-    setMobileQuery('');
-    setNameQuery('');
-    formikRef.current?.setFieldValue?.('vendorNumber', '');
-    formikRef.current?.setFieldValue?.('vendorName', '');
-    setSelectedCustomer(null);
-    setFilteredCustomers(vendors);
 
-    setPaidAmount(invoiceCalculations?.netTotal || 0);
-    hasUserEditedPaid.current = false;
-  };
 
-  const handleAnyInputFocus = input => {
-    if (input === 'mobile') setIsMobileFocused(true);
-    if (input === 'name') setIsNameFocused(true);
-
-    if (!showDropdown) {
-      setShowDropdown(true);
-      Animated.timing(dropdownAnim, {
-        toValue: 1,
-        duration: 200,
-        useNativeDriver: true,
-      }).start();
-    }
-  };
-
-  const handleAnyInputBlur = input => {
-    if (input === 'mobile') setIsMobileFocused(false);
-    if (input === 'name') setIsNameFocused(false);
-
-    setTimeout(() => {
-      if (!isMobileFocused && !isNameFocused) {
-        setShowDropdown(false);
-        Animated.timing(dropdownAnim, {
-          toValue: 0,
-          duration: 200,
-          useNativeDriver: true,
-        }).start();
-      }
-    }, 200);
-  };
-
+  const handleAnyInputFocus = () => setShowDropdown(true);
+  const handleAnyInputBlur = () => setShowDropdown(false);
   const closeDropdown = React.useCallback(() => {
     setShowDropdown(false);
     mobileInputRef.current?.blur();
     nameInputRef.current?.blur();
-    Animated.timing(dropdownAnim, {
-      toValue: 0,
-      duration: 200,
-      useNativeDriver: true,
-    }).start();
   }, []);
 
   const renderGstSwitch = (
@@ -621,6 +1359,7 @@ export default function Purchase() {
           setNameQuery(item.name || '');
           setFieldValue('vendorNumber', item.mobile);
           setFieldValue('vendorName', item.name);
+          setFieldValue('panNumber', item.panNumber || '');
           setFieldValue('gstNumber', item.gstNumber || '');
           setFieldValue('address', item.address || '');
           setFieldValue('city', item.city || '');
@@ -673,33 +1412,47 @@ export default function Purchase() {
         </View>
       </TouchableRipple>
     ),
-    [theme.colors],
+    [theme.colors, closeDropdown],
   );
 
   useEffect(() => {
-    if (isEditMode && existingPurchase?.invoiceNumber) {
-      setManualPurchaseNo(existingPurchase.invoiceNumber);
+    if (existingPurchase?.invoiceNumber) {
+      setManualPurchaseNo(String(existingPurchase.invoiceNumber));
       setIsEditingPurchaseNo(true);
     }
   }, [isEditMode, existingPurchase]);
 
   useEffect(() => {
     const loadInvoiceDetails = async () => {
-      if (isEditMode && existingPurchase?._id) {
+      if (purchaseDraft || (isEditMode && existingPurchase?._id)) {
         try {
-          const res = await api.get(`/purchase/id/${existingPurchase._id}`);
+          const res = purchaseDraft ? {success:true,data:purchaseDraft} : await api.get(`/purchase/id/${existingPurchase._id}`);
 
-          console.log('Fetched purchase details:', res);
+
           if (res?.success && res?.data) {
             const fullInvoice = res.data;
+            formikRef.current?.setValues(current => ({
+              ...current,
+              vendorName: fullInvoice.vendorName ?? current.vendorName ?? '',
+              vendorNumber: fullInvoice.vendorMobile ?? current.vendorNumber ?? '',
+              gstNumber: fullInvoice.vendorGstNumber ?? current.gstNumber ?? '',
+              address: fullInvoice.vendorAddress ?? current.address ?? '',
+              city: fullInvoice.vendorCity ?? current.city ?? '',
+              state: fullInvoice.vendorState ?? current.state ?? '',
+              postalCode: fullInvoice.vendorPostalCode ?? current.postalCode ?? '',
+              panNumber: fullInvoice.vendorPanNumber ?? current.panNumber ?? '',
+            }), false);
 
             const normalizedItems = (fullInvoice.items || []).map(item => ({
               ...item,
 
               // ── Identity ──────────────────────────────────────────────
               _id: item._id || item.product,
-              productId: item.product,
-              product: item.product,
+              _lineId: item._lineId || item._id,
+              _originalName: isEditMode ? item.name : undefined,
+              _originalRate: isEditMode ? item.rate : undefined,
+              productId: item.product?._id || item.product,
+              product: item.product?._id || item.product,
 
               // ── Price — exactly as stored in DB ──────────────────────
               costPrice: Number(item.costPrice ?? item.rate ?? 0),
@@ -723,22 +1476,11 @@ export default function Purchase() {
                 item.purchaseDiscountPercentage ?? 0,
               ),
 
-              // ── GST ──────────────────────────────────────────────────
-              purchaseGstRate: Number(item.gstRate ?? 0),
-              gstRate: Number(item.gstRate ?? 0),
-
-              // ── Selling side — exactly as stored ─────────────────────
-              sellingPrice: Number(item.sellingPrice ?? 0),
-              sellDiscount: Number(item.sellingDiscount ?? 0),
-              discountType:
-                item.discountType === 'percentage' ? 'percentage' : 'amount',
-              discountPrice: Number(item.discountPrice ?? 0),
-              discountPercentage: Number(item.discountPercentage ?? 0),
-              sellDiscountType: item.sellDiscountType || 'amount',
-
+              ...purchaseEditorFields(item),
               // ── Quantity ──────────────────────────────────────────────
               qty: Number(item.quantity ?? 0),
               quantity: Number(item.quantity ?? 0),
+              previousQty: Number(item.quantity ?? 0),
 
               // ── Metadata ─────────────────────────────────────────────
               hsn: item.hsn ?? '',
@@ -752,31 +1494,31 @@ export default function Purchase() {
               gstAmount: Number(item.gstAmount ?? 0),
             }));
 
+            originalLines.current = normalizedItems.map(row => ({...row}));
             setCartItems(normalizedItems);
             setShowPreview(true);
+            if (purchaseDraft) {
+              setMobileQuery(fullInvoice.vendorMobile || '');
+              setNameQuery(fullInvoice.vendorName || '');
+
+            }
             setSelectedCustomer({
+              _id:fullInvoice.vendor,
+              state:fullInvoice.vendorState,
               name: fullInvoice.vendorName,
               mobile: fullInvoice.vendorMobile,
               address: fullInvoice.vendorAddress,
               gstNumber: fullInvoice.vendorGstNumber || '',
             });
 
-            setCartItems(normalizedItems);
-            setShowPreview(true);
-            setSelectedCustomer({
-              name: fullInvoice.vendorName,
-              mobile: fullInvoice.vendorMobile,
-              address: fullInvoice.vendorAddress,
-              gstNumber: fullInvoice.vendorGstNumber || '',
-            });
-
-            setPurchaseDate(new Date(fullInvoice.date));
+            if (fullInvoice.date) setPurchaseDate(new Date(fullInvoice.date));
             const loadedPaid = parseFloat(
               Number(fullInvoice.amountPaid ?? 0).toFixed(2),
             );
             setPaidAmount(loadedPaid);
             setPaidAmountText(loadedPaid === 0 ? '' : loadedPaid.toFixed(2));
             setPaymentMethod(fullInvoice.paymentMethod || 'cash');
+            setRemarks(fullInvoice.remarks || '');
             setPaymentNote(fullInvoice.paymentNote || '');
             if (fullInvoice.discountTotal && fullInvoice.discountTotal > 0) {
               setDiscount({
@@ -784,7 +1526,7 @@ export default function Purchase() {
                 value: Number(fullInvoice.discountTotal),
               });
             }
-            hasUserEditedPaid.current = true;
+            hasUserEditedPaid.current = !purchaseDraft || fullInvoice.paymentStatus !== 'paid';
 
             setInvoiceLoaded(true);
           } else {
@@ -797,24 +1539,18 @@ export default function Purchase() {
     };
 
     loadInvoiceDetails();
-  }, [isEditMode, existingPurchase]);
+  }, [isEditMode, existingPurchase, purchaseDraft]);
 
-  React.useEffect(() => {
-    const gt = parseFloat(
-      Number(
-        invoiceCalculations?.roundedTotal ?? invoiceCalculations?.netTotal ?? 0,
-      ).toFixed(2),
-    );
-    if (!hasUserEditedPaid.current) {
-      setPaidAmount(gt);
-      setPaidAmountText(gt === 0 ? '' : gt.toFixed(2));
-    }
-  }, [
-    invoiceCalculations?.netTotalExclusiveOnly,
-    invoiceCalculations?.netTotal,
-    invoiceCalculations?.roundedTotal,
-    discount,
-  ]);
+  const customerData = {
+      name: formikRef.current?.values?.vendorName || '',
+      mobile: formikRef.current?.values?.vendorNumber || '',
+      address: formikRef.current?.values?.address || '',
+      gstNumber: formikRef.current?.values?.gstNumber || '',
+      city: formikRef.current?.values?.city || '',
+      state: formikRef.current?.values?.state || '',
+      country: formikRef.current?.values?.country || '',
+      postalCode: formikRef.current?.values?.postalCode || '',
+  };
 
   const now = new Date();
   const invoiceDate = now;
@@ -823,7 +1559,7 @@ export default function Purchase() {
     customerData?.gstNumber || selectedCustomer?.gstNumber;
   const customerStateFinal = customerData?.state || selectedCustomer?.state;
 
-  const isIgst = determineGstType(
+  const isIgst = purchaseDraft && !customerGstFinal && !customerStateFinal ? !!purchaseDraft.isIgst : determineGstType(
     storedata?.gstNumber,
     customerGstFinal,
     storedata?.address?.state,
@@ -951,7 +1687,7 @@ export default function Purchase() {
       gstBreakdown: isGstInvoice ? gstBreakdown : {},
       computedItems,
     };
-  }, [cartItems, isGstInvoice, vendorHasGst, discount, isIgst]);
+  }, [cartItems, isGstInvoice, discount, isIgst]);
 
   React.useEffect(() => {
     const gt = parseFloat(
@@ -963,7 +1699,7 @@ export default function Purchase() {
       setPaidAmount(gt);
       setPaidAmountText(gt === 0 ? '' : gt.toFixed(2));
     }
-  }, [cartItems]);
+  }, [invoiceCalculations.roundedTotal, invoiceCalculations.netTotal, cartItems]);
 
   const payment = React.useMemo(() => {
     const grandTotal = Number(
@@ -981,7 +1717,7 @@ export default function Purchase() {
 
     return { grandTotal, paid: normPaid, due, status };
   }, [
-    invoiceCalculations?.netTotalExclusiveOnly,
+    invoiceCalculations?.roundedTotal,
     invoiceCalculations?.netTotal,
     paidAmount,
   ]);
@@ -1010,6 +1746,25 @@ export default function Purchase() {
   };
 
   const handleSubmit = async (values, formikHelpers) => {
+    const problem = priceError(cartItems);
+    if (problem) {
+      formikHelpers.setSubmitting(false);
+      Toast.show({type: 'error', text1: 'Check item prices', text2: problem});
+      return;
+    }
+    if (cartItems.some(row => !isService(row) && row.expiryDate && row.mfgDate && row.expiryDate < row.mfgDate)) {
+      Toast.show({type:'error', text1:'Expiry date cannot precede manufacture date'});
+      formikHelpers.setSubmitting(false);
+      return;
+    }
+    if (cartItems.some(item => item._barcodeGenerating)) {
+      Toast.show({
+        type: 'info',
+        text1: 'Please wait for barcode generation to finish',
+      });
+      formikHelpers.setSubmitting(false);
+      return;
+    }
     formikHelpers.setSubmitting(true);
 
     try {
@@ -1100,7 +1855,9 @@ export default function Purchase() {
     const vendorGstFinal = values?.gstNumber || selectedCustomer?.gstNumber;
     const vendorStateFinal = values?.state || selectedCustomer?.state;
 
-    const isIgst = determineGstType(
+    const isIgst = purchaseDraft && !vendorGstFinal && !vendorStateFinal
+      ? !!purchaseDraft.isIgst
+      : determineGstType(
       storedata?.gstNumber,
       vendorGstFinal,
       storedata?.address?.state,
@@ -1124,7 +1881,7 @@ export default function Purchase() {
 
       date: format(purchaseDate, 'yyyy-MM-dd'),
 
-      items: cartItems.map(item => {
+      items: cartItems.map((item, index) => {
         const rawPrice = Number(item.costPrice ?? item.price ?? 0);
 
         // ── Purchase discount ─────────────────────────────────────────────
@@ -1179,19 +1936,22 @@ export default function Purchase() {
             ? Number(((sellDiscountPct / 100) * sellingPrice).toFixed(2))
             : Number(Number(item.discountPrice ?? 0).toFixed(2));
 
-        const computed =
-          invoiceCalculations.computedItems.find(
-            c =>
-              (c.product || c.productId) === (item.product || item.productId) &&
-              c._lineId === item._lineId,
-          ) ||
-          invoiceCalculations.computedItems.find(c => c.name === item.name);
+        const computed = invoiceCalculations.computedItems[index];
 
         return {
-          product: item.product || item.productId,
-          name: item.name,
+          name: item.name.trim(),
           hsn: item.hsn || '',
           unit: item.unit || 'Piece',
+          ...(isService(item) ? { type: 'service' } : {
+          barcode: String(item.barcode ?? item.barcodes?.[0] ?? '').trim(),
+          batchNo: purchaseBatchNumber(item,
+            isBatchTrackingEnabled || storedata?.settings?.batchNumberTracking),
+          ...(item.mfgDate != null ? { mfgDate: item.mfgDate.slice(0,10) } : {}),
+          ...(item.expiryDate != null ? { expiryDate: item.expiryDate.slice(0,10) } : {}),
+          ...(item.barcodeAsBatch != null
+            ? { barcodeAsBatch: item.barcodeAsBatch }
+            : {}),
+          }),
           mrp: Number(item.mrp ?? 0),
 
           rate: rawPrice,
@@ -1211,19 +1971,15 @@ export default function Purchase() {
           discountPrice: sellFlatDiscount, // always flat ₹   e.g. 25
           discountPercentage: sellDiscountPct, // always the %    e.g. 83.3333
 
-          previousQuantity: Number(item.previousQty ?? item.qty ?? 0),
+
 
           gstRate: Number(item.purchaseGstRate ?? item.gstRate ?? 0),
           isPurchaseTaxInclusive: Boolean(item.isPurchaseTaxInclusive ?? false),
           isTaxInclusive: Boolean(item.isTaxInclusive ?? false),
 
           quantity: Number(item.qty ?? item.quantity ?? 0),
-
-          baseRate: Number(computed?.baseRate ?? item.baseRate ?? 0),
-          taxableValue: Number(
-            computed?.taxableValue ?? item.taxableValue ?? 0,
-          ),
-          gstAmount: Number(computed?.gstAmount ?? item.gstAmount ?? 0),
+          ...purchaseLineFields(item, computed, isEditMode),
+          ...purchaseIdentity(item),
           total: Number(computed?.total ?? item.total ?? 0),
         };
       }),
@@ -1246,6 +2002,7 @@ export default function Purchase() {
       amountDue: Number(payment.due.toFixed(2)),
       paymentMethod: paymentMethod,
       paymentNote: paymentNote || '',
+      remarks,
     };
 
     try {
@@ -1255,6 +2012,8 @@ export default function Purchase() {
         console.log('Editing existing purchase:', existingPurchase._id);
 
         console.log('-->', purchaseData);
+        await checkPurchaseStock(originalLines.current, cartItems, api,
+          isBatchTrackingEnabled || storedata?.settings?.batchNumberTracking);
         res = await api.put(
           `/purchase/id/${existingPurchase._id}`,
           purchaseData,
@@ -1287,25 +2046,25 @@ export default function Purchase() {
       Toast.show({
         type: 'error',
         text1: 'Error',
-        text2: err.message,
+        text2: err.response?.data?.message || err.message,
       });
     }
 
     setSubmitting(false);
   };
 
-  const handleCancel = () => {
+  const handleDiscard = () => {
     showAlert(
-      'Cancel',
-      'Are you sure you want to cancel? All changes will be lost.',
+      isEditMode ? 'Discard changes?' : 'Discard purchase?',
+      'Your unsaved changes will be lost.',
       [
         {
-          label: 'No',
+          label: 'Keep editing',
           mode: 'text',
           onPress: () => setAlertConfig({ ...alertConfig, visible: false }),
         },
         {
-          label: 'Yes',
+          label: 'Discard',
           mode: 'contained',
           color: theme.colors.error,
           onPress: () => navigation?.goBack(),
@@ -1327,6 +2086,7 @@ export default function Purchase() {
       previousQty: item.previousQty ?? item.qty ?? item.quantity ?? 0,
     }));
     navigation.push('AddPurchaseItems', {
+      isEditMode,
       purchase: true,
       existingCart: preparedCart,
       onItemsSelected: newCart => {
@@ -1338,91 +2098,53 @@ export default function Purchase() {
     });
   };
 
-  const customerData = React.useMemo(
-    () => ({
-      name: formikRef.current?.values?.vendorName || '',
-      mobile: formikRef.current?.values?.vendorNumber || '',
-      address: formikRef.current?.values?.address || '',
-      gstNumber: formikRef.current?.values?.gstNumber || '',
-      city: formikRef.current?.values?.city || '',
-      state: formikRef.current?.values?.state || '',
-      country: formikRef.current?.values?.country || '',
-      postalCode: formikRef.current?.values?.postalCode || '',
-    }),
-    [formikRef.current?.values],
-  );
-
-  // ─── Derived boolean: show the preview+footer layout ───────────────────────
-  // ✅ FIX: single source of truth for whether to show the invoice preview area.
-  //         Both create and edit mode use the same condition so layout is identical.
-  const showInvoicePreview =
-    invoiceLoaded &&
-    showPreview &&
-    (invoiceCalculations.computedItems?.length > 0 || cartItems.length > 0);
+  // The item picker and the payment panel always show together once loaded.
+  const showInvoicePreview = invoiceLoaded;
 
   return (
     <KeyboardAvoidingView
       style={{ flex: 1 }}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 80 : 0}
     >
       <SafeAreaView
-        style={[styles.container, { backgroundColor: theme.colors.background }]}
+        style={[styles.container, { backgroundColor: theme.dark ? theme.colors.background : '#f4f7fc' }]}
       >
-        <Navbar
-          title="Purchase Invoice"
-          showBackButton={true}
-          help="Billing"
-          onBackPress={() => {
-            if (showInvoicePreview) {
-              showAlert(
-                'Exit Purchase Invoice',
-                'Are you sure you want to Exit? All changes will be lost.',
-                [
-                  {
-                    label: 'No',
-                    mode: 'text',
-                    onPress: () =>
-                      setAlertConfig({ ...alertConfig, visible: false }),
-                  },
-                  {
-                    label: 'Yes',
-                    mode: 'contained',
-                    color: theme.colors.error,
-                    onPress: () => navigation.goBack(),
-                  },
-                ],
-                'warning',
-              );
-            } else {
-              navigation.goBack();
-            }
-          }}
-        />
+        <View style={{flexDirection: 'row', alignItems: 'center', paddingVertical: 4, paddingRight: 14, backgroundColor: theme.colors.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.outlineVariant}}>
+  <Navbar
+  title={isEditMode ? 'Edit Purchase' : 'New Purchase'}
+  containerStyle={{marginHorizontal: 0, marginVertical: 0, backgroundColor: theme.colors.surface}}
+  showBackButton={true}
+  help="Billing"
+  onBackPress={() => {
+    if (pickingItems) {
+      Keyboard.dismiss();
+      setPickingItems(false);
+      return;
+    }
+    if (showInvoicePreview && cartItems.length > 0) {
+      showAlert(
+        'Exit Purchase Invoice',
+        'Are you sure you want to Exit? All changes will be lost.',
+        [
+          {label: 'No', mode: 'text', onPress: () => setAlertConfig(prev => ({...prev, visible: false}))},
+          {label: 'Yes', mode: 'contained', color: theme.colors.error, onPress: () => navigation.goBack()},
+        ],
+        'warning',
+      );
+    } else {
+      navigation.goBack();
+    }
+  }}
+/>
+  <Text style={{fontSize: 18, fontWeight: '700'}}>
+    {isEditMode ? 'Edit Purchase' : 'New Purchase'}
+  </Text>
+</View>
 
-        {/* --- PURCHASE HEADER BAR --- */}
-        <View
-          style={{
-            flexDirection: 'row',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            paddingHorizontal: 8,
-            marginHorizontal: 16,
-            paddingVertical: 4,
-            backgroundColor: theme.colors.surface,
-            borderRadius: 10,
-            elevation: 2,
-            shadowColor: '#000',
-            shadowOpacity: 0.08,
-            shadowRadius: 6,
-            shadowOffset: { width: 0, height: 2 },
-          }}
-        >
-          <View>
-            <Text variant="labelMedium" style={{ color: theme.colors.outline }}>
-              Purchase Number
-            </Text>
-
+        <View style={[styles.draftRow, {paddingHorizontal: 18, paddingVertical: 0}]}>
+          <View style={{flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6}}>
+            <Icon source={isEditMode ? 'lock-outline' : 'pencil-outline'} size={17} color={theme.colors.primary} />
             {isEditMode ? (
               loadingPurchaseNo ? (
                 <TextSkeleton width={120} height={20} />
@@ -1434,21 +2156,16 @@ export default function Purchase() {
               )
             ) : isEditingPurchaseNo || manualPurchaseNo === '' ? (
               <TextInput
+                accessibilityLabel="Purchase number"
+                dense
                 value={manualPurchaseNo}
+                textColor={theme.colors.primary}
+                underlineColor="transparent"
+                contentStyle={{paddingHorizontal: 0}}
                 onChangeText={setManualPurchaseNo}
-                autoFocus={manualPurchaseNo === ''}
                 placeholder="Enter purchase number"
                 style={{
-                  height: 28,
-                  fontSize: 14,
-                  fontWeight: '600',
-                  paddingVertical: 0,
-                  paddingHorizontal: 12,
-                  borderBottomWidth: 0.4,
-                  borderBottomColor: theme.colors.outlineVariant,
-                  backgroundColor: theme.colors.background,
-                  minWidth: 150,
-                  maxWidth: 200,
+                  height: 34, flex: 1, backgroundColor: 'transparent', fontSize: 14, fontWeight: '700',
                 }}
                 error={manualPurchaseNo === ''}
                 maxLength={25}
@@ -1466,23 +2183,17 @@ export default function Purchase() {
             )}
           </View>
 
-          <View style={{ alignItems: 'flex-end' }}>
-            <Text variant="labelMedium" style={{ color: theme.colors.outline }}>
-              Date
-            </Text>
-            <TouchableOpacity
-              style={{
-                backgroundColor: theme.colors.primary + 10,
-                paddingHorizontal: 8,
-                borderRadius: 8,
-              }}
+          <View>
+            <TourTarget as={TouchableOpacity} hint="Choose the date on the vendor bill."
+              style={{flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 42}}
               activeOpacity={0.8}
               onPress={() => setShowDatePicker(true)}
             >
-              <Text variant="titleSmall">
-                {format(purchaseDate, 'dd MMM yyyy')}
+              <Icon source="calendar-month-outline" size={17} color={theme.colors.primary} />
+              <Text variant="bodyMedium" style={{color: theme.colors.onSurfaceVariant}}>
+                {format(purchaseDate, 'dd/MM/yyyy')}
               </Text>
-            </TouchableOpacity>
+            </TourTarget>
           </View>
         </View>
 
@@ -1517,191 +2228,260 @@ export default function Purchase() {
             handleSubmit,
             isSubmitting,
             setFieldValue,
-          }) => (
-            // ✅ FIX: outer wrapper is always flex:1 column — same for both modes
-            <View style={{ flex: 1, flexDirection: 'column' }}>
-              {/* ── Vendor inputs (always visible at top) ── */}
-              <View
-                style={styles.inputRow}
-                onLayout={e => {
-                  const { x, y, width, height } = e.nativeEvent.layout;
-                  setInputLayout({ x, y: y + height + 60, width, height });
-                }}
-              >
-                <TextInput
-                  ref={mobileInputRef}
-                  label="Vendor Mobile"
-                  value={
-                    mobileQuery || formikRef.current?.values?.vendorNumber || ''
-                  }
-                  onChangeText={text => handleMobileChange(text)}
-                  onFocus={() => handleAnyInputFocus('mobile')}
-                  onBlur={() => handleAnyInputBlur('mobile')}
-                  mode="outlined"
-                  style={styles.input}
-                  left={<TextInput.Icon icon="phone" size={20} />}
-                  right={
-                    mobileQuery || nameQuery ? (
-                      <TextInput.Icon
-                        icon="close"
-                        onPress={clearCustomerInputs}
-                      />
-                    ) : null
-                  }
-                  placeholder="Search by mobile"
-                  theme={{ roundness: 12 }}
-                  autoComplete="tel"
-                  maxLength={10}
-                  keyboardType="phone-pad"
-                  error={Boolean(
-                    formikRef.current?.touched?.vendorNumber &&
-                      formikRef.current?.errors?.vendorNumber,
-                  )}
-                />
+          }) => {
 
-                <TextInput
-                  label="Vendor Name"
-                  value={
-                    nameQuery || formikRef.current?.values?.vendorName || ''
-                  }
-                  onChangeText={text => handleNameChange(text)}
-                  onFocus={() => handleAnyInputFocus('name')}
-                  onBlur={() => handleAnyInputBlur('name')}
-                  mode="outlined"
-                  style={[styles.input, {}]}
-                  left={<TextInput.Icon icon="account" size={20} />}
-                  right={
-                    mobileQuery || nameQuery ? (
-                      <TextInput.Icon
-                        icon="close"
-                        onPress={clearCustomerInputs}
-                      />
-                    ) : null
-                  }
-                  placeholder="Search by name"
-                  theme={{ roundness: 12 }}
-                  maxLength={30}
-                  autoComplete="name"
-                />
-              </View>
-
-              {/* Vendor search dropdown */}
-              <Portal>
-                {showDropdown && (
-                  <View
-                    style={StyleSheet.absoluteFillObject}
-                    pointerEvents="box-none"
-                  >
-                    <Pressable
-                      onPress={closeDropdown}
-                      style={StyleSheet.absoluteFill}
-                    />
-                    <Animated.View
-                      pointerEvents="auto"
-                      style={[
-                        styles.dropdown,
-                        {
-                          backgroundColor: theme.colors.surface,
-                          top: inputLayout.y + 95,
-                          left: inputLayout.x + 16,
-                          width: inputLayout.width - 32,
-                          opacity: dropdownAnim,
-                          transform: [
-                            {
-                              translateY: dropdownAnim.interpolate({
-                                inputRange: [0, 1],
-                                outputRange: [-10, 0],
-                              }),
-                            },
-                          ],
-                        },
-                      ]}
-                    >
-                      <Surface style={styles.dropdownSurface} elevation={8}>
-                        {loadingCustomers ? (
-                          <ActivityIndicator style={{ margin: 20 }} />
-                        ) : filteredCustomers.length === 0 ? (
-                          <Text style={{ padding: 16, textAlign: 'center' }}>
-                            {nameQuery || mobileQuery
-                              ? 'No vendors found'
-                              : 'No vendors available'}
-                          </Text>
-                        ) : (
-                          <FlatList
-                            data={filteredCustomers}
-                            keyExtractor={item => item._id}
-                            renderItem={({ item }) =>
-                              renderCustomerItem({ item }, setFieldValue)
-                            }
-                            keyboardShouldPersistTaps="handled"
-                            maxToRenderPerBatch={8}
-                            windowSize={8}
-                            removeClippedSubviews={true}
-                            showsVerticalScrollIndicator={false}
-                            style={styles.dropdownList}
-                            contentContainerStyle={{ paddingBottom: 8 }}
-                          />
-                        )}
-                      </Surface>
-                    </Animated.View>
-                  </View>
+            const party = (<>
+              <InvoiceParty
+                purchase
+                values={values} setFieldValue={setFieldValue}
+                nameRef={nameInputRef} phoneRef={mobileInputRef}
+                onName={handleNameChange} onPhone={handleMobileChange}
+                focus={handleAnyInputFocus} blur={handleAnyInputBlur}
+                inlineSuggestions={showDropdown && (
+                  <Surface style={styles.dropdownSurface} elevation={1}>
+                    {loadingCustomers ? (
+                      <ActivityIndicator style={{margin: 16}} />
+                    ) : !filteredCustomers.length ? (
+                      <Text style={{padding: 12, textAlign: 'center'}}>
+                        {nameQuery || mobileQuery ? 'No vendors found' : 'No vendors available'}
+                      </Text>
+                    ) : (
+                      <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled"
+                        style={styles.dropdownList}>
+                        {filteredCustomers.map(item => (
+                          <React.Fragment key={item._id}>
+                            {renderCustomerItem({item}, setFieldValue)}
+                          </React.Fragment>
+                        ))}
+                      </ScrollView>
+                    )}
+                  </Surface>
                 )}
-              </Portal>
-
-              {/* "Add More Vendor Details" link */}
-              <View style={{ paddingHorizontal: 16 }}>
-                {mobileQuery.trim() || nameQuery.trim() ? (
-                  <TouchableOpacity
-                    activeOpacity={0.8}
-                    disabled={!mobileQuery.trim() && !nameQuery.trim()}
-                    onPress={() => {
-                      const snapshot = {
-                        name: values.vendorName || '',
-                        mobile: values.vendorNumber || '',
-                        address: values.address || '',
-                        gstNumber: values.gstNumber || '',
-                      };
-                      setSelectedCustomer(snapshot);
-                      setMobileQuery(snapshot.mobile);
-                      customerSheetRef.current?.expand?.();
-                    }}
-                    style={{
-                      alignSelf: 'flex-start',
-                      backgroundColor: theme.colors.background,
-                      borderColor: theme.colors.primary + 20,
-                      borderWidth: 1,
-                      borderRadius: 12,
-                      padding: 4,
-                      marginTop: 4,
-                      paddingHorizontal: 16,
-                    }}
-                  >
-                    <Text style={{ fontSize: 12, color: theme.colors.primary }}>
-                      Add More Vendor Details
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-
-              {/* ── PREVIEW area OR empty state ── */}
+                onTaxChange={(field, value) => setSelectedCustomer(prev => prev ? {...prev, [field]: value} : prev)}
+                onContact={({name, number}) => {
+                  closeDropdown();
+                  Keyboard.dismiss();
+                  const existing = filteredCustomers.find(row => row.mobile === number);
+                  handleCustomerSave({...existing, mobile: number,
+                    name: (name === number ? existing?.name || '' : name).slice(0,30)});
+                }}
+              />
+            </>);
+            const picker = (<>
               {showInvoicePreview ? (
-                // ✅ FIX: This wrapper is identical for both create and edit mode.
-                //         flex:1 ensures WebView takes remaining space and the
-                //         bottom Surface sits naturally below it — no overlap.
-                <View style={styles.previewWrapper}>
-                  {/* ── WebView card ── */}
                   <View
                     style={[
                       styles.previewContainer,
                       { backgroundColor: theme.colors.surface },
                     ]}
                   >
+                    <PurchaseInlinePicker
+                      isEditMode={isEditMode}
+                      catalogue={catalogue}
+                      cartItems={cartItems}
+                      rememberedLines={rememberedLines}
+                      setCartItems={setCartItems}
+                      totalAmount={invoiceCalculations.roundedTotal}
+                      onCartChanged={handleCartChanged}
+                      onEditItem={handleEditItem}
+                      onReview={handleReview}
+                      hideReviewBar
+
+                    />
+                  </View>
+
+              ) : (
+                <ActivityIndicator style={{ marginTop: 32 }} />
+              )}
+            </>);
+            const accent = theme.dark ? '#91c5ff' : '#1766d6';
+            const tint = theme.dark ? '#17355c' : '#e7f1ff';
+            const status = getStatusStyle(payment.status, theme);
+            const paymentAction = (
+              <PaymentMenu value={paymentMethod} onChange={value => {
+                setPaymentMethod(value);
+                if (value === 'cash') setPaymentNote('');
+              }} />
+            );
+const locked =
+  !isEditMode &&
+  !selectedCustomer &&
+  !(values.vendorNumber?.trim().length >= 10);
+const full = payment.due === 0;
+const needVendor = () =>
+  Toast.show({type: 'error', text1: 'Please add vendor mobile number first'});
+const label = {fontSize: 13, fontWeight: '700'};
+const muted = {color: theme.colors.onSurfaceVariant};
+const amountBox = {width: '38%', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 9, borderWidth: 1, borderColor: 'transparent', minHeight: 34};
+const amountText = {flex: 1, textAlign: 'right', fontSize: 14, fontWeight: '700'};
+
+const paymentPanel = showInvoicePreview ? payScroll => (
+  <View style={{gap: 8}}>
+    {paymentMethod !== 'cash' && <TextInput mode="outlined" dense label="Payment reference (optional)"
+      value={paymentNote} onChangeText={setPaymentNote} />}
+    <View style={[styles.draftRow, {flexWrap: 'wrap'}]}>
+      <Button compact mode="outlined" labelStyle={styles.paymentActionLabel}
+        style={{maxWidth: '100%', borderColor: theme.colors.outlineVariant}}
+        onPress={() => {
+          Keyboard.dismiss();
+          discountSheetRef.current?.present?.();
+        }}>
+        {discount.value > 0
+          ? 'Extra Discount · ' + (discount.type === 'percent' ? discount.value + '%' : '₹' + discount.value)
+          : '+ Extra Discount'}
+      </Button>
+      <Button compact mode="outlined" labelStyle={styles.paymentActionLabel}
+        style={{borderColor: theme.colors.outlineVariant}}
+        onPress={() => setShowRemarks(open => !open)}>
+        {showRemarks ? 'Hide remarks' : remarks ? 'Edit remarks' : '+ Remarks'}
+      </Button>
+    </View>
+    {showRemarks && <TextInput dense multiline mode="outlined" label="Remarks"
+      value={remarks} onChangeText={setRemarks} />}
+    <View style={[styles.draftRow, {flexWrap: 'wrap'}]}>
+      <Text variant="bodySmall" style={muted}>Total qty · {invoiceCalculations.totalQuantity}</Text>
+      <Text style={{color: status.fg, backgroundColor: status.bg, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, fontSize: 12}}>
+        {status.label}
+      </Text>
+    </View>
+    <View style={styles.draftRow}>
+      <Pressable
+        style={{flexDirection: 'row', alignItems: 'center', gap: 6}}
+        hitSlop={8}
+        accessibilityRole="checkbox"
+        accessibilityState={{checked: full}}
+        onPress={() => {
+          if (locked) return needVendor();
+          hasUserEditedPaid.current = full;
+          const next = full ? 0 : payment.grandTotal;
+          setPaidAmount(next);
+          setPaidAmountText(next ? next.toFixed(2) : '');
+        }}
+      >
+        <MaterialCommunityIcons
+          name={full ? 'checkbox-marked' : 'checkbox-blank-outline'}
+          size={18}
+          color={full ? accent : theme.colors.onSurfaceVariant}
+        />
+        <Text style={[label, muted]}>Amount paid</Text>
+        {locked && <Icon source="lock" size={14} color={theme.colors.onSurfaceDisabled} />}
+      </Pressable>
+      <Pressable
+  onPress={() => locked && needVendor()}
+  style={[amountBox, {borderRadius: 9, borderColor: theme.colors.outlineVariant}]}
+>
+  <Text style={muted}>₹</Text>
+  <View style={{flex: 1}} pointerEvents={locked ? 'none' : 'auto'}>
+    <RNTextInput
+      style={[amountText, {padding: 0, color: theme.colors.onSurface}]}
+      keyboardType="decimal-pad"
+      returnKeyType="done"
+      selectTextOnFocus
+      placeholder="0.00"
+      placeholderTextColor={theme.colors.onSurfaceVariant}
+      editable={!locked}
+      value={paidAmountText}
+      onFocus={payScroll.focus}
+      onChangeText={text => {
+        if (!/^\d*\.?\d{0,2}$/.test(text)) return;
+        hasUserEditedPaid.current = true;
+        const typed = Number(text) || 0;
+        const next = Math.min(typed, payment.grandTotal);
+        setPaidAmount(next);
+        setPaidAmountText(typed > next ? next.toFixed(2) : text);
+      }}
+      onBlur={() => { payScroll.blur(); setPaidAmountText(paidAmount > 0 ? String(Number(paidAmount.toFixed(2))) : ''); }}
+    />
+  </View>
+</Pressable>
+    </View>
+
+    <View style={[styles.draftRow, {backgroundColor: tint, borderRadius: 9, paddingVertical: 1}]}>
+      <Text style={[label, {color: accent, marginLeft: 8}]}>Balance due</Text>
+      <View style={amountBox}>
+        <Text style={muted}>₹</Text>
+        <Text style={[amountText, {color: accent}]}>{payment.due.toFixed(2)}</Text>
+      </View>
+    </View>
+    <Button compact textColor={theme.colors.error} onPress={handleDiscard} disabled={isSubmitting}>Discard</Button>
+  </View>
+) : null;
+            const footer = showInvoicePreview && (
+              <View style={[styles.draftRow, {backgroundColor: theme.colors.surface, paddingHorizontal: 16, paddingVertical: 10, borderTopWidth: 1, borderColor: theme.colors.outlineVariant}]}>
+                <View style={{flex: 1}}>
+                  <Text variant="bodySmall" style={{color: theme.colors.onSurfaceVariant}}>Total amount</Text>
+                  <Text style={{fontSize: payment.grandTotal.toFixed(2).length > 9 ? 15 : 20, lineHeight: 26, fontWeight: '700', color: accent}}>₹{payment.grandTotal.toFixed(2)}</Text>
+                </View>
+                <Button mode="contained" icon={isEditMode ? 'check' : 'arrow-right'}
+                  buttonColor="#1a73e8" textColor="white"
+                  labelStyle={{fontSize: 15, fontWeight: '700', marginVertical: 0}}
+                  contentStyle={{height: 42, flexDirection: 'row-reverse'}}
+                  style={{flex: 1.45, borderRadius: 14}}
+                  onPress={isEditMode ? handleSubmit : handleReview}
+                  loading={isSubmitting} disabled={isSubmitting || (isEditMode && !cartItems.length)}>
+                  {isEditMode ? 'Update Invoice' : 'Preview'}
+                </Button>
+              </View>
+            );
+            const extra = (<>
+{/* ── REVIEW INVOICE MODAL ── */}
+              <Modal
+                visible={showReviewModal}
+                animationType="slide"
+                onRequestClose={() => setShowReviewModal(false)}
+              >
+                <SafeAreaView
+                  style={{ flex: 1, backgroundColor: theme.colors.background }}
+                >
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      paddingHorizontal: 16,
+                      paddingVertical: 12,
+                    }}
+                  >
+                    <TouchableOpacity
+                      onPress={() => setShowReviewModal(false)}
+                      hitSlop={8}
+                    >
+                      <MaterialCommunityIcons
+                        name="arrow-left"
+                        size={24}
+                        color={theme.colors.onSurface}
+                      />
+                    </TouchableOpacity>
+                    <Text variant="titleMedium" style={{ marginLeft: 16 }}>
+                      Review Purchase
+                    </Text>
+                  </View>
+                  <DraftCaptureButton purchase onDraft={result => {
+                    setShowReviewModal(false);
+                    DeviceEventEmitter.emit('draftItems:' + route.key, result);
+                  }} />
+
+                  <View
+                    style={{
+                      flex: 1,
+                      marginHorizontal: 8,
+                      borderRadius: 8,
+                      overflow: 'hidden',
+                      backgroundColor: theme.colors.surface,
+                      elevation: 2,
+                    }}
+                    onLayout={({ nativeEvent }) =>
+                      setInvoicePreviewWidth(nativeEvent.layout.width)
+                    }
+                  >
                     <WebView
-                      ref={webViewRef}
                       showsVerticalScrollIndicator={false}
+                      originWhitelist={['*']}
                       source={{
                         html: generatePurchaseHTML({
+                          mainDetailsOnly: true,
                           preview: true,
+                          pageFormat: printMode,
+                          previewWidth: invoicePreviewWidth,
                           formValues: values,
                           cartItems: invoiceCalculations.computedItems?.length
                             ? invoiceCalculations.computedItems
@@ -1730,477 +2510,108 @@ export default function Purchase() {
                           },
                         }),
                       }}
-                      style={styles.webview}
-                      scalesPageToFit={true}
-                      startInLoadingState={true}
-                      javaScriptEnabled={true}
-                      domStorageEnabled={true}
+                      style={{ flex: 1, backgroundColor: 'white' }}
+                      scalesPageToFit={false}
+                      scrollEnabled
+                      nestedScrollEnabled
+                      androidLayerType="software"
+                      startInLoadingState
+                      javaScriptEnabled
+                      domStorageEnabled
                       mixedContentMode="compatibility"
-                      originWhitelist={['*']}
-                      onError={syntheticEvent => {
-                        const { nativeEvent } = syntheticEvent;
-                        console.warn('WebView error: ', nativeEvent);
-                      }}
-                    />
-
-                    {/* Zoom controls — absolutely positioned inside WebView card */}
-                    <View
-                      style={[
-                        styles.zoomControls,
-                        {
-                          bottom: computeFabBottom(20),
-                          left: 12,
-                        },
-                      ]}
-                    >
-                      <TouchableOpacity
-                        onPress={handleZoomIn}
-                        activeOpacity={0.7}
-                        style={[
-                          styles.zoomButton,
-                          { borderColor: theme.colors.primary },
-                        ]}
-                      >
-                        <Icon
-                          source="magnify-plus-outline"
-                          size={24}
-                          color={theme.colors.primary}
-                        />
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        onPress={handleZoomOut}
-                        activeOpacity={0.7}
-                        style={[
-                          styles.zoomButton,
-                          { borderColor: theme.colors.primary },
-                        ]}
-                      >
-                        <Icon
-                          source="magnify-minus-outline"
-                          size={24}
-                          color={theme.colors.primary}
-                        />
-                      </TouchableOpacity>
-                    </View>
-
-                    {/* FABs — absolutely positioned inside WebView card */}
-                    <FAB
-                      size="small"
-                      animated
-                      icon="percent"
-                      style={{
-                        position: 'absolute',
-                        bottom: computeFabBottom(discountOffset),
-                        right: fabRight,
-                        backgroundColor: theme.colors.secondary,
-                        borderRadius: 30,
-                      }}
-                      color="white"
-                      onPress={() => discountSheetRef.current?.present?.()}
-                    />
-
-                    <FAB
-                      size="small"
-                      animated
-                      icon="pencil"
-                      style={{
-                        position: 'absolute',
-                        bottom: computeFabBottom(pencilOffset),
-                        right: fabRight,
-                        backgroundColor: theme.colors.primary,
-                        borderRadius: 30,
-                      }}
-                      color={theme.colors.onPrimary}
-                      onPress={handleAddItems}
                     />
                   </View>
 
-                  {/* ── Bottom payment / action Surface ── */}
-                  {/* ✅ FIX: NOT absolutely positioned — sits in normal flow below
-                              the flex:1 previewContainer so it never overlaps */}
-                  <Surface
-                    elevation={6}
-                    style={[
-                      styles.bottomSurface,
-                      {
-                        backgroundColor: theme.colors.surfaceVariant,
-                        borderTopWidth: theme.dark
-                          ? 0
-                          : StyleSheet.hairlineWidth,
-                        borderColor: theme.colors.outlineVariant,
-                      },
-                    ]}
+                  <View
+                    style={{
+                      padding: 12,
+                      backgroundColor: theme.colors.surfaceVariant,
+                      borderTopLeftRadius: 16,
+                      borderTopRightRadius: 16,
+                    }}
                   >
                     <View
                       style={{
                         flexDirection: 'row',
                         justifyContent: 'space-between',
-                        marginBottom: 4,
                         alignItems: 'center',
-                        gap: 8,
+                        marginBottom: 10,
+                        paddingHorizontal: 4,
                       }}
                     >
-                      <View
-                        style={{
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 12,
-                        }}
-                      >
-                        <Text variant="labelSmall" style={{ lineHeight: 10 }}>
-                          Amount
-                        </Text>
-                        {(() => {
-                          const s = getStatusStyle(payment.status, theme);
-                          return (
-                            <View
-                              style={{
-                                backgroundColor: s.bg,
-                                borderRadius: 10,
-                                paddingHorizontal: 8,
-                                paddingVertical: 4,
-                                minHeight: 14,
-                                justifyContent: 'center',
-                              }}
-                            >
-                              <Text
-                                variant="labelSmall"
-                                style={{ color: s.fg, lineHeight: 10 }}
-                              >
-                                {s.label}
-                              </Text>
-                            </View>
-                          );
-                        })()}
-                      </View>
-
-                      <TouchableRipple
-                        onPress={() => paymentSheetRef.current?.expand?.()}
-                        rippleColor={theme.colors.primary + '20'}
-                        style={{
-                          borderWidth: 1,
-                          borderColor: theme.colors.outline,
-                          borderRadius: 10,
-                          paddingHorizontal: 8,
-                          paddingVertical: 4,
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          alignSelf: 'flex-start',
-                          backgroundColor: theme.colors.surface,
-                          minHeight: 28,
-                        }}
-                      >
-                        <View
-                          style={{ flexDirection: 'row', alignItems: 'center' }}
-                        >
-                          <Icon
-                            source={
-                              paymentMethodOptions.find(
-                                m => m.value === paymentMethod,
-                              )?.icon || 'cash'
-                            }
-                            size={14}
-                            color={theme.colors.onSurfaceVariant}
-                          />
-                          <Text
-                            variant="labelSmall"
-                            style={{
-                              marginLeft: 6,
-                              fontSize: 11,
-                              color: theme.colors.onSurface,
-                              fontWeight: '500',
-                            }}
-                          >
-                            {paymentMethodOptions.find(
-                              m => m.value === paymentMethod,
-                            )?.label || 'Cash'}
-                          </Text>
-                          <Icon
-                            source="chevron-down"
-                            size={14}
-                            color={theme.colors.onSurfaceVariant}
-                          />
-                        </View>
-                      </TouchableRipple>
-                    </View>
-
-                    <View
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'flex-end',
-                        gap: 8,
-                        paddingBottom: 4,
-                      }}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <TouchableWithoutFeedback
-                          onPress={() => {
-                            if (
-                              !isEditMode &&
-                              !formikRef.current?.values?.vendorNumber?.trim()
-                            ) {
-                              Toast.show({
-                                type: 'error',
-                                text1: 'Customer Required',
-                                text2:
-                                  'Please add customer mobile number first',
-                              });
-                            }
-                          }}
-                        >
-                          <View
-                            pointerEvents={
-                              !isEditMode &&
-                              !Boolean(selectedCustomer) &&
-                              !Boolean(
-                                formikRef.current?.values?.vendorNumber?.trim()
-                                  ?.length >= 10,
-                              )
-                                ? 'box-only'
-                                : 'auto'
-                            }
-                          >
-                            <TextInput
-                              mode="outlined"
-                              dense
-                              left={<TextInput.Icon icon="currency-inr" />}
-                              right={
-                                !isEditMode &&
-                                !Boolean(selectedCustomer) &&
-                                !Boolean(
-                                  formikRef.current?.values?.vendorNumber?.trim()
-                                    ?.length >= 10,
-                                ) ? (
-                                  <TextInput.Icon
-                                    icon="lock"
-                                    size={16}
-                                    color={theme.colors.onSurfaceDisabled}
-                                  />
-                                ) : null
-                              }
-                              value={paidAmountText}
-                              onChangeText={txt => {
-                                if (
-                                  !isEditMode &&
-                                  !Boolean(selectedCustomer) &&
-                                  !Boolean(
-                                    formikRef.current?.values?.vendorNumber?.trim()
-                                      ?.length >= 10,
-                                  )
-                                ) {
-                                  return;
-                                }
-
-                                const digits = txt.replace(/[^0-9.]/g, '');
-
-                                const parts = digits.split('.');
-                                let cleanValue =
-                                  parts.length > 1
-                                    ? parts[0] + '.' + parts[1].slice(0, 2)
-                                    : parts[0];
-
-                                if (cleanValue.startsWith('.')) {
-                                  cleanValue = '0' + cleanValue;
-                                }
-
-                                setPaidAmountText(cleanValue);
-                                hasUserEditedPaid.current = true;
-
-                                if (cleanValue === '' || cleanValue === '0.') {
-                                  setPaidAmount(0);
-                                  return;
-                                }
-
-                                const numeric = parseFloat(cleanValue);
-                                if (isNaN(numeric)) return;
-
-                                const maxAmount = parseFloat(
-                                  Number(
-                                    invoiceCalculations?.roundedTotal ??
-                                      invoiceCalculations?.netTotal ??
-                                      0,
-                                  ).toFixed(2),
-                                );
-                                const clamped = Math.min(
-                                  Math.max(0, numeric),
-                                  maxAmount,
-                                );
-
-                                setPaidAmount(clamped);
-
-                                if (numeric > maxAmount) {
-                                  setPaidAmountText(maxAmount.toFixed(2));
-                                }
-                              }}
-                              onBlur={() => {
-                                const maxAmount = parseFloat(
-                                  Number(
-                                    invoiceCalculations?.roundedTotal ??
-                                      invoiceCalculations?.netTotal ??
-                                      0,
-                                  ).toFixed(2),
-                                );
-
-                                if (!paidAmount || paidAmount <= 0) {
-                                  setPaidAmount(0);
-                                  setPaidAmountText('');
-                                  return;
-                                }
-
-                                const clamped = parseFloat(
-                                  Math.min(paidAmount, maxAmount).toFixed(2),
-                                );
-                                setPaidAmount(clamped);
-                                setPaidAmountText(String(clamped));
-                              }}
-                              editable={
-                                isEditMode ||
-                                Boolean(selectedCustomer) ||
-                                Boolean(
-                                  formikRef.current?.values?.vendorNumber?.trim()
-                                    ?.length >= 10,
-                                )
-                              }
-                              keyboardType="decimal-pad"
-                              returnKeyType="done"
-                              blurOnSubmit={true}
-                              placeholder="0.00"
-                              style={{
-                                backgroundColor: theme.colors.surface,
-                                height: 38,
-                              }}
-                              theme={{ roundness: 12 }}
-                              contentStyle={{
-                                fontSize: 13,
-                                paddingVertical: 0,
-                              }}
-                            />
-                          </View>
-                        </TouchableWithoutFeedback>
-                      </View>
-
-                      <View
-                        style={{
-                          flexDirection: 'row',
-                          justifyContent: 'flex-end',
-                          alignItems: 'center',
-                          columnGap: 14,
-                        }}
-                      >
-                        <Divider
-                          bold
-                          style={{
-                            width: 1,
-                            height: 32,
-                            backgroundColor: theme.colors.outline,
-                          }}
-                        />
-                        <View style={{ alignItems: 'flex-end' }}>
-                          <Text
-                            variant="labelSmall"
-                            style={{ opacity: 0.7, lineHeight: 12 }}
-                          >
-                            Net Total
-                          </Text>
-                          <Text variant="titleSmall" style={{ lineHeight: 18 }}>
-                            ₹{payment.grandTotal.toFixed(2)}
-                          </Text>
-                        </View>
-                      </View>
-                    </View>
-
-                    {payment.due > 0 && (
-                      <View
-                        style={{
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 8,
-                          justifyContent: 'flex-start',
-                          paddingBottom: 4,
-                          marginLeft: 4,
-                        }}
-                      >
-                        <Icon
-                          source="clock-outline"
-                          size={16}
-                          color={
-                            payment.due > 0
-                              ? theme.colors.error
-                              : theme.colors.onSurfaceVariant
-                          }
-                        />
+                      <Text variant="labelMedium">
+                        {invoiceCalculations.totalQuantity} qty ·{' '}
+                        {invoiceCalculations.itemCount} items
+                      </Text>
+                      <View style={{ alignItems: 'flex-end' }}>
                         <Text
                           variant="labelSmall"
                           style={{ opacity: 0.7, lineHeight: 12 }}
                         >
-                          Due -
+                          Net Total
                         </Text>
-                        <Text
-                          variant="titleSmall"
-                          style={{
-                            color:
-                              payment.due > 0
-                                ? theme.colors.error
-                                : theme.colors.onSurface,
-                            lineHeight: 18,
-                          }}
-                        >
-                          ₹{payment.due.toFixed(2)}
+                        <Text variant="titleMedium">
+                          ₹{payment.grandTotal.toFixed(2)}
                         </Text>
                       </View>
-                    )}
+                    </View>
 
-                    <View style={styles.buttonContainer}>
+                    <View style={{ flexDirection: 'row', gap: 10 }}>
                       <Button
                         mode="outlined"
-                        onPress={handleCancel}
-                        style={styles.cancelButton}
+                        style={{ flex: 1, borderRadius: 16 }}
                         disabled={isSubmitting}
+                        onPress={() => setShowReviewModal(false)}
                       >
-                        Cancel
+                        Edit
                       </Button>
-
                       <Button
-                        icon={'check'}
                         mode="contained"
-                        onPress={handleSubmit}
-                        style={styles.createButton}
+                        icon="check"
+                        style={{ flex: 1.5, borderRadius: 16 }}
                         loading={isSubmitting}
                         disabled={isSubmitting}
-                        labelStyle={[
-                          {
-                            color:
-                              isSubmitting || !selectedCustomer
-                                ? theme.colors.onBackground
-                                : theme.colors.onPrimary,
-                          },
-                        ]}
+                        onPress={() => {
+                          setShowReviewModal(false);
+                          handleSubmit();
+                        }}
                       >
-                        {isEditMode ? 'Update Purchase' : 'Create Purchase'}
+                        {isEditMode ? 'Confirm Update' : 'Create Purchase'}
                       </Button>
                     </View>
-                  </Surface>
-                </View>
-              ) : (
-                /* ── Empty state: no items added yet ── */
-                <View style={styles.emptyContainer}>
-                  <Text variant="bodyMedium" style={styles.emptySubtitle}>
-                    Start by adding items to your purchase invoice
-                  </Text>
+                  </View>
+                </SafeAreaView>
+              </Modal>
 
-                  <Button
-                    mode="contained"
-                    onPress={handleAddItems}
-                    style={styles.addItemsButton}
-                    icon="plus-circle"
-                  >
-                    Add Items
-                  </Button>
-                </View>
-              )}
-            </View>
-          )}
+              {/* ── ITEM PICKER + PAYMENT PANEL ── */}
+</>);
+            return (
+              <BillDraftEditor previewOpen={showReviewModal}
+                pickerState={[pickingItems, setPickingItems]}
+                computedItems={invoiceCalculations.computedItems}
+                loading={!invoiceLoaded}
+                party={party} picker={picker} payment={paymentPanel}
+                items={cartItems} setItems={setCartItems}
+                onEdit={handleEditItem} onChange={handleCartChanged}
+                purchase extra={extra} paymentAction={paymentAction} footer={footer}
+                lineDetails={(item, index, {onDetailsLayout}) => {
+                  if (isService(item)) return null;
+
+                  const line = invoiceCalculations.computedItems[index];
+                  return (
+                    <View onLayout={onDetailsLayout} style={{gap:4}}>
+                      <LineSummary item={item} line={line} />
+
+                      {(isBatchTrackingEnabled || storedata?.settings?.batchNumberTracking) && (
+                        <BatchLink item={item} onEdit={handleEditItem} />
+                      )}
+                    </View>
+                  );
+                }}
+              />
+            );
+
+          }}
         </Formik>
 
         <CustomAlert
@@ -2213,6 +2624,15 @@ export default function Purchase() {
         />
       </SafeAreaView>
 
+      <PurchaseCartItemBottomSheet
+        ref={itemSheetRef}
+        purchase
+        openBatch={openBatch}
+        isEditMode={isEditMode}
+        item={selectedCartItem}
+        onUpdate={onItemSheetUpdate}
+      />
+
       <DiscountBottomSheet
         ref={discountSheetRef}
         discount={discount}
@@ -2220,33 +2640,13 @@ export default function Purchase() {
         currentTotal={invoiceCalculations.grandTotalRaw || 0}
       />
 
-      <VendorDetailBottomSheet
-        ref={customerSheetRef}
-        customerData={customerData}
-        onSave={async data => {
-          await handleCustomerSave(data);
-          if (customerSheetRef.current) {
-            if (typeof customerSheetRef.current.close === 'function') {
-              customerSheetRef.current.close();
-            } else if (typeof customerSheetRef.current.dismiss === 'function') {
-              customerSheetRef.current.dismiss();
-            }
-          }
-        }}
-      />
-      <PaymentMethodBottomSheet
-        ref={paymentSheetRef}
-        paymentMethod={paymentMethod}
-        setPaymentMethod={setPaymentMethod}
-        paymentNote={paymentNote}
-        setPaymentNote={setPaymentNote}
-        onDone={() => paymentSheetRef.current?.close?.()}
-      />
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
+  paymentActionLabel: {fontSize: 12, marginHorizontal: 9, marginVertical: 7},
+  draftRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8},
   container: {
     flex: 1,
   },
@@ -2256,25 +2656,13 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   inputRow: {
-    paddingHorizontal: 16,
+    gap: 3,
   },
   input: {
-    marginTop: 4,
-    height: 42,
+    height: 36,
+    fontSize: 14,
   },
-  dropdown: {
-    position: 'absolute',
-    zIndex: 1000,
-    elevation: 10,
-    borderRadius: 12,
-    backgroundColor: '#fff',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    maxHeight: Math.min(screenHeight * 0.35, 300),
-  },
-  dropdownSurface: { borderRadius: 12, overflow: 'hidden' },
+  dropdownSurface: {marginTop: 6, borderRadius: 12, overflow: 'hidden'},
   dropdownItemMain: {
     paddingVertical: 10,
     paddingHorizontal: 14,
@@ -2318,23 +2706,20 @@ const styles = StyleSheet.create({
     borderBottomColor: '#eee',
   },
   dropdownList: {
-    maxHeight: Math.min(screenHeight * 0.35, 260),
+    maxHeight: Math.min(screenHeight * 0.24, 184),
   },
   errorText: {
     fontSize: 12,
     textAlign: 'left',
   },
 
-  // ✅ FIX: previewWrapper is the flex:1 column container that holds
-  //         previewContainer + bottomSurface in normal document flow.
-  //         This is what was missing in create mode — causing overlap.
   previewWrapper: {
     flex: 1,
     flexDirection: 'column',
   },
 
   previewContainer: {
-    flex: 1, // ✅ takes ALL remaining space above the bottom Surface
+    flex: 1,
     margin: 8,
     elevation: 2,
     borderRadius: 8,
@@ -2345,19 +2730,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'white',
   },
 
-  // ✅ FIX: bottomSurface is in normal flow — NOT position:absolute.
-  //         It naturally sits below the flex:1 previewContainer.
-  bottomSurface: {
-    paddingHorizontal: 12,
-    paddingBottom: 12,
-    paddingTop: 8,
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.15,
-    shadowRadius: 6,
-  },
+
 
   footer: {
     borderTopLeftRadius: 16,
@@ -2365,13 +2738,15 @@ const styles = StyleSheet.create({
   },
   buttonContainer: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 10,
   },
   cancelButton: {
     flex: 1,
+    borderRadius: 16,
   },
   createButton: {
-    flex: 2,
+    flex: 1.5,
+    borderRadius: 16,
   },
   emptyContainer: {
     justifyContent: 'center',

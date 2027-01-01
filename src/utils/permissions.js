@@ -168,48 +168,25 @@ export const ensureStoragePermission = async () => {
 /* -------------------------------------------------------------------------- */
 /*                             NOTIFICATION ACCESS                            */
 /* -------------------------------------------------------------------------- */
-export const ensureNotificationPermission = async () => {
-  if (Platform.OS === "ios") {
-    return ensurePermission(
-      PERMISSIONS.IOS.NOTIFICATIONS,
-      "Notification permission required",
-      "Please enable notifications in Settings to receive updates."
-    );
+let notificationRequest;
+export const ensureNotificationPermission = () => {
+  if (!notificationRequest) {
+    notificationRequest = requestNotificationAccess().finally(() => {
+      notificationRequest = null;
+    });
   }
+  return notificationRequest;
+};
 
-  const api = Platform.Version;
-
-  if (api >= 33) {
+async function requestNotificationAccess() {
+  if (Platform.OS === "ios" || Number(Platform.Version) >= 33) {
     try {
-      const status = await check(PERMISSIONS.ANDROID.POST_NOTIFICATIONS);
-
-      if (status === RESULTS.DENIED) {
-        const next = await request(PERMISSIONS.ANDROID.POST_NOTIFICATIONS);
-        if (isGranted(next)) {
-          OneSignal.User.pushSubscription.optIn();
-          return true;
-        }
-        await handleBlocked(
-          "Notification permission required",
-          "Please enable notifications in Settings to receive updates."
-        );
-        OneSignal.User.pushSubscription.optOut();
-        return false;
-      }
-
-      if (isGranted(status)) {
-        OneSignal.User.pushSubscription.optIn();
-        return true;
-      }
-
-      await handleBlocked(
-        "Notification permission required",
-        "Please enable notifications in Settings to receive updates."
-      );
-      OneSignal.User.pushSubscription.optOut();
-      return false;
-    } catch (err) {
-      console.error("Notification permission error:", err);
+      const granted = await OneSignal.Notifications.getPermissionAsync()
+        || await OneSignal.Notifications.requestPermission(true);
+      if (granted) OneSignal.User.pushSubscription.optIn();
+      return granted;
+    } catch (error) {
+      console.warn("Notification permission check failed", error);
       return false;
     }
   }
@@ -244,7 +221,7 @@ export const ensureNotificationPermission = async () => {
       { cancelable: false }
     );
   });
-};
+}
 
 /* -------------------------------------------------------------------------- */
 /*                             BLUETOOTH ACCESS                               */

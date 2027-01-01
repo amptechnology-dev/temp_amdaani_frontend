@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import { getPlanDisplayType } from '../../utils/planDisplayType';
 import React, { useState, useEffect } from 'react';
 import { View, ScrollView, StyleSheet } from 'react-native';
@@ -92,7 +93,7 @@ const PlanCard = ({
 
       <Card.Content style={styles.cardContent}>
         {/* Plan Header */}
-        <View style={styles.planHeader}>
+        <TourTarget hint="Identify the plan before comparing prices." style={styles.planHeader}>
           <View style={styles.planTitleContainer}>
             <Text
               variant="headlineSmall"
@@ -131,7 +132,7 @@ const PlanCard = ({
               {plan.description}
             </Text>
           )}
-        </View>
+        </TourTarget>
 
         {/* Pricing Section */}
         <Surface
@@ -145,7 +146,7 @@ const PlanCard = ({
           ]}
           elevation={0}
         >
-          <View style={styles.priceRow}>
+          <TourTarget hint="Check the price and billing period." style={styles.priceRow}>
             <View style={styles.priceMain}>
               <View>
                 <Text
@@ -189,7 +190,7 @@ const PlanCard = ({
                   : 'Expiring soon'}
               </Text>
             ) : /* Fallback: preserve previous per-month display if needed (kept commented) */ null}
-          </View>
+          </TourTarget>
         </Surface>
 
         {/* Usage Limits */}
@@ -287,7 +288,7 @@ const PlanCard = ({
         {isExpanded &&
           plan.featuresDetails &&
           plan.featuresDetails.length > 0 && (
-            <View style={styles.featuresContainer}>
+            <TourTarget hint="Compare the features included in this plan." style={styles.featuresContainer}>
               <Divider
                 style={[
                   styles.featuresDivider,
@@ -365,7 +366,7 @@ const PlanCard = ({
 
               {/* Action Button: always show for Free plan (Continue if free active), otherwise show for non-current paid plans */}
               {(plan.name === 'Free' || !isCurrentPlan) && (
-                <View style={styles.actionContainer}>
+                <TourTarget hint="Choose the plan after reviewing its terms." style={styles.actionContainer}>
                   {plan.name === 'Free'
                     ? !isCurrentPlan && (
                         <Button
@@ -403,9 +404,9 @@ const PlanCard = ({
                           {isExpiredLastPlan ? 'Renew' : `Get ${plan.name}`}
                         </Button>
                       )}
-                </View>
+                </TourTarget>
               )}
-            </View>
+            </TourTarget>
           )}
 
         {/* Collapsed State - Show expand hint */}
@@ -436,7 +437,7 @@ const TopUpCard = ({ plan, onGetPlan, theme }) => {
       ]}
     >
       <Card.Content style={styles.topupCardContent}>
-        <View style={styles.topupRow}>
+        <TourTarget hint="Review optional top-ups here." style={styles.topupRow}>
           {/* Left Section - Plan Info */}
           <View style={styles.topupLeft}>
             <View style={styles.topupHeader}>
@@ -508,7 +509,7 @@ const TopUpCard = ({ plan, onGetPlan, theme }) => {
               Add
             </Button>
           </View>
-        </View>
+        </TourTarget>
       </Card.Content>
     </Card>
   );

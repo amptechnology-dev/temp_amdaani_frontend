@@ -129,18 +129,23 @@ ${
   const isUnpaid = payment.status?.toLowerCase() === 'unpaid';
 
   return /*html*/ `
+  <!DOCTYPE html>
   <html>
     <head>
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1" />
       <style>
+        html {
+          min-height: 100%;
+          overflow: auto;
+        }
         body {
-          font-family: monospace, Arial, sans-serif;
+          font-family: Verdana, Tahoma, Arial, sans-serif;
           font-size: 12px;
           width: 280px;
           margin: 0 auto;
           color: #000;
-          overflow-x: hidden;
+          min-height: 100%;
         }
         #container {
           width: 280px;
@@ -289,7 +294,11 @@ ${
         .payment-status.paid { background-color: #43a047; }
         .payment-status.partial { background-color: #fb8c00; }
         .payment-status.unpaid { background-color: #e53935; }
-      </style>
+      * { font-weight: 400 !important; }
+        body { font-variant-numeric: tabular-nums lining-nums; line-height: 1.35; }
+        td { font-size: 12px; }
+        td, th, span { color: #000 !important; }
+        .payment-status { color:#000; background:#fff !important; border:1px solid #000; }</style>
     </head>
     <body>
       <div id="container" class="${

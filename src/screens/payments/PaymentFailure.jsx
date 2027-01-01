@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, { useEffect, useRef } from 'react';
 import {
   View,
@@ -142,7 +143,7 @@ const PaymentFailure = () => {
                 },
               ]}
             >
-              <View style={styles.iconContainer}>
+              <TourTarget hint="This attempt failed. Review the details before trying again." style={styles.iconContainer}>
                 <View style={styles.iconCircle}>
                   {/* If you have a failure Lottie animation */}
                   {/* <LottieView
@@ -155,7 +156,7 @@ const PaymentFailure = () => {
                   {/* Fallback to Icon */}
                   <Icon name="close-circle-outline" size={100} color="#fff" />
                 </View>
-              </View>
+              </TourTarget>
 
               <Text style={styles.failureTitle}>Payment Failed</Text>
               <Text style={styles.failureSubtitle}>
@@ -173,10 +174,10 @@ const PaymentFailure = () => {
                 },
               ]}
             >
-              <View style={styles.errorBanner}>
+              <TourTarget hint="Read the failure message for the next step." style={styles.errorBanner}>
                 <Icon name="alert-circle" size={24} color="#D32F2F" />
                 <Text style={styles.errorText}>{getErrorMessage()}</Text>
-              </View>
+              </TourTarget>
             </Animated.View>
 
             {/* Transaction Details Card */}
@@ -249,10 +250,10 @@ const PaymentFailure = () => {
 
               {/* Help Section */}
               <Surface style={[styles.surface, styles.helpSection]} elevation={1}>
-                <View style={styles.helpHeader}>
+                <TourTarget hint="Contact support if you need help with the transaction." style={styles.helpHeader}>
                   <Icon name="help-circle" size={22} color="#1976D2" />
                   <Text style={styles.helpTitle}>Need Help?</Text>
-                </View>
+                </TourTarget>
                 <Text style={styles.helpText}>
                   • Check your internet connection{'\n'}
                   • Verify your payment details{'\n'}

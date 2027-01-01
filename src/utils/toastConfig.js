@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, Pressable } from 'react-native';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 
 const CustomToast = ({ type, text1, text2 }) => {
@@ -8,6 +8,11 @@ const CustomToast = ({ type, text1, text2 }) => {
   let backgroundColor;
 
   switch (type) {
+    case 'notification':
+      iconName = 'notifications';
+      iconColor = '#1a73e8';
+      backgroundColor = '#eff6ff';
+      break;
     case 'success':
       iconName = 'check-circle';
       iconColor = '#22c55e'; // Tailwind green-500
@@ -86,6 +91,12 @@ const CustomToast = ({ type, text1, text2 }) => {
 };
 
 export const toastConfig = {
+  notification: props => (
+    <Pressable accessibilityRole="button" accessibilityHint="Open notifications"
+      onPress={props.onPress} style={{width:'100%', alignItems:'center'}}>
+      <CustomToast {...props} type="notification" />
+    </Pressable>
+  ),
   success: props => <CustomToast {...props} type="success" />,
   error: props => <CustomToast {...props} type="error" />,
   warning: props => <CustomToast {...props} type="warning" />,

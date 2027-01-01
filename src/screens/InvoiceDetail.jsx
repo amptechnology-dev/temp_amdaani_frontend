@@ -1,6 +1,13 @@
+import {invoiceEditBlock} from '../utils/invoiceEditGuard';
+import { deliveryAddressOf } from '../utils/customerDelivery';
+import { useInvoiceDocument } from '../hooks/useInvoiceDocument';
+import { TourTarget } from '../components/TourTarget';
+import InvoiceActionsMenu from '../components/InvoiceActionsMenu';
+import GraphLoader from '../components/GraphLoader';
 import React, {
   useState,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useRef,
   useMemo,
@@ -10,13 +17,10 @@ import {
   StyleSheet,
   Platform,
   Linking,
-  Dimensions,
-  TouchableOpacity,
 } from 'react-native';
 import {
   Button,
-  FAB,
-  Icon,
+  Menu,
   IconButton,
   Surface,
   Text,
@@ -28,10 +32,15 @@ import {
   useRoute,
   useFocusEffect,
 } from '@react-navigation/native';
-import RNPrint from 'react-native-print';
+import { printInvoicePaper } from '../utils/printInvoicePaper';
 import RNHTMLtoPDF from 'react-native-html-to-pdf';
 import Share from 'react-native-share';
 import { generateInvoiceHTML } from '../utils/invoiceTemplate';
+import {
+  invoicePreviewZoomScript,
+  zoomInvoicePreview,
+} from '../utils/invoicePreviewZoom';
+import { fitInvoicePreview } from '../utils/fitInvoicePreview';
 import { generateThermalInvoiceHTML } from '../utils/generateThermalInvoiceHTML';
 import { generateA5InvoiceHTML } from '../utils/generateA5InvoiceHTML';
 import { Printer } from '../native/Printer';
@@ -39,10 +48,7 @@ import { printThermalInvoice } from '../utils/printThermal';
 import { printThermalKOT } from '../utils/Printthermalkot';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Navbar from '../components/Navbar';
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import api from '../utils/api';
 import { useAuth, permissions } from '../context/AuthContext';
 import Toast from 'react-native-toast-message';
@@ -50,8 +56,23 @@ import Sound from 'react-native-sound';
 import CustomAlert from '../components/CustomAlert';
 
 // ── A5 PDF dimensions (landscape) ──
-const A5_PDF_WIDTH = 595;
-const A5_PDF_HEIGHT = 420;
+const A5_PDF_WIDTH = (210 * 72) / 25.4;
+const A5_PDF_HEIGHT = (148 * 72) / 25.4;
+
+function PrintSavedSale({onPrint, navigation, finish, started}) {
+  useEffect(() => {
+    if (started.current || !navigation.isFocused()) return;
+    started.current = true;
+    navigation.setParams({autoPrintMode: undefined});
+    onPrint().then(success => {
+      if (success && navigation.isFocused() && navigation.canGoBack()) navigation.goBack();
+      else finish(false);
+    });
+  }, [navigation, onPrint, finish, started]);
+  return <View style={{flex:1,justifyContent:'center',alignItems:'center'}}>
+    <Text>Invoice saved. Preparing print…</Text>
+  </View>;
+}
 
 export default function InvoiceDetail() {
   const navigation = useNavigation();
@@ -66,25 +87,55 @@ export default function InvoiceDetail() {
   } = useAuth();
   const prvstoredata = authState?.user?.store;
 
-  const { invoice: passedInvoice, invoiceId } = route.params || {};
+  const { invoice, setInvoice, loading, verifying, fetchInvoice, targetInvoiceId } =
+    useInvoiceDocument(route.params || {});
   const [reloadKey, setReloadKey] = useState(0);
-  const [invoice, setInvoice] = useState(passedInvoice || null);
-  const [loading, setLoading] = useState(!passedInvoice);
+  const printStarted = useRef(false);
+  const [autoPrinting, setAutoPrinting] = useState(Boolean(route.params?.autoPrintMode));
   const [printing, setPrinting] = useState(false);
   const [printingKOT, setPrintingKOT] = useState(false);
   // ✅ FIX: default to 'a4' instead of null. If printMode stays null (e.g.
   // AsyncStorage resolves late or a focus-effect cleanup races it), the HTML
   // generation effect used to bail out forever, leaving an infinite spinner.
-  const [printMode, setPrintMode] = useState('a4');
+  const [printMode, setPrintMode] = useState(
+    route.params?.autoPrintMode || prvstoredata?.settings?.printMode || 'a4',
+  );
   const [cancelAlertVisible, setCancelAlertVisible] = useState(false);
-
-  // single source of truth for "which invoice should be showing"
-  const targetInvoiceId = invoiceId || passedInvoice?._id;
+  const [actionsMenuVisible, setActionsMenuVisible] = useState(false);
+  const [menuTop, setMenuTop] = useState(0);
+  const dismissActions = useCallback(() => setActionsMenuVisible(false), []);
 
   // ── HTML generation state — explicit instead of a silent useMemo ─────────
   const [html, setHtml] = useState('');
+  const [previewWidth, setPreviewWidth] = useState(0);
+  const previewHtml = useMemo(
+    () => fitInvoicePreview(html, previewWidth),
+    [html, previewWidth],
+  );
+  const webViewSource = useMemo(() => ({ html: previewHtml }), [previewHtml]);
   const [htmlGenError, setHtmlGenError] = useState(null);
 
+  const [checkingEdit, setCheckingEdit] = useState(false);
+  const [editAlert, setEditAlert] = useState(null);
+  const openEditor = async () => {
+    if (checkingEdit) return;
+    setCheckingEdit(true);
+    try {
+      const message = await invoiceEditBlock(api, invoice);
+      if (!navigation.isFocused()) return;
+      if (message) {
+        setEditAlert({title: 'Edit not allowed', message});
+        return;
+      }
+      navigation.replace('NewSale', {
+        mode: 'edit', invoiceIsComplete: true, invoiceData: invoice,
+      });
+    } catch {
+      setEditAlert({title: 'Could not verify due payments', message: 'Please try again.'});
+    } finally {
+      setCheckingEdit(false);
+    }
+  };
   const showEditButton =
     invoice?.status === 'active' &&
     hasPermission(permissions.CAN_EDIT_INVOICES);
@@ -101,36 +152,10 @@ export default function InvoiceDetail() {
   const kotCentered = showKOTButton && lastButtonIsAlone;
 
   const webViewRef = useRef(null);
-  const [zoomLevel, setZoomLevel] = useState(1);
-
-  // ✅ FIX: tracks the most recently REQUESTED invoice id. If a slower
-  // response for a PREVIOUS invoice arrives after the user has already
-  // navigated elsewhere, it gets dropped instead of clobbering state for
-  // the invoice currently on screen. This is what fixes the "some invoices
-  // load fine, some get stuck" symptom — it was a request race, not a
-  // printMode issue alone.
-  const requestedIdRef = useRef(null);
 
   const planName = subscription?.planName || subscription?.plan?.name || '';
   const isFreePlan =
     planName?.toLowerCase() === 'free' && subscription?.status === 'active';
-
-  const insets = useSafeAreaInsets();
-  const { height } = Dimensions.get('window');
-
-  const baseBottom = height < 700 ? 50 : 70;
-  const bottomSafe = insets.bottom + 10;
-  const fabSpacing = 50;
-  const isWhatsAppVisible = !!invoice?.customerMobile;
-
-  const whatsappFabBottom = baseBottom + bottomSafe;
-  const downloadFabBottom = isWhatsAppVisible
-    ? whatsappFabBottom + fabSpacing
-    : whatsappFabBottom;
-  const shareFabBottom = isWhatsAppVisible
-    ? downloadFabBottom + fabSpacing
-    : whatsappFabBottom + fabSpacing;
-  const cancelFabBottom = shareFabBottom + fabSpacing;
 
   // ✅ FIX (Rules of Hooks): this hook was previously declared further down,
   // AFTER several conditional `if (...) return` statements (loading /
@@ -152,11 +177,15 @@ export default function InvoiceDetail() {
   // (e.g. returning from PrintPreference after switching A4 → A5 → Thermal)
   useFocusEffect(
     useCallback(() => {
+      if (autoPrinting) return;
       let isActive = true;
       (async () => {
         try {
           const savedMode = await AsyncStorage.getItem('printMode');
-          if (isActive && savedMode) setPrintMode(savedMode);
+          if (isActive)
+            setPrintMode(
+              savedMode || prvstoredata?.settings?.printMode || 'a4',
+            );
         } catch (e) {
           console.error('Load print mode error:', e);
         }
@@ -164,71 +193,8 @@ export default function InvoiceDetail() {
       return () => {
         isActive = false;
       };
-    }, []),
+    }, [prvstoredata?.settings?.printMode, autoPrinting]),
   );
-
-  // ── Fetch invoice — always keyed off invoiceId, race-safe against stale
-  // responses via requestedIdRef ───────────────────────────────────────────
-  const fetchInvoice = useCallback(
-    async idOverride => {
-      const idToFetch = idOverride || targetInvoiceId || invoice?._id;
-      if (!idToFetch) return;
-
-      requestedIdRef.current = idToFetch; // mark this as the latest request
-
-      try {
-        setLoading(true);
-        const res = await api.get(`/invoice/id/${idToFetch}`);
-
-        // 🛑 Drop this result if the user has since moved to a different
-        // invoice — prevents a slow/late response from overwriting the
-        // invoice that's actually on screen now.
-        if (requestedIdRef.current !== idToFetch) return;
-
-        if (res?.success && res?.data) {
-          setInvoice(res.data);
-        } else {
-          console.warn('Invoice not found or API response invalid');
-        }
-      } catch (err) {
-        console.error(
-          'Fetch invoice error:',
-          err.response?.data || err.message,
-        );
-      } finally {
-        if (requestedIdRef.current === idToFetch) setLoading(false);
-      }
-    },
-    [targetInvoiceId],
-  );
-
-  // ── SINGLE effect that reacts to a target-id change ──────────────────────
-  // Handles both the "already have full object from params" fast path and
-  // the "need to fetch by id" slow path. There used to be a SECOND effect
-  // here watching `invoiceId` that also called fetchInvoice — that duplicate
-  // was firing an extra overlapping request on every navigation and racing
-  // against this one, which is what caused some invoices to get stuck. It
-  // has been removed; this is now the only place fetchInvoice is triggered
-  // on navigation.
-  useEffect(() => {
-    if (!targetInvoiceId) return;
-    if (invoice?._id === targetInvoiceId) return; // already showing the right one
-
-    setHtml('');
-    setHtmlGenError(null);
-    setZoomLevel(1);
-
-    if (passedInvoice && passedInvoice._id === targetInvoiceId) {
-      // we already have the full object from params — no need to refetch
-      requestedIdRef.current = targetInvoiceId;
-      setInvoice(passedInvoice);
-      setLoading(false);
-    } else {
-      setInvoice(null);
-      setLoading(true);
-      fetchInvoice(targetInvoiceId);
-    }
-  }, [targetInvoiceId, passedInvoice]);
 
   // ── Permission check ────────────────────────────────────────────────────────
   useEffect(() => {
@@ -259,7 +225,7 @@ export default function InvoiceDetail() {
         email: invoice.email ?? prvstoredata?.email,
         address: invoice.address ?? prvstoredata?.address,
         bankDetails: invoice.bankDetails ?? prvstoredata?.bankDetails,
-        settings: invoice.settings ?? prvstoredata?.settings,
+        settings: { ...prvstoredata?.settings, ...invoice.settings },
         logoUrl: invoice.logoUrl ?? prvstoredata?.logoUrl,
         signatureUrl: invoice.signatureUrl ?? prvstoredata?.signatureUrl,
         isActive: invoice.isActive ?? prvstoredata?.isActive,
@@ -270,7 +236,7 @@ export default function InvoiceDetail() {
 
   // ── All computed invoice values in one memo ─────────────────────────────────
   const invoiceComputed = useMemo(() => {
-    if (!invoice || !invoice.items) {
+    if (!invoice || !Array.isArray(invoice.items)) {
       return null;
     }
 
@@ -331,8 +297,10 @@ export default function InvoiceDetail() {
       enrichedItems.forEach(item => {
         const gstRate = Number(item.gstRate || 0);
         const gstAmount = item.gstAmount;
-        const cgstAmount = gstAmount / 2;
-        const sgstAmount = gstAmount / 2;
+        const cgstAmount =
+          invoice.isIgst || invoice.isCgst === false ? 0 : gstAmount / 2;
+        const sgstAmount =
+          invoice.isIgst || invoice.isSgst === false ? 0 : gstAmount / 2;
 
         if (!gstBreakdown[gstRate]) {
           gstBreakdown[gstRate] = {
@@ -347,7 +315,7 @@ export default function InvoiceDetail() {
         gstBreakdown[gstRate].taxableAmount += item.taxableValue;
         gstBreakdown[gstRate].cgstAmount += cgstAmount;
         gstBreakdown[gstRate].sgstAmount += sgstAmount;
-        gstBreakdown[gstRate].igstAmount += 0;
+        gstBreakdown[gstRate].igstAmount += invoice.isIgst ? gstAmount : 0;
         gstBreakdown[gstRate].totalGst += gstAmount;
       });
     }
@@ -379,7 +347,7 @@ export default function InvoiceDetail() {
   // ✅ FIX: no longer gated on `!printMode` — printMode now always has a
   // real value ('a4' default or the loaded saved value), so this effect
   // can never get permanently stuck waiting on it.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!invoice || !invoiceComputed) {
       setHtml('');
       return;
@@ -406,6 +374,7 @@ export default function InvoiceDetail() {
         customerName: invoice.customerName,
         contactNumber: invoice.customerMobile,
         customerAddress: invoice.customerAddress || '',
+        deliveryAddress: deliveryAddressOf(invoice),
         customerGstNumber: invoice.customerGstNumber || '',
       },
       cartItems: enrichedItems,
@@ -439,6 +408,7 @@ export default function InvoiceDetail() {
     const buildA4 = () =>
       generateInvoiceHTML({
         ...baseArgs,
+        pageFormat: 'a4',
         invoiceCalculations: {
           ...baseArgs.invoiceCalculations,
           totalQuantity: (invoice.items ?? []).reduce(
@@ -464,20 +434,12 @@ export default function InvoiceDetail() {
       Toast.show({
         type: 'error',
         text1: 'Could not render this print format',
-        text2: err.message || 'Falling back to A4 view.',
+        text2: err.message || 'Please retry this print format.',
       });
       setHtmlGenError(
         `${printMode.toUpperCase()} render failed: ${err.message}`,
       );
-      try {
-        setHtml(buildA4()); // fallback so the user always sees SOMETHING
-      } catch (fallbackErr) {
-        console.error('A4 fallback also failed:', fallbackErr);
-        setHtmlGenError(
-          prev => `${prev} | A4 fallback also failed: ${fallbackErr.message}`,
-        );
-        setHtml('');
-      }
+      setHtml('');
     }
   }, [
     invoice,
@@ -492,16 +454,20 @@ export default function InvoiceDetail() {
   // ── Helper: PDF convert options ─────────────────────────────────────────────
   const getPdfOptions = fileName => ({
     html,
-    fileName,
+    fileName: fileName.replace(/[^a-zA-Z0-9_.-]/g, '_'),
     base64: false,
+    width: Math.round((210 * 72) / 25.4),
+    height: Math.round((297 * 72) / 25.4),
+    padding: 0,
     ...(printMode === 'a5' && {
-      width: A5_PDF_WIDTH,
-      height: A5_PDF_HEIGHT,
+      width: Math.round(A5_PDF_WIDTH),
+      height: Math.round(A5_PDF_HEIGHT),
+      padding: 0,
     }),
   });
 
   // ── Loading state ───────────────────────────────────────────────────────────
-  if (loading) {
+  if (loading || (invoiceComputed && !html && !htmlGenError)) {
     return (
       <SafeAreaView
         style={[styles.container, { backgroundColor: theme.colors.background }]}
@@ -510,7 +476,7 @@ export default function InvoiceDetail() {
         <View
           style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
         >
-          <Button loading={true}>Loading Invoice...</Button>
+          <GraphLoader label="Loading invoice…" />
         </View>
       </SafeAreaView>
     );
@@ -583,7 +549,7 @@ export default function InvoiceDetail() {
               </Button>
             </>
           ) : (
-            <Button loading={true}>Preparing invoice...</Button>
+            <GraphLoader label="Preparing invoice…" />
           )}
         </View>
       </SafeAreaView>
@@ -609,7 +575,7 @@ export default function InvoiceDetail() {
         setInvoice(res.data);
         Toast.show({ type: 'success', text1: res.message });
       } else {
-        Toast.show({ type: 'error', text1: 'Failed to cancel invoice' });
+        Toast.show({ type: 'error', text1: 'Failed to discard invoice' });
       }
     } catch (error) {
       Toast.show({
@@ -649,6 +615,7 @@ export default function InvoiceDetail() {
           effectiveStoredata,
         );
         Toast.show({ type: 'success', text1: 'Print successful' });
+        return true;
       } catch (err) {
         console.error('Thermal print error:', err);
         Toast.show({
@@ -665,9 +632,17 @@ export default function InvoiceDetail() {
       }
     } else {
       try {
-        await RNPrint.print({ html });
+        setPrinting(true);
+        await printInvoicePaper(getPdfOptions('invoice-' + invoice.invoiceNumber), printMode);
+        return true;
       } catch (err) {
-        Toast.show({ type: 'error', text1: 'A4 Print error' });
+        Toast.show({
+          type: 'error',
+          text1: `${printMode.toUpperCase()} Print error`,
+          text2: err.message,
+        });
+      } finally {
+        setPrinting(false);
       }
     }
   };
@@ -801,27 +776,15 @@ export default function InvoiceDetail() {
     }
   };
 
-  const smoothZoom = newZoom => {
-    webViewRef.current?.injectJavaScript(`
-      (function() {
-        document.body.style.transformOrigin = '0 0';
-        document.body.style.transition = 'transform 0.3s ease-out';
-        document.body.style.transform = 'scale(${newZoom})';
-      })();
-      true;
-    `);
-  };
+  if (autoPrinting) {
+    return <PrintSavedSale navigation={navigation} onPrint={handlePrint} finish={setAutoPrinting} started={printStarted} />;
+  }
 
-  const handleZoomIn = () => {
-    const newZoom = Math.min(zoomLevel + 0.2, 3);
-    setZoomLevel(newZoom);
-    smoothZoom(newZoom);
-  };
-
-  const handleZoomOut = () => {
-    const newZoom = Math.max(zoomLevel - 0.2, 1);
-    setZoomLevel(newZoom);
-    smoothZoom(newZoom);
+  const handleZoomIn = () => zoomInvoicePreview(webViewRef, 1);
+  const handleZoomOut = () => zoomInvoicePreview(webViewRef, -1);
+  const runInvoiceAction = action => {
+    dismissActions();
+    action();
   };
 
   return (
@@ -830,42 +793,87 @@ export default function InvoiceDetail() {
     >
       <Navbar
         title="Invoice Detail"
-        rightComponent={
-          (invoice?.transactions?.length > 0 && (
+        rightComponent={verifying ? null : (
+          <TourTarget hint="Use the invoice actions to access available payment and document tools." style={styles.headerActions}>
+
             <IconButton
-              icon="receipt-text-check-outline"
-              size={24}
-              onPress={() =>
-                navigation.navigate('InvoiceTransactions', {
-                  invoice,
-                  onInvoiceUpdated: fetchInvoice,
-                })
-              }
+              icon="download"
+              accessibilityLabel="Download invoice"
+              size={22}
+              style={styles.headerIcon}
+              onPress={handleDownload}
             />
-          )) ||
-          null
-        }
+            {invoice?.status === 'active' &&
+              hasPermission(permissions.CAN_CANCEL_INVOICES) && (
+                <IconButton
+                  icon="cancel"
+                  accessibilityLabel="Discard invoice"
+                  size={22}
+                  iconColor={theme.colors.error}
+                  style={styles.headerIcon}
+                  onPress={() => setCancelAlertVisible(true)}
+                />
+              )}
+            {!!invoice?.customerMobile && (
+              <IconButton
+                icon="whatsapp"
+                accessibilityLabel="Share on WhatsApp"
+                size={22}
+                iconColor="#25D366" // WhatsApp green
+                style={styles.headerIcon}
+                onPress={handleWhatsAppShare}
+              />
+            )}
+            <IconButton
+              icon="dots-vertical"
+              accessibilityLabel="Invoice actions"
+              accessibilityState={{ expanded: actionsMenuVisible }}
+              size={24}
+              onPress={() => setActionsMenuVisible(true)}
+            />
+          </TourTarget>
+        )}
       />
 
-      <View
+      <TourTarget hint="Check the invoice preview before printing or sharing it."
         style={[
           styles.previewContainer,
           { backgroundColor: theme.colors.surface },
         ]}
+        onLayout={({ nativeEvent }) => {
+          setPreviewWidth(nativeEvent.layout.width);
+          setMenuTop(nativeEvent.layout.y);
+        }}
       >
-        <WebView
+        {previewWidth > 0 && <WebView
           // ✅ reloadKey included — this is what actually recovers the view
           // when Android kills the render process (onContentProcessDidTerminate).
           key={`${invoice._id}-${printMode}-${reloadKey}`}
           ref={webViewRef}
-          source={{ html }}
+          source={webViewSource}
+          injectedJavaScript={invoicePreviewZoomScript}
+          onLoadEnd={() =>
+            webViewRef.current?.injectJavaScript(
+              `${invoicePreviewZoomScript}\nwindow.invoicePreviewLayout && window.invoicePreviewLayout(); true;`,
+            )
+          }
+          setBuiltInZoomControls={false}
+          setDisplayZoomControls={false}
           style={styles.webview}
-          scalesPageToFit={true}
-          startInLoadingState={true}
+          scrollEnabled
+          nestedScrollEnabled
+          showsVerticalScrollIndicator
+          showsHorizontalScrollIndicator
+          directionalLockEnabled={false}
+          scalesPageToFit={false}
+          overScrollMode="never"
+          bounces={false}
+          setSupportMultipleWindows={false}
           javaScriptEnabled={true}
           domStorageEnabled={true}
           mixedContentMode="compatibility"
           originWhitelist={['*']}
+          // A hardware layer can freeze the painted invoice while scrollY moves.
           androidLayerType="software"
           onError={e => {
             console.error('WebView onError:', JSON.stringify(e.nativeEvent));
@@ -884,179 +892,147 @@ export default function InvoiceDetail() {
             );
             forceWebViewReload(); // ✅ this was missing entirely before
           }}
-        />
+        />}
+      </TourTarget>
 
-        <View style={styles.zoomControls}>
-          <TouchableOpacity
-            onPress={handleZoomIn}
-            activeOpacity={0.8}
-            style={styles.zoomButton}
-          >
-            <Icon
-              source="magnify-plus-outline"
-              size={26}
-              color={theme.colors.primary}
-            />
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={handleZoomOut}
-            activeOpacity={0.8}
-            style={styles.zoomButton}
-          >
-            <Icon
-              source="magnify-minus-outline"
-              size={26}
-              color={theme.colors.primary}
-            />
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      <Surface
-        elevation={8}
-        style={[styles.footer, { backgroundColor: theme.colors.surface }]}
-      >
-        <Button
-          mode="outlined"
-          icon={'tune'}
-          onPress={() =>
-            navigation.push('PrintPreference', {
-              invoice,
-              onPrinterSelected: async payload => {
-                try {
-                  if (payload?.mode === 'a4') {
-                    setPrintMode('a4');
-                    await AsyncStorage.setItem('printMode', 'a4');
-                    await AsyncStorage.removeItem('selectedPrinter');
-                  } else if (payload?.mode === 'a5') {
-                    setPrintMode('a5');
-                    await AsyncStorage.setItem('printMode', 'a5');
-                    await AsyncStorage.removeItem('selectedPrinter');
-                  } else if (payload?.mode === 'thermal') {
-                    setPrintMode('thermal');
-                    await AsyncStorage.setItem('printMode', 'thermal');
-                    if (payload?.selectedPrinter) {
-                      await AsyncStorage.setItem(
-                        'selectedPrinter',
-                        JSON.stringify(payload.selectedPrinter),
-                      );
-                    }
-                  }
-                } catch (e) {
-                  console.error('Save print mode error:', e);
-                }
-              },
-            })
-          }
-          style={[styles.actionButton]}
+      {verifying ? (
+        <Text style={{ textAlign: 'center', padding: 12 }}>Updating invoice…</Text>
+      ) : (
+        <Surface
+          elevation={8}
+          style={[styles.footer, { backgroundColor: theme.colors.surface }]}
         >
-          Print Preference
-        </Button>
-
-        {showEditButton && (
           <Button
             mode="outlined"
-            icon={'pencil'}
+            icon={'tune'}
             onPress={() =>
-              navigation.replace('NewSale', {
-                mode: 'edit',
-                invoiceIsComplete: true,
-                invoiceData: invoice,
+              navigation.push('PrintPreference', {
+                invoice,
+                onPrinterSelected: async payload => {
+                  try {
+                    if (payload?.mode === 'a4') {
+                      setPrintMode('a4');
+                      await AsyncStorage.setItem('printMode', 'a4');
+                      await AsyncStorage.removeItem('selectedPrinter');
+                    } else if (payload?.mode === 'a5') {
+                      setPrintMode('a5');
+                      await AsyncStorage.setItem('printMode', 'a5');
+                      await AsyncStorage.removeItem('selectedPrinter');
+                    } else if (payload?.mode === 'thermal') {
+                      setPrintMode('thermal');
+                      await AsyncStorage.setItem('printMode', 'thermal');
+                      if (payload?.selectedPrinter) {
+                        await AsyncStorage.setItem(
+                          'selectedPrinter',
+                          JSON.stringify(payload.selectedPrinter),
+                        );
+                      }
+                    }
+                  } catch (e) {
+                    console.error('Save print mode error:', e);
+                  }
+                },
               })
             }
             style={[styles.actionButton]}
           >
-            Edit
+            Print Preference
           </Button>
-        )}
 
-        <Button
-          elevation={4}
-          mode="contained"
-          icon={'printer'}
-          loading={printing}
-          disabled={printing}
-          onPress={handlePrint}
-          style={[
-            styles.actionButton,
-            printCentered && styles.centeredActionButton,
-          ]}
-        >
-          {printing ? 'Printing...' : 'Print'}
-        </Button>
+          {showEditButton && (
+            <Button
+              mode="outlined"
+              icon={'pencil'}
+              onPress={openEditor}
+              loading={checkingEdit}
+              disabled={checkingEdit}
+              style={[styles.actionButton]}
+            >
+              Edit
+            </Button>
+          )}
 
-        {showKOTButton && (
           <Button
+            elevation={4}
             mode="contained"
             icon={'printer'}
-            loading={printingKOT}
-            disabled={printingKOT}
-            onPress={handlePrintKOT}
+            loading={printing}
+            disabled={printing}
+            onPress={handlePrint}
             style={[
               styles.actionButton,
-              kotCentered && styles.centeredActionButton,
+              printCentered && styles.centeredActionButton,
             ]}
           >
-            {printingKOT ? 'Printing...' : 'Print Order Copy'}
+            {printing ? 'Printing...' : 'Print'}
           </Button>
-        )}
-      </Surface>
 
-      {invoice?.status === 'active' &&
-        hasPermission(permissions.CAN_CANCEL_INVOICES) && (
-          <FAB
-            size="small"
-            icon="cancel"
-            style={[
-              styles.fab,
-              { bottom: cancelFabBottom, backgroundColor: 'red' },
-            ]}
-            onPress={() => setCancelAlertVisible(true)}
-            color="white"
-          />
-        )}
-
-      {invoice?.customerMobile && (
-        <FAB
-          size="small"
-          icon="whatsapp"
-          style={[
-            styles.fabWhatsApp,
-            { backgroundColor: '#25D366', bottom: whatsappFabBottom },
-          ]}
-          onPress={handleWhatsAppShare}
-          color="white"
-        />
+          {showKOTButton && (
+            <Button
+              mode="contained"
+              icon={'printer'}
+              loading={printingKOT}
+              disabled={printingKOT}
+              onPress={handlePrintKOT}
+              style={[
+                styles.actionButton,
+                kotCentered && styles.centeredActionButton,
+              ]}
+            >
+              {printingKOT ? 'Printing...' : 'Print Order Copy'}
+            </Button>
+          )}
+        </Surface>
       )}
 
-      <FAB
-        size="small"
-        icon="download"
-        style={[
-          styles.fab,
-          { backgroundColor: theme.colors.surface, bottom: downloadFabBottom },
-        ]}
-        onPress={handleDownload}
-        color={theme.colors.onSurface}
-      />
+      {actionsMenuVisible && (
+        <InvoiceActionsMenu top={menuTop} onDismiss={dismissActions}>
+          {invoice?.transactions?.length > 0 && (
+            <Menu.Item
+              leadingIcon="receipt-text-check-outline"
+              title="Payment history"
+              onPress={() =>
+                runInvoiceAction(() =>
+                  navigation.navigate('InvoiceTransactions', {
+                    invoice,
+                    onInvoiceUpdated: fetchInvoice,
+                  }),
+                )
+              }
+            />
+          )}
+          <Menu.Item
+            leadingIcon="share-variant"
+            title="Share"
+            onPress={() => runInvoiceAction(handleShare)}
+          />
+          <Menu.Item
+            leadingIcon="truck-delivery-outline"
+            title="Delivery Challan"
+            onPress={() => runInvoiceAction(() => navigation.navigate('InvoiceChallan', { invoiceId: targetInvoiceId }))}
+          />
 
-      <FAB
-        size="small"
-        variant="primary"
-        icon="share-variant"
-        style={[
-          styles.fab,
-          { backgroundColor: theme.colors.surface, bottom: shareFabBottom },
-        ]}
-        onPress={handleShare}
-        color={theme.colors.onSurface}
-      />
+          <Menu.Item
+            leadingIcon="magnify-plus-outline"
+            title="Zoom in"
+            onPress={() => runInvoiceAction(handleZoomIn)}
+          />
+          <Menu.Item
+            leadingIcon="magnify-minus-outline"
+            title="Zoom out"
+            onPress={() => runInvoiceAction(handleZoomOut)}
+          />
+        </InvoiceActionsMenu>
+      )}
 
+      {editAlert && (
+        <CustomAlert visible type="warning" {...editAlert} onDismiss={() => setEditAlert(null)} />
+      )}
       <CustomAlert
         visible={cancelAlertVisible}
         onDismiss={() => setCancelAlertVisible(false)}
-        title="Cancel Invoice?"
-        message="Are you sure you want to cancel this invoice?"
+        title="Discard Invoice?"
+        message="Are you sure you want to discard this invoice?"
         type="warning"
         actions={[
           {
@@ -1080,12 +1056,11 @@ export default function InvoiceDetail() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  headerActions: { flexDirection: 'row', alignItems: 'center' },
+  headerIcon: { margin: 0 },
   previewContainer: {
     flex: 1,
     margin: 8,
-    elevation: 2,
-    borderRadius: 8,
-    overflow: 'hidden',
   },
   webview: { flex: 1, backgroundColor: 'white' },
   footer: {
@@ -1098,26 +1073,6 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 16,
   },
   actionButton: { flexBasis: '47%', marginHorizontal: 0 },
-  fab: { position: 'absolute', marginHorizontal: 16, right: 0 },
-  fabWhatsApp: { position: 'absolute', marginHorizontal: 16, right: 0 },
-  zoomControls: {
-    position: 'absolute',
-    bottom: 25,
-    left: 20,
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-    zIndex: 10,
-  },
-  zoomButton: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.05)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
   centeredActionButton: {
     // stays 47% wide but centers itself on its own row via auto margins,
     // regardless of the container's space-between justifyContent

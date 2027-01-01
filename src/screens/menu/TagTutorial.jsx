@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, { useEffect, useState, useRef } from 'react';
 import {
   View,
@@ -259,7 +260,7 @@ const TagTutorial = () => {
         >
           <Card.Content style={styles.playerContent}>
             <View style={styles.videoHeader}>
-              <View style={styles.videoTitleContainer}>
+              <TourTarget hint="Check which feature this tutorial explains." style={styles.videoTitleContainer}>
                 <Text
                   variant="titleLarge"
                   style={[styles.videoTitle, { color: theme.colors.onSurface }]}
@@ -277,7 +278,7 @@ const TagTutorial = () => {
                 >
                   {video?.description}
                 </Text>
-              </View>
+              </TourTarget>
               <IconButton
                 icon={playing ? 'pause' : 'play'}
                 mode="contained"
@@ -289,7 +290,7 @@ const TagTutorial = () => {
               />
             </View>
 
-            <View
+            <TourTarget hint="Play the walkthrough here."
               style={[
                 styles.videoContainer,
                 { height: calculatePlayerHeight() },
@@ -388,7 +389,7 @@ const TagTutorial = () => {
                   </View>
                 </>
               )}
-            </View>
+            </TourTarget>
           </Card.Content>
         </Card>
 
@@ -415,7 +416,7 @@ const TagTutorial = () => {
             >
               Our support team is ready to assist you with any questions
             </Text>
-            <View style={styles.helpButtons}>
+            <TourTarget hint="Contact support if you still need help." style={styles.helpButtons}>
               <Button
                 mode="contained"
                 icon="phone"
@@ -435,7 +436,7 @@ const TagTutorial = () => {
               >
                 Email Support
               </Button>
-            </View>
+            </TourTarget>
           </Card.Content>
         </Card>
       </ScrollView>

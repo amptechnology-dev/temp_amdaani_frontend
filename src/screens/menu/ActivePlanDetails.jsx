@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, { useState, useEffect } from 'react';
 import { View, StyleSheet, FlatList, ScrollView } from 'react-native';
 import {
@@ -131,7 +132,7 @@ const ActivePlanDetails = () => {
         contentStyle={styles.cardContent}
       >
         {/* Plan Header */}
-        <View style={styles.planHeader}>
+        <TourTarget hint="Check which plan is active." style={styles.planHeader}>
           <View style={styles.planTitleRow}>
             <Icon source="crown" size={22} color={planColor} />
             <Text style={[styles.planName, { color: planColor }]}>
@@ -146,7 +147,7 @@ const ActivePlanDetails = () => {
           >
             {plan.status?.toUpperCase()}
           </Text>
-        </View>
+        </TourTarget>
 
         <Divider
           style={[
@@ -156,7 +157,7 @@ const ActivePlanDetails = () => {
         />
 
         {/* Price + Duration Row */}
-        <View style={styles.priceRow}>
+        <TourTarget hint="Compare the price, invoice limit and remaining days." style={styles.priceRow}>
           <View style={styles.priceBlock}>
             <Text
               style={[
@@ -215,10 +216,10 @@ const ActivePlanDetails = () => {
               {daysLeft}d
             </Text>
           </View>
-        </View>
+        </TourTarget>
 
         {/* Progress Bar */}
-        <View style={styles.progressContainer}>
+        <TourTarget hint="Track usage against the plan limit." style={styles.progressContainer}>
           <View
             style={[
               styles.progressTrack,
@@ -244,10 +245,10 @@ const ActivePlanDetails = () => {
           >
             {progressPercent}% remaining
           </Text>
-        </View>
+        </TourTarget>
 
         {/* Date Row */}
-        <View style={styles.dateRow}>
+        <TourTarget hint="Check the start and end dates." style={styles.dateRow}>
           <View style={styles.dateBlock}>
             <Icon
               source="calendar-start"
@@ -278,7 +279,7 @@ const ActivePlanDetails = () => {
               End: {formatDate(plan.endDate)}
             </Text>
           </View>
-        </View>
+        </TourTarget>
       </Card>
     );
   };
@@ -353,7 +354,7 @@ const ActivePlanDetails = () => {
   // ── Payment Card ──────────────────────────────────────────────────────────
   const PaymentCard = ({ payment }) => (
     <Card mode="outlined" style={styles.card} contentStyle={styles.cardContent}>
-      <View style={styles.paymentHeader}>
+      <TourTarget hint="Review an earlier payment." style={styles.paymentHeader}>
         <View style={styles.planTitleRow}>
           <Icon
             source="credit-card-outline"
@@ -374,7 +375,7 @@ const ActivePlanDetails = () => {
         >
           {payment.status?.toUpperCase()}
         </Text>
-      </View>
+      </TourTarget>
 
       <Divider
         style={[

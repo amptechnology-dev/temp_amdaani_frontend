@@ -1,3 +1,5 @@
+import { itemTypeOf, typedProduct } from '../../utils/itemType';
+import { TourTarget } from '../../components/TourTarget';
 import React, {
   useState,
   useCallback,
@@ -12,6 +14,7 @@ import {
   Icon,
   Button,
   TextInput,
+  SegmentedButtons,
   Divider,
   ActivityIndicator,
 } from 'react-native-paper';
@@ -25,6 +28,7 @@ import {
   Platform,
   Keyboard,
   BackHandler,
+  InteractionManager,
 } from 'react-native';
 import { Formik } from 'formik';
 import * as Yup from 'yup';
@@ -64,7 +68,7 @@ const validationSchema = Yup.object().shape({
     .positive('Purchase price must be positive')
     .typeError('Purchase price must be a valid number'),
   salesPrice: Yup.number()
-    .nullable()
+    .required('Selling price is required')
     .positive('Sales price must be positive')
     .typeError('Sales price must be a valid number'),
   selectedUnit: Yup.object().nullable().required('Unit is required'),
@@ -113,6 +117,7 @@ const AddPurchaseItem = () => {
   const itemToEdit = route.params?.item || null;
 
   const isEditMode = Boolean(itemToEdit);
+  const [itemType, setItemType] = useState(() => itemTypeOf(itemToEdit));
   const { authState, isStockEnabled, hasPermission } = useAuth();
   const storedata = authState?.user?.store;
 
@@ -182,6 +187,11 @@ const AddPurchaseItem = () => {
   const [selectedHsnCode, setSelectedHsnCode] = useState(null);
   const [hsnCodeRefreshKey, setHsnCodeRefreshKey] = useState(0);
   const [alertVisible, setAlertVisible] = useState(false);
+  const [sheetsReady, setSheetsReady] = useState(false);
+  useEffect(() => {
+    const task = InteractionManager.runAfterInteractions(() => setSheetsReady(true));
+    return () => task.cancel();
+  }, []);
 
   const { units } = unitsData;
 
@@ -549,7 +559,7 @@ const AddPurchaseItem = () => {
       }
 
       // ── Payload — all DB fields, mirrors AddItem ──────────────────────────
-      const payload = {
+      const payload = typedProduct({
         name: values.itemName,
         unit: values.selectedUnit?.name || values.selectedUnit || '',
         category:
@@ -578,9 +588,7 @@ const AddPurchaseItem = () => {
         purchaseDiscount: purchaseDiscountValue,
         purchaseDiscountType: purchaseDiscountTypeId,
         purchaseDiscountPercentage: purchaseDiscountPercentage,
-      };
-
-      console.log('payload ===>', payload);
+      }, itemType);
 
       if (isEditMode) {
         const id = itemToEdit.id || itemToEdit._id;
@@ -626,7 +634,7 @@ const AddPurchaseItem = () => {
         });
       } else {
         const response = await api.post('/product', payload);
-        const newItem = response.data;
+        const newItem = { type: itemType, ...response.data };
 
         Toast.show({
           type: 'success',
@@ -674,7 +682,7 @@ const AddPurchaseItem = () => {
           title={isEditMode ? 'Edit Item' : 'Add New Item'}
           rightComponent={
             isEditMode &&
-            isStockEnabled && (
+            itemType !== 'service' && isStockEnabled && (
               <View>
                 {hasPermission(permissions.CAN_MANAGE_STOCKS) && (
                   <Button
@@ -756,10 +764,10 @@ const AddPurchaseItem = () => {
                 <KeyboardAwareScrollView
                   style={{ flex: 1 }}
                   contentContainerStyle={styles.scrollContent}
-                  enableOnAndroid={true}
+                  enableOnAndroid={false}
                   keyboardShouldPersistTaps="always"
                   keyboardDismissMode="on-drag"
-                  extraScrollHeight={120}
+                  extraScrollHeight={Platform.OS === 'ios' ? 120 : 0}
                   extraHeight={120}
                   keyboardOpeningTime={0}
                   enableAutomaticScroll={true}
@@ -789,8 +797,17 @@ const AddPurchaseItem = () => {
                       ]}
                     />
 
+                    <SegmentedButtons
+                      value={itemType}
+                      onValueChange={setItemType}
+                      buttons={[
+                        { label: 'Product', value: 'product' },
+                        { label: 'Service', value: 'service' },
+                      ]}
+                      style={{ marginBottom: 14 }}
+                    />
                     {/* Item Name */}
-                    <TextInput
+                    <TourTarget hint="Enter the name of the product on the vendor bill."><TextInput
                       label="Item Name *"
                       mode="outlined"
                       value={values.itemName}
@@ -803,13 +820,13 @@ const AddPurchaseItem = () => {
                       autoCapitalize="words"
                       maxLength={30}
                       error={touched.itemName && !!errors.itemName}
-                    />
+                    /></TourTarget>
                     {touched.itemName && errors.itemName && (
                       <Text style={styles.fieldError}>{errors.itemName}</Text>
                     )}
 
                     {/* Unit */}
-                    <View style={styles.inputContainer}>
+                    <TourTarget hint="Select the unit you buy or count it in." style={styles.inputContainer}>
                       <TextInput
                         label="Unit of Measurement *"
                         value={getUnitText(values.selectedUnit)}
@@ -834,7 +851,7 @@ const AddPurchaseItem = () => {
                         activeOpacity={0.7}
                         disabled={isTransitioning}
                       />
-                    </View>
+                    </TourTarget>
                     {touched.selectedUnit && errors.selectedUnit && (
                       <Text style={styles.fieldError}>
                         {errors.selectedUnit}
@@ -842,7 +859,7 @@ const AddPurchaseItem = () => {
                     )}
 
                     {/* Category */}
-                    <View style={styles.inputContainer}>
+                    <TourTarget hint="Group similar products into a category." style={styles.inputContainer}>
                       <TextInput
                         label="Item Category"
                         value={getCategoryText(values.selectedCategory)}
@@ -869,7 +886,7 @@ const AddPurchaseItem = () => {
                         activeOpacity={0.7}
                         disabled={isTransitioning}
                       />
-                    </View>
+                    </TourTarget>
                     {touched.selectedCategory && errors.selectedCategory && (
                       <Text style={styles.fieldError}>
                         {errors.selectedCategory}
@@ -923,7 +940,7 @@ const AddPurchaseItem = () => {
 
                     {/* ── Purchase Rate Section ── */}
                     <View style={styles.PurchasePriceSection}>
-                      <View style={styles.headerSection}>
+                      <TourTarget hint="Set the cost paid to your supplier below." style={styles.headerSection}>
                         <Icon
                           source="currency-inr"
                           size={24}
@@ -937,7 +954,7 @@ const AddPurchaseItem = () => {
                         >
                           Purchase Rate
                         </Text>
-                      </View>
+                      </TourTarget>
                       <Divider
                         style={[
                           styles.divider,
@@ -1203,7 +1220,7 @@ const AddPurchaseItem = () => {
 
                     {/* ── Selling Price Section ── */}
                     <View style={styles.salesPriceSection}>
-                      <View style={styles.headerSection}>
+                      <TourTarget hint="Set the price customers will pay below." style={styles.headerSection}>
                         <Icon
                           source="currency-inr"
                           size={24}
@@ -1217,7 +1234,7 @@ const AddPurchaseItem = () => {
                         >
                           Selling Price
                         </Text>
-                      </View>
+                      </TourTarget>
                       <Divider
                         style={[
                           styles.divider,
@@ -1525,7 +1542,7 @@ const AddPurchaseItem = () => {
                   </Button>
                 </View>
 
-                {/* ── Bottom Sheets ── */}
+                {sheetsReady && (<>
                 <UnitSelectorBottomSheet
                   ref={unitSheet.bottomSheetRef}
                   units={units}
@@ -1817,6 +1834,7 @@ const AddPurchaseItem = () => {
                     purchaseDiscountTypeSheet.close();
                   }}
                 />
+                </>)}
               </>
             );
           }}

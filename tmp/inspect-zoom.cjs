@@ -1,0 +1,2 @@
+(async()=>{const t=await(await fetch('http://localhost:9223/json/list')).json();const w=new WebSocket(t[0].webSocketDebuggerUrl);await new Promise(r=>w.onopen=r);w.onmessage=e=>{let m=JSON.parse(e.data);if(m.id){console.log(JSON.stringify(m.result));w.close()}};w.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression:"JSON.stringify({zoom:document.querySelector('#invoice-preview-content').style.cssText,fn:String(window.invoicePreviewZoom),dpr:devicePixelRatio})",returnByValue:true}}))})();
+

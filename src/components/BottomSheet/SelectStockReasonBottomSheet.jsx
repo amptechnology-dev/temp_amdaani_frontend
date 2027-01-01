@@ -55,12 +55,12 @@ const SelectStockReasonBottomSheet = forwardRef(
         <View>
           <View style={styles.header}>
             <Text style={styles.title}>{title}</Text>
-            <IconButton icon="close" onPress={() => ref.current?.close()} />
+            <IconButton icon="close" onPress={handleClose} />
           </View>
           <Divider />
         </View>
       ),
-      [title],
+      [title, handleClose],
     );
 
     const renderItem = ({ item }) => {
@@ -99,6 +99,7 @@ const SelectStockReasonBottomSheet = forwardRef(
         ref={ref}
         title={title}
         contentType="flatlist"
+        enableContentPanningGesture
         data={reasons}
         renderItem={renderItem}
         keyExtractor={item => item.id}

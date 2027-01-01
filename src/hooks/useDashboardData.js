@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { format, startOfMonth } from 'date-fns';
 import Toast from 'react-native-toast-message';
 import api from '../utils/api';
@@ -34,14 +34,14 @@ export function useDashboardData() {
         api.get('/invoice?limit=50000&status=active').then(check).then(res => {
           if (!Array.isArray(res.data?.docs)) throw new Error('Invalid invoice response');
           if (mounted.current) {
-            setInvoicesData(res.data.docs);
+            startTransition(() => setInvoicesData(res.data.docs));
             loaded.current = true;
 
           }
         }),
         api.get('/product?limit=50000').then(check).then(res => {
           if (!Array.isArray(res.data?.docs)) throw new Error('Invalid product response');
-          if (mounted.current) setProducts(res.data.docs);
+          if (mounted.current) startTransition(() => setProducts(res.data.docs));
         }),
         api.get('/customer/due?limit=20000').then(check).then(res => {
           if (!Array.isArray(res.data?.docs)) throw new Error('Invalid customer response');
@@ -50,13 +50,13 @@ export function useDashboardData() {
             totalCustomers: total.totalCustomers + 1,
             totalPendingInvoices: total.totalPendingInvoices + (Number(customer.pendingInvoiceCount) || 0),
           }), { totalDue: 0, totalCustomers: 0, totalPendingInvoices: 0 });
-          if (mounted.current) setDueSummary(summary);
+          if (mounted.current) startTransition(() => setDueSummary(summary));
         }),
         api.get('/invoice/transactions', { params: { startDate } }).then(check).then(res => {
           if (!Array.isArray(res.data)) throw new Error('Invalid transaction response');
           const totalReceived = res.data.reduce((total, transaction) => total +
             (transaction.status === 'completed' ? Number(transaction.amount) || 0 : 0), 0);
-          if (mounted.current) setReceivedSummary({ totalReceived });
+          if (mounted.current) startTransition(() => setReceivedSummary({ totalReceived }));
         }),
       ]);
       if (mounted.current && results.some(result => result.status === 'rejected')) {

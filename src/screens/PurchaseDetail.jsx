@@ -1,6 +1,7 @@
+import { TourTarget } from '../components/TourTarget';
 // screens/PurchaseDetail.jsx
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   ScrollView,
@@ -43,9 +44,11 @@ import RNFS from 'react-native-fs';
 import FileViewer from 'react-native-file-viewer';
 import { FAB } from 'react-native-paper';
 import { WebView } from 'react-native-webview';
+import { invoicePreviewZoomScript, zoomInvoicePreview } from '../utils/invoicePreviewZoom';
 import Share from 'react-native-share';
 
 import { generatePurchaseHTML } from '../utils/purchaseTemplate';
+import { usePrintMode } from '../hooks/usePrintMode';
 import { useAuth } from '../context/AuthContext';
 import CustomAlert from '../components/CustomAlert';
 
@@ -58,25 +61,18 @@ const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 const PurchaseDetail = ({ route, navigation }) => {
   const theme = useTheme();
+  const previewRef = useRef(null);
   const purchaseId = route.params?.purchaseId;
-
-  if (!purchaseId) {
-    return (
-      <SafeAreaView style={{ flex: 1 }}>
-        <Navbar title="Purchase Details" onBack={() => navigation.goBack()} />
-        <View
-          style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}
-        >
-          <Text>Invalid Purchase ID</Text>
-        </View>
-      </SafeAreaView>
-    );
-  }
 
   const { authState, isNetRateEnabled } = useAuth();
   const storedata = authState?.user?.store;
+  const printMode = usePrintMode(storedata);
+  const paperOptions = printMode === 'a5'
+    ? { width: 210 * 72 / 25.4, height: 148 * 72 / 25.4, padding: 0 }
+    : { width: 210 * 72 / 25.4, height: 297 * 72 / 25.4, padding: 0 };
 
   const [loading, setLoading] = useState(true);
+  const [previewWidth, setPreviewWidth] = useState(SCREEN_WIDTH);
   const [refreshing, setRefreshing] = useState(false);
   const [purchase, setPurchase] = useState(null);
   const [menuVisible, setMenuVisible] = useState(false);
@@ -97,7 +93,8 @@ const PurchaseDetail = ({ route, navigation }) => {
     setAlertVisible(true);
   };
 
-  const fetchPurchase = async () => {
+  const fetchPurchase = useCallback(async () => {
+    if (!purchaseId) return;
     try {
       setLoading(true);
       setError(null);
@@ -113,18 +110,16 @@ const PurchaseDetail = ({ route, navigation }) => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [purchaseId]);
 
   useEffect(() => {
-    setTimeout(() => {
-      fetchPurchase();
-    }, 100);
-  }, [purchaseId]);
+    fetchPurchase();
+  }, [fetchPurchase]);
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     fetchPurchase().finally(() => setRefreshing(false));
-  }, [purchaseId]);
+  }, [fetchPurchase]);
 
   const handleEdit = () => {
     setMenuVisible(false);
@@ -180,7 +175,7 @@ const PurchaseDetail = ({ route, navigation }) => {
 
   // ─── Core: transform purchase DB data into generatePurchaseHTML props ───────
   // Mirrors exactly the same calculation logic as Purchase.jsx invoiceCalculations
-  const transformPurchaseToInvoiceData = () => {
+  const transformPurchaseToInvoiceData = useCallback(() => {
     if (!purchase) return null;
 
     const {
@@ -386,15 +381,21 @@ const PurchaseDetail = ({ route, navigation }) => {
       payment,
       storedata: storedata || {},
     };
-  };
+  }, [purchase, storedata, isNetRateEnabled]);
 
   // ─── Generate HTML for WebView / PDF ─────────────────────────────────────
-  const generatePDFContent = () => {
+  const purchaseHTML = useMemo(() => {
     const purchaseData = transformPurchaseToInvoiceData();
     if (!purchaseData) return '';
     // ✅ No overrides — vendorHasGst and gstBreakdown drive everything
-    return generatePurchaseHTML(purchaseData);
-  };
+    return generatePurchaseHTML({ ...purchaseData, pageFormat: printMode });
+  }, [transformPurchaseToInvoiceData, printMode]);
+  const generatePDFContent = () => purchaseHTML;
+  const previewHTML = useMemo(() => {
+    const purchaseData = transformPurchaseToInvoiceData();
+    if (!purchaseData) return '';
+    return generatePurchaseHTML({ ...purchaseData, previewWidth, pageFormat: printMode });
+  }, [transformPurchaseToInvoiceData, previewWidth, printMode]);
 
   const downloadPDF = async () => {
     if (!purchase) return;
@@ -412,6 +413,7 @@ const PurchaseDetail = ({ route, navigation }) => {
       }
 
       const pdf = await RNHTMLtoPDF.convert({
+        ...paperOptions,
         html: generatePDFContent(),
         fileName: `Purchase_Invoice_${purchase.invoiceNumber}_${Date.now()}`,
         base64: false,
@@ -447,6 +449,7 @@ const PurchaseDetail = ({ route, navigation }) => {
     try {
       setSharing(true);
       const pdf = await RNHTMLtoPDF.convert({
+        ...paperOptions,
         html: generatePDFContent(),
         fileName: `Purchase_Invoice_${purchase.invoiceNumber}_${Date.now()}`,
         base64: false,
@@ -474,6 +477,21 @@ const PurchaseDetail = ({ route, navigation }) => {
   };
 
   // ─── Loading state ────────────────────────────────────────────────────────
+  if (!purchaseId) {
+    return (
+      <SafeAreaView style={{ flex: 1 }}>
+        <Navbar title="Purchase Details" onBack={() => navigation.goBack()} />
+        <View
+          style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}
+        >
+          <Text>Invalid Purchase ID</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+
+
   if (loading && !purchase) {
     return (
       <SafeAreaView
@@ -551,80 +569,81 @@ const PurchaseDetail = ({ route, navigation }) => {
     );
   }
 
-  const purchaseHTML = generatePDFContent();
+
 
   const baseBottom = 120;
-  const fabSpacing = 56;
   const editFabBottom = baseBottom;
-  const cancelFabBottom = editFabBottom + fabSpacing;
 
   return (
     <SafeAreaView
       style={[styles.container, { backgroundColor: theme.colors.background }]}
-      edges={['top']}
+      edges={['top', 'bottom']}
     >
-      <Navbar title="Purchase Details" onBack={() => navigation.goBack()} />
+      <Navbar title="Purchase Details" onBackPress={() => navigation.goBack()}
+        rightComponent={purchase?.status !== 'cancelled' ? (
+          <IconButton icon="cancel" accessibilityLabel="Cancel purchase" iconColor="#DC2626"
+            onPress={() => setCancelAlertVisible(true)} />
+        ) : null}
+      />
 
-      <View style={{ flex: 1 }}>
+      <TourTarget hint="Review the purchase document and supplier details here."
+        style={{ flex: 1 }}
+        onLayout={({ nativeEvent }) => setPreviewWidth(nativeEvent.layout.width)}
+      >
         <WebView
           originWhitelist={['*']}
-          source={{ html: purchaseHTML }}
+          source={{ html: previewHTML }}
+          ref={previewRef}
+          injectedJavaScript={invoicePreviewZoomScript}
+          setBuiltInZoomControls={false}
+          setDisplayZoomControls={false}
           javaScriptEnabled
           domStorageEnabled
           startInLoadingState
-          scalesPageToFit
+          scalesPageToFit={false}
+          scrollEnabled
+          nestedScrollEnabled
+          androidLayerType="software"
           style={{ flex: 1 }}
         />
-      </View>
 
-      {/* EDIT PURCHASE FAB */}
-      {purchase?.status !== 'cancelled' && (
-        <FAB
-          size="small"
-          icon="pencil"
-          style={[
-            styles.fab,
-            { bottom: editFabBottom, backgroundColor: theme.colors.primary },
-          ]}
-          onPress={() => handleEdit()}
-          color="white"
-        />
-      )}
+      </TourTarget>
 
-      {/* CANCEL PURCHASE FAB */}
-      {purchase?.status !== 'cancelled' && (
-        <FAB
-          size="small"
-          icon="cancel"
-          style={[
-            styles.fab,
-            { bottom: cancelFabBottom, backgroundColor: '#EF4444' },
-          ]}
-          onPress={() => setCancelAlertVisible(true)}
-          color="white"
-        />
-      )}
 
-      {/* FLOATING ACTION BUTTONS */}
-      <Animated.View
-        entering={smoothEnter(500, 700)}
+
+
+            {/* BOTTOM ACTIONS */}
+      <View
         style={[
-          styles.floatingButtons,
+          styles.bottomActions,
           { backgroundColor: theme.colors.surface },
         ]}
       >
-        <Button
-          mode="contained-tonal"
-          icon={sharing ? '' : 'share-variant'}
-          loading={sharing}
-          onPress={sharePDF}
-          disabled={sharing}
-          style={styles.paperButton}
-          contentStyle={styles.paperContent}
-          labelStyle={styles.paperLabel}
-        >
-          {sharing ? 'Sharing...' : 'Share PDF'}
-        </Button>
+        <TourTarget hint="Use the available actions to manage this purchase." style={styles.actionsRow}>
+          <Button
+            mode="outlined"
+            icon={sharing ? '' : 'share-variant'}
+            loading={sharing}
+            onPress={sharePDF}
+            disabled={sharing}
+            style={styles.outlinedAction}
+            contentStyle={styles.actionContent}
+          >
+            {sharing ? 'Sharing...' : 'Share PDF'}
+          </Button>
+
+          {purchase?.status !== 'cancelled' && (
+            <Button
+              mode="outlined"
+              icon="pencil"
+              onPress={handleEdit}
+              style={styles.outlinedAction}
+              contentStyle={styles.actionContent}
+            >
+              Edit
+            </Button>
+          )}
+        </TourTarget>
 
         <Button
           mode="contained"
@@ -632,16 +651,12 @@ const PurchaseDetail = ({ route, navigation }) => {
           loading={downloading}
           onPress={downloadPDF}
           disabled={downloading}
-          style={[
-            styles.paperButton,
-            { backgroundColor: theme.colors.primary },
-          ]}
-          contentStyle={styles.paperContent}
-          labelStyle={[styles.paperLabel, { color: theme.colors.onPrimary }]}
+          style={styles.downloadAction}
+          contentStyle={styles.actionContent}
         >
           {downloading ? 'Downloading...' : 'Download PDF'}
         </Button>
-      </Animated.View>
+            </View>
 
       <CustomAlert
         visible={alertVisible}
@@ -679,6 +694,39 @@ const PurchaseDetail = ({ route, navigation }) => {
 };
 
 const styles = StyleSheet.create({
+  bottomActions: {
+    padding: 12,
+    paddingBottom: Platform.OS === 'ios' ? 28 : 12,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    elevation: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    gap: 10,
+  },
+  actionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  outlinedAction: {
+    flex: 1,
+    borderRadius: 24,
+  },
+  downloadAction: {
+    alignSelf: 'center',
+    minWidth: '58%',
+    borderRadius: 24,
+  },
+  actionContent: {
+    height: 44,
+  },
+  zoomControls: {
+    position: 'absolute',
+    left: 12,
+    bottom: 16,
+  },
   container: {
     flex: 1,
   },
@@ -697,10 +745,6 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   floatingButtons: {
-    position: 'absolute',
-    bottom: 30,
-    left: 0,
-    right: 0,
     flexDirection: 'row',
     padding: 16,
     paddingBottom: Platform.OS === 'ios' ? 32 : 16,

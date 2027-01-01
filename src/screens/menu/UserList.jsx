@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -98,7 +99,7 @@ const UsersList = () => {
 
   const renderUserCard = ({ item }) => (
     <Card mode="outlined" style={styles.card} contentStyle={styles.cardContent}>
-      <View style={styles.cardHeader}>
+      <TourTarget hint="Identify the team member before changing access." style={styles.cardHeader}>
         <Text
           variant="titleMedium"
           style={styles.userName}
@@ -121,11 +122,11 @@ const UsersList = () => {
             </TouchableOpacity>
           )}
         </View>
-      </View>
+      </TourTarget>
 
       <View style={styles.cardFooter}>
         {/* ✅ Key fix: flexShrink so contact info doesn't push tags out */}
-        <View
+        <TourTarget hint="Check their contact information."
           style={[styles.contactInfo, { flex: 1, flexShrink: 1, minWidth: 0 }]}
         >
           <Icon
@@ -157,9 +158,9 @@ const UsersList = () => {
               </Text>
             </>
           )}
-        </View>
+        </TourTarget>
 
-        <View style={styles.tagsContainer}>
+        <TourTarget hint="Review the access assigned to this user." style={styles.tagsContainer}>
           <Text
             style={[
               styles.roleTag,
@@ -179,7 +180,7 @@ const UsersList = () => {
           >
             {item.isActive ? 'ACTIVE' : 'INACTIVE'}
           </Text>
-        </View>
+        </TourTarget>
       </View>
     </Card>
   );
@@ -212,15 +213,12 @@ const UsersList = () => {
         )}
       </View>
 
-      <FAB
+      <TourTarget hint="Add a team member and set their access here." style={[styles.fab, { marginBottom: bottom }]}><FAB
         icon="account-plus"
         color="white"
-        style={[
-          styles.fab,
-          { backgroundColor: theme.colors.primary, marginBottom: bottom },
-        ]}
+        style={{ backgroundColor: theme.colors.primary }}
         onPress={() => addUserSheetRef.current?.present()}
-      />
+      /></TourTarget>
 
       <AddUserBottomSheet
         ref={addUserSheetRef}

@@ -1,3 +1,5 @@
+import { TourTarget } from '../../components/TourTarget';
+import GraphLoader from '../../components/GraphLoader';
 import React, {
   useState,
   useMemo,
@@ -32,7 +34,15 @@ import XLSX from 'xlsx';
 import api from '../../utils/api';
 import { ensureStoragePermission } from '../../utils/permissions';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Navbar from '../../components/Navbar';
+import {
+  ReportScreen,
+  ReportFilters,
+  DateRangeFilter,
+  PresetChips,
+  GenerateButton,
+  SummaryCard,
+  ReportBody,
+} from '../../components/ReportLayout';
 import FileViewer from 'react-native-file-viewer';
 import CustomAlert from '../../components/CustomAlert';
 import { useAuth } from '../../context/AuthContext';
@@ -669,7 +679,7 @@ const ProductReport = () => {
           }}
         >
           {/* Header: Product name + Invoice number */}
-          <View style={styles.cardHeader}>
+          <TourTarget hint="Identify the product on this invoice." style={styles.cardHeader}>
             <View style={{ flex: 1 }}>
               <Text variant="titleMedium" numberOfLines={1}>
                 {item.product || 'Product'}
@@ -688,7 +698,7 @@ const ProductReport = () => {
                 {item.unit || '-'}
               </Text>
             </View>
-          </View>
+          </TourTarget>
 
           {/* Date + GST rate row */}
           <View style={styles.cardMeta}>
@@ -718,7 +728,7 @@ const ProductReport = () => {
           </View>
 
           {/* Totals row */}
-          <View style={styles.cardDetails}>
+          <TourTarget hint="Compare quantity and unit price for this line." style={styles.cardDetails}>
             <View style={styles.detailCol}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <Icon
@@ -776,7 +786,7 @@ const ProductReport = () => {
                 ₹{Number(item.grandTotal || 0).toFixed(2)}
               </Text>
             </View>
-          </View>
+          </TourTarget>
         </Card>
       );
     },
@@ -784,132 +794,54 @@ const ProductReport = () => {
   );
 
   return (
-    <SafeAreaView
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
+    <ReportScreen
+      title="Product Report"
+      onExportPDF={exportPDF}
+      onExportExcel={exportExcel}
+      exportDisabled={!products.length || loading}
     >
-      <Navbar
-        showBackButton
-        title={'Product Report'}
-        rightComponent={
-          <>
-            <IconButton
-              icon="file-pdf-box"
-              iconColor="red"
-              onPress={exportPDF}
-              disabled={!products.length || loading}
-              accessibilityLabel="Export PDF"
-            />
+      <ReportFilters>
+        <DateRangeFilter
+          startDate={startDate}
+          endDate={endDate}
+          formatDate={formatDate}
+          onPressStart={() => setPickerMode('start')}
+          onPressEnd={() => setPickerMode('end')}
+          onClear={() => {
+            setStartDate(null);
+            setEndDate(null);
+          }}
+          clearDisabled={loading || (!startDate && !endDate)}
+        />
+        <PresetChips
+          presets={[
+            { label: 'This Year', onPress: applyThisYear },
+            { label: 'This Month', onPress: applyThisMonth },
+            { label: 'Prev Month', onPress: applyPreviousMonth },
+          ]}
+        />
+        <GenerateButton
+          loading={loading}
+          onPress={fetchProducts}
+          disabled={!startDate || !endDate || loading}
+        />
+      </ReportFilters>
 
-            <IconButton
-              icon="file-excel"
-              iconColor="green"
-              onPress={exportExcel}
-              disabled={!products.length || loading}
-              accessibilityLabel="Export Excel"
-            />
-          </>
-        }
-      />
-
-      <View style={[styles.header, compact && { paddingHorizontal: 12 }]}>
-        {/* Date range selectors */}
-        <View style={[styles.row, compact && { gap: 6 }]}>
-          <Button
-            mode="outlined"
-            onPress={() => setPickerMode('start')}
-            style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
-            icon="calendar-start"
-            contentStyle={{ flexDirection: 'row-reverse' }}
-          >
-            {startDate ? formatDate(startDate) : 'Start Date'}
-          </Button>
-          <Button
-            mode="outlined"
-            onPress={() => setPickerMode('end')}
-            style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
-            icon="calendar-end"
-            contentStyle={{ flexDirection: 'row-reverse' }}
-          >
-            {endDate ? formatDate(endDate) : 'End Date'}
-          </Button>
-          <IconButton
-            icon="calendar-remove"
-            mode="contained-tonal"
-            size={20}
-            onPress={() => {
-              setStartDate(null);
-              setEndDate(null);
-            }}
-            style={styles.iconBtn}
-            disabled={loading || (!startDate && !endDate)}
-          />
-        </View>
-
-        <View style={[styles.row, compact && { gap: 4 }]}>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyThisYear}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            This Year
-          </Button>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyThisMonth}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            This Month
-          </Button>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyPreviousMonth}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            Prev Month
-          </Button>
-        </View>
-
-        {/* Actions */}
-        <View style={[styles.row, compact && { gap: 6 }]}>
-          <Button
-            mode="contained"
-            onPress={fetchProducts}
-            disabled={!startDate || !endDate}
-            style={{ flex: 1 }}
-            labelStyle={[
-              styles.submitButtonLabel,
-              {
-                color:
-                  !startDate || !endDate
-                    ? theme.colors.onBackground
-                    : theme.colors.onSurface,
-              },
-            ]}
-            icon={loading ? 'progress-clock' : 'refresh'}
-          >
-            {loading ? 'Loading...' : 'Generate'}
-          </Button>
-        </View>
-      </View>
-
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator />
-          <Text style={styles.mt8}>Loading...</Text>
-        </View>
-      ) : products.length === 0 ? (
-        <View style={styles.center}>
-          <Text style={styles.muted}>
-            No records. Select a date range and Generate.
-          </Text>
-        </View>
-      ) : (
+      <ReportBody
+        loading={loading}
+        isEmpty={products.length === 0}
+        emptyMessage="No records. Select a date range and Generate."
+      >
+        <SummaryCard
+          period={formattedRange}
+          stats={[
+            { label: 'Records', value: String(totals.count) },
+            { label: 'Quantity', value: String(totals.quantity) },
+            { label: 'GST', value: `₹${totals.gstTotal.toFixed(2)}` },
+            { label: 'Line Total', value: `₹${totals.lineTotal.toFixed(2)}` },
+            { label: 'Grand Total', value: `₹${totals.grandTotal.toFixed(2)}`, color: theme.colors.primary },
+          ]}
+        />
         <FlatList
           data={products}
           keyExtractor={(item, idx) => String(idx)}
@@ -927,7 +859,7 @@ const ProductReport = () => {
           windowSize={7}
           removeClippedSubviews={true}
         />
-      )}
+      </ReportBody>
 
       <DateTimePickerModal
         isVisible={!!pickerMode}
@@ -956,7 +888,7 @@ const ProductReport = () => {
           </Dialog.Actions>
         </Dialog>
       </Portal>
-    </SafeAreaView>
+    </ReportScreen>
   );
 };
 

@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import { View, StyleSheet, ScrollView, Platform } from 'react-native';
 import React, { useState } from 'react';
 import {
@@ -87,7 +88,7 @@ const Feedback = () => {
         keyboardShouldPersistTaps="handled"
       >
         {/* Feedback Type */}
-        <View style={styles.inputGroup}>
+        <TourTarget hint="Choose the topic that best matches your feedback." style={styles.inputGroup}>
           <Text variant="labelLarge" style={styles.label}>
             Feedback Type
           </Text>
@@ -155,10 +156,10 @@ const Feedback = () => {
               />
             )}
           />
-        </View>
+        </TourTarget>
 
         {/* Text Feedback */}
-        <View style={styles.inputGroup}>
+        <TourTarget hint="Describe what happened and what you expected." style={styles.inputGroup}>
           <Text variant="labelLarge" style={styles.label}>
             Message
           </Text>
@@ -193,7 +194,7 @@ const Feedback = () => {
               {message.length}/1000
             </Text>
           </View>
-        </View>
+        </TourTarget>
 
         {/* Submit */}
         <Button

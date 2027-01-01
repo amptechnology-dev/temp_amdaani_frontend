@@ -1,3 +1,6 @@
+import PartySuggestions from '../../components/PartySuggestions';
+import { TourTarget } from '../../components/TourTarget';
+import { VoiceSearchbar } from '../../components/VoiceSearch';
 import { useCallback, useEffect, useState, useRef } from 'react';
 import {
   View,
@@ -14,7 +17,6 @@ import {
   useTheme,
   Text,
   Icon,
-  Searchbar,
   ActivityIndicator,
   FAB,
   Badge,
@@ -22,6 +24,7 @@ import {
   IconButton,
 } from 'react-native-paper';
 import api from '../../utils/api';
+import { mapReceivedCustomers, fetchReceivedCustomers, filterReceivedCustomers } from '../../utils/receivedCustomers';
 import Toast from 'react-native-toast-message';
 import {
   useFocusEffect,
@@ -43,6 +46,7 @@ const PartyList = ({ isNavbar = true }) => {
   const bottom = useSafeAreaInsets().bottom;
   const [customers, setCustomers] = useState([]);
   const [filteredCustomers, setFilteredCustomers] = useState([]);
+  const [suggesting, setSuggesting] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -74,15 +78,71 @@ const PartyList = ({ isNavbar = true }) => {
   const [dueLoadingMore, setDueLoadingMore] = useState(false);
 
   // Tab view states
-  const [tabIndex, setTabIndex] = useState(defaultTab === 'due' ? 1 : 0);
+  const [tabIndex, setTabIndex] = useState(defaultTab === 'dueReceived' ? 2 : defaultTab === 'due' ? 1 : 0);
   useEffect(() => {
-    if (defaultTab === 'due') setTabIndex(1);
+    setTabIndex(defaultTab === 'dueReceived' ? 2 : defaultTab === 'due' ? 1 : 0);
   }, [defaultTab]);
 
   const [routes] = useState([
     { key: 'all', title: 'All Customers' },
     { key: 'due', title: 'Due Customers' },
+    { key: 'dueReceived', title: 'Due Received' },
   ]);
+
+  const [receivedReports, setReceivedReports] = useState([]);
+  const [receivedLoading, setReceivedLoading] = useState(false);
+  const [receivedError, setReceivedError] = useState('');
+  const receivedFetching = useRef(false);
+  const fetchReceived = useCallback(async () => {
+    if (receivedFetching.current) return;
+    receivedFetching.current = true;
+    setReceivedLoading(true);
+    setReceivedError('');
+    try {
+      setReceivedReports(await fetchReceivedCustomers(api));
+    } catch (err) {
+      setReceivedError(err.response?.data?.message || err.message || 'Unable to load received payments.');
+    } finally {
+      receivedFetching.current = false;
+      setReceivedLoading(false);
+    }
+  }, []);
+  const receivedCustomers = mapReceivedCustomers(receivedReports, customers);
+
+  // Invoice-number search: find which customers own invoices matching the query
+  const [invoiceMobiles, setInvoiceMobiles] = useState([]);
+  useEffect(() => {
+    const q = searchQuery.trim();
+    // Invoice numbers look like ATE-2627-151 (digits plus letters/dash)
+    if (q.length < 3 || !/\d/.test(q) || !/[a-z-]/i.test(q)) {
+      setInvoiceMobiles([]);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      try {
+        const res = await api.get(
+          `/invoice?search=${encodeURIComponent(q)}&limit=50`,
+        );
+        const list = Array.isArray(res?.data) ? res.data : res?.data?.docs || [];
+        const mobiles = list
+          .filter(inv =>
+            String(inv.invoiceNumber || '')
+              .toLowerCase()
+              .includes(q.toLowerCase()),
+          )
+          .map(inv => String(inv.customerMobile || ''))
+          .filter(Boolean);
+        if (!cancelled) setInvoiceMobiles(mobiles);
+      } catch (e) {
+        if (!cancelled) setInvoiceMobiles([]);
+      }
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [searchQuery]);
 
   const showAlert = ({ title, message, type = 'info', actions = [] }) => {
     setAlertConfig({ visible: true, title, message, type, actions });
@@ -98,6 +158,7 @@ const PartyList = ({ isNavbar = true }) => {
       name: customer.name || '',
       mobile: customer.mobile || '',
       address: customer.address || '',
+      deliveryAddress: customer.deliveryAddress || '',
       gstNumber: customer.gstNumber || '',
       city: customer.city || '',
       state: customer.state || '',
@@ -347,10 +408,14 @@ const PartyList = ({ isNavbar = true }) => {
       const name = customer.name?.toLowerCase() || '';
       const mobile = customer.mobile?.toString() || '';
       const searchTerm = query.toLowerCase();
-      return name.includes(searchTerm) || mobile.includes(searchTerm);
+      return (
+        name.includes(searchTerm) ||
+        mobile.includes(searchTerm) ||
+        invoiceMobiles.includes(String(customer.mobile || ''))
+      );
     });
     setFiltered(filtered);
-  }, []);
+  }, [invoiceMobiles]);
 
   // UPDATE onSearchQueryChange to filter both lists:
   const onSearchQueryChange = query => {
@@ -362,8 +427,9 @@ const PartyList = ({ isNavbar = true }) => {
   useFocusEffect(
     useCallback(() => {
       fetchCustomers(1, false);
-      fetchDueCustomers(1, false); // ADD THIS LINE
-    }, [fetchCustomers, fetchDueCustomers]),
+      fetchDueCustomers(1, false);
+      fetchReceived();
+    }, [fetchCustomers, fetchDueCustomers, fetchReceived]),
   );
 
   useEffect(() => {
@@ -418,7 +484,11 @@ const PartyList = ({ isNavbar = true }) => {
     });
   };
 
-  const handleNavigate = (party, isDue) => {
+  const handleNavigate = (party, isDue, isReceived = false) => {
+    if (isReceived) {
+      navigation.navigate('DueReceivedDetails', { id: party.customerId });
+      return;
+    }
     if (isDue) {
       // Navigate to DueInvoiceDetails with ID
       navigation.navigate('DueInvoiceDetails', { id: party.id });
@@ -477,7 +547,7 @@ const PartyList = ({ isNavbar = true }) => {
           : 'Start by adding your first customer to begin tracking sales and payments.'}
       </Text>
       {!searchQuery && !isDue && (
-        <TouchableOpacity
+        <TourTarget as={TouchableOpacity} hint="Add a customer to start tracking their invoices."
           onPress={() => navigation.navigate('AddParty')}
           style={styles.emptyActionButton}
         >
@@ -488,12 +558,12 @@ const PartyList = ({ isNavbar = true }) => {
           >
             Add Customer
           </Text>
-        </TouchableOpacity>
+        </TourTarget>
       )}
     </View>
   );
 
-  const renderCustomerCard = ({ item: party, isDue = false }) => {
+  const renderCustomerCard = ({ item: party, isDue = false, isReceived = false }) => {
     const customerRank = getCustomerRank(party.id);
     const showDueBadge = isDue && party.totalDue > 0;
 
@@ -507,28 +577,55 @@ const PartyList = ({ isNavbar = true }) => {
 
     const dueSeverity = showDueBadge ? getDueSeverity(party.totalDue) : null;
 
+    
+
     return (
       <Card
         style={[
           styles.customerCard,
-          showDueBadge && {
-            borderLeftWidth: 4,
-            borderLeftColor: dueSeverity.color,
-          },
+
         ]}
         mode="elevated"
       >
         <TouchableOpacity
           activeOpacity={0.7}
-          onPress={() => handleNavigate(party, isDue)}
+          onPress={() => {
+            if (isReceived && !party.customerId) return;
+            handleNavigate(party, isDue, isReceived);
+          }}
         >
-          <Card.Content style={styles.cardContent}>
+          <Card.Content
+            style={[
+              styles.cardContent,
+              (isDue || isReceived) && { minHeight: 100 },
+            ]}
+          >
+            {(isDue || isReceived) && (
+              <Text
+                style={{
+                  position: 'absolute',
+                  right: 14,
+                  top: 18,
+                  fontSize: 16,
+                  fontWeight: '700',
+                  color: isReceived ? '#059669' : theme.colors.error,
+                }}
+              >
+                ₹
+                {Number(
+                  (isReceived ? party.totalReceived : party.totalDue) || 0,
+                ).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+              </Text>
+            )}
             {/* Top Row: Name and Badge */}
-            <View style={styles.topRow}>
+            <TourTarget hint="Open a customer to review their account." style={styles.topRow}>
               <View style={styles.nameSection}>
                 <Text
                   variant="titleMedium"
-                  style={styles.customerName}
+                  style={[
+                    styles.customerName,
+                    (isDue || isReceived) && { flex: 0, flexShrink: 1 },
+                  ]}
                   numberOfLines={1}
                 >
                   {party.name || 'No Name'}
@@ -540,6 +637,7 @@ const PartyList = ({ isNavbar = true }) => {
                   </View>
                 )}
               </View>
+
               {/* <TouchableOpacity
                 onPress={() => handleDelete(party.id)}
                 style={styles.deleteBtn}
@@ -547,7 +645,7 @@ const PartyList = ({ isNavbar = true }) => {
               >
                 <Icon source="delete-outline" size={20} color={theme.colors.error} />
               </TouchableOpacity> */}
-            </View>
+            </TourTarget>
 
             {/* Contact Row */}
             <View style={styles.contactRow}>
@@ -567,52 +665,17 @@ const PartyList = ({ isNavbar = true }) => {
                   size={16}
                   iconColor="#fff"
                   onPress={() => Linking.openURL(`tel:${party.mobile}`)}
-                  style={styles.callBtn}
+                  style={[
+                    styles.callBtn,
+                    (isDue || isReceived) && { marginTop: 22 },
+                  ]}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 />
               )}
             </View>
 
-            {/* Due Amount Section - Only for Due Tab */}
-            {showDueBadge && dueSeverity && (
-              <View
-                style={[styles.dueSection, { borderColor: dueSeverity.color }]}
-              >
-                <View style={styles.dueLeft}>
-                  <Text variant="labelSmall" style={styles.dueLabel}>
-                    OUTSTANDING
-                  </Text>
-                  <Text
-                    variant="headlineSmall"
-                    style={[styles.dueAmount, { color: dueSeverity.color }]}
-                  >
-                    ₹{party.totalDue.toLocaleString('en-IN')}
-                  </Text>
-                </View>
-                <View style={styles.dueRight}>
-                  <View
-                    style={[
-                      styles.dueBadge,
-                      { backgroundColor: `${dueSeverity.color}15` },
-                    ]}
-                  >
-                    <Icon
-                      source="file-document"
-                      size={14}
-                      color={dueSeverity.color}
-                    />
-                    <Text
-                      style={[
-                        styles.dueBadgeText,
-                        { color: dueSeverity.color },
-                      ]}
-                    >
-                      {party.pendingInvoiceCount} Pending
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            )}
+            
+
 
             {/* Bottom Stats Row */}
             <View style={styles.statsRow}>
@@ -623,12 +686,12 @@ const PartyList = ({ isNavbar = true }) => {
                   color={theme.colors.onSurfaceVariant}
                 />
                 <Text variant="bodySmall" style={styles.statText}>
-                  {party.totalInvoices || 0} Invoice
-                  {party.totalInvoices !== 1 ? 's' : ''}
+                  {isReceived ? party.paymentCount : party.totalInvoices || 0} {isReceived ? 'Payment' : 'Invoice'}
+                  {(isReceived ? party.paymentCount : party.totalInvoices) !== 1 ? 's' : ''}
                 </Text>
               </View>
 
-              {!showDueBadge && party.totalDue > 0 && (
+              {!isDue && !isReceived && party.totalDue > 0 && (
                 <View style={styles.statItem}>
                   <Icon
                     source="alert-circle-outline"
@@ -643,6 +706,8 @@ const PartyList = ({ isNavbar = true }) => {
                   </Text>
                 </View>
               )}
+
+
 
               {party.address && (
                 <View style={[styles.statItem, { flex: 1 }]}>
@@ -661,6 +726,7 @@ const PartyList = ({ isNavbar = true }) => {
                 </View>
               )}
             </View>
+            {!!party.deliveryAddress && <Text variant="bodySmall">Delivery Address: {party.deliveryAddress}</Text>}
           </Card.Content>
         </TouchableOpacity>
       </Card>
@@ -861,10 +927,26 @@ const PartyList = ({ isNavbar = true }) => {
     );
   };
 
+  const ReceivedCustomersRoute = () => {
+    if (receivedLoading && receivedReports.length === 0) return <PartyListSkeleton count={4} />;
+    const query = searchQuery.trim().toLowerCase();
+    const filtered = filterReceivedCustomers(receivedCustomers, query);
+    return <FlatList
+      data={filtered}
+      keyExtractor={item => item.id}
+      renderItem={({ item }) => renderCustomerCard({ item, isReceived: true })}
+      contentContainerStyle={[styles.listContainer, { paddingBottom: 100 + bottom }]}
+      refreshControl={<RefreshControl refreshing={receivedLoading} onRefresh={() => { fetchReceived(); fetchCustomers(1, false); }} />}
+      ListHeaderComponent={receivedError ? <TouchableOpacity onPress={fetchReceived} accessibilityRole="button"><Text style={{ color: theme.colors.error, padding: 16 }}>{receivedError} Tap to retry.</Text></TouchableOpacity> : <Text style={{ color: '#059669', padding: 12 }}>{receivedCustomers.length} customers · ₹{receivedCustomers.reduce((sum, customer) => sum + customer.totalReceived, 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })} received</Text>}
+      ListEmptyComponent={!receivedError && <Text style={{ padding: 24, textAlign: 'center' }}>{query ? 'No matching customers' : 'No received payments yet'}</Text>}
+    />;
+  };
+
   // ADD scene map:
   const renderScene = SceneMap({
     all: AllCustomersRoute,
     due: DueCustomersRoute,
+    dueReceived: ReceivedCustomersRoute,
   });
 
   // ADD tab bar renderer:
@@ -878,7 +960,7 @@ const PartyList = ({ isNavbar = true }) => {
           { backgroundColor: theme.colors.background },
         ]}
       >
-        <View
+        <TourTarget hint="Switch between customer balances and receipts."
           style={[
             styles.segmentedControl,
             { backgroundColor: theme.colors.background },
@@ -887,16 +969,19 @@ const PartyList = ({ isNavbar = true }) => {
           {props.navigationState.routes.map((route, index) => {
             const isActive = index === navigationState.index;
             const isDueTab = route.key === 'due';
-            const dueCount = isDueTab ? dueCustomers.length : 0;
+            const isReceivedTab = route.key === 'dueReceived';
+            const dueCount = isReceivedTab ? receivedCustomers.length : isDueTab ? dueCustomers.length : 0;
 
             return (
               <TouchableOpacity
                 key={route.key}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: isActive }}
                 style={[
                   styles.segment,
                   {
                     backgroundColor: isActive
-                      ? theme.colors.primary
+                      ? (isReceivedTab ? '#059669' : theme.colors.primary)
                       : theme.colors.primaryContainer,
                     position: 'relative',
                   },
@@ -906,7 +991,7 @@ const PartyList = ({ isNavbar = true }) => {
               >
                 <View style={styles.segmentContent}>
                   <Icon
-                    source={isDueTab ? 'cash-clock' : 'account-group'}
+                    source={isReceivedTab ? 'cash-check' : isDueTab ? 'cash-clock' : 'account-group'}
                     size={18}
                     color={isActive ? '#fff' : theme.colors.onSurfaceVariant}
                   />
@@ -923,15 +1008,15 @@ const PartyList = ({ isNavbar = true }) => {
                   >
                     {route.title}
                   </Text>
-                  {isDueTab && dueCount > 0 && (
+                  {(isDueTab || isReceivedTab) && dueCount > 0 && (
                     <View
                       style={[
                         styles.countBadge,
                         {
-                          backgroundColor: theme.colors.error,
+                          backgroundColor: isReceivedTab ? '#059669' : theme.colors.error,
                           position: 'absolute',
-                          right: -20,
-                          top: -15,
+                          right: -4,
+                          top: -6,
                         },
                       ]}
                     >
@@ -953,7 +1038,7 @@ const PartyList = ({ isNavbar = true }) => {
               </TouchableOpacity>
             );
           })}
-        </View>
+        </TourTarget>
       </View>
     );
   };
@@ -969,9 +1054,11 @@ const PartyList = ({ isNavbar = true }) => {
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
         {isNavbar && <Navbar title="My Customers" />}
         {/* Search Bar */}
-        <View style={styles.searchContainer}>
-          <Searchbar
-            placeholder="Search by name or phone number..."
+        <TourTarget hint="Search by customer name, phone or invoice number." style={styles.searchContainer}>
+          <VoiceSearchbar
+            onFocus={() => setSuggesting(true)}
+            onBlur={() => setSuggesting(false)}
+            placeholder="Search by name, phone or invoice no..."
             onChangeText={onSearchQueryChange}
             value={searchQuery}
             style={styles.searchBar}
@@ -979,7 +1066,14 @@ const PartyList = ({ isNavbar = true }) => {
             iconColor={theme.colors.onSurfaceVariant}
             placeholderTextColor={theme.colors.onSurfaceVariant}
           />
-        </View>
+        </TourTarget>
+        {suggesting && <PartySuggestions query={searchQuery}
+          onEndReached={tabIndex === 0 ? loadMoreItems : tabIndex === 1 ? loadMoreDueItems : undefined}
+          records={[customers, dueCustomers, receivedCustomers][tabIndex] || []}
+          onSelect={row => {
+            setSuggesting(false);
+            onSearchQueryChange(String(row.mobile || row.name));
+          }} />}
 
         <TabView
           navigationState={{ index: tabIndex, routes }}
@@ -1016,6 +1110,31 @@ const PartyList = ({ isNavbar = true }) => {
 };
 
 const styles = StyleSheet.create({
+  compactDueCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 12,
+    marginBottom: 8,
+    paddingRight: 4,
+  },
+  compactDueBody: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    gap: 6,
+  },
+  compactDueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  compactDueName: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+  },
   container: {
     flex: 1,
   },
@@ -1294,7 +1413,7 @@ const styles = StyleSheet.create({
   segment: {
     flex: 1,
     paddingVertical: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 4,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1315,13 +1434,14 @@ const styles = StyleSheet.create({
   },
 
   segmentContent: {
-    flexDirection: 'row',
+    flexDirection: 'column',
     alignItems: 'center',
     gap: 6,
   },
 
   segmentText: {
-    fontSize: 14,
+    fontSize: 12,
+    textAlign: 'center',
     fontWeight: '600',
   },
 

@@ -1,15 +1,14 @@
+import { VoiceSearchbar } from '../VoiceSearch';
 // components/BottomSheet/HsnCodeSelectorBottomSheet.jsx
 import React, {
   useMemo,
   useState,
   useCallback,
   useEffect,
-  useImperativeHandle,
-  useLayoutEffect,
+
 } from 'react';
-import { View, StyleSheet, ActivityIndicator, Alert } from 'react-native';
+import { View, StyleSheet, ActivityIndicator, Keyboard, Modal, FlatList, KeyboardAvoidingView, Platform } from 'react-native';
 import {
-  Searchbar,
   List,
   Divider,
   Icon,
@@ -21,8 +20,7 @@ import {
 } from 'react-native-paper';
 import BaseBottomSheet from './BaseBottomSheet';
 import api from '../../utils/api';
-import { useFocusEffect } from '@react-navigation/native';
-import Toast from 'react-native-toast-message';
+import HsnForm from './HsnCodeCreateBottomSheet';
 
 const HsnCodeSelectorBottomSheet = React.forwardRef(
   (
@@ -30,6 +28,7 @@ const HsnCodeSelectorBottomSheet = React.forwardRef(
       onHsnCodeSelect,
       onAddNewHsnCode,
       selectedHsnCode = null,
+      onDismissPicker,
       showSearch = true,
       placeholder = 'Search HSN codes...',
       title = 'Select HSN Code',
@@ -41,16 +40,13 @@ const HsnCodeSelectorBottomSheet = React.forwardRef(
     const theme = useTheme();
     const [searchQuery, setSearchQuery] = useState('');
     const [isAddingNew, setIsAddingNew] = useState(false);
-    const [isUpdating, setIsUpdating] = useState(false);
+    const [editor, setEditor] = useState(null);
 
     const [hsnCodes, setHsnCodes] = useState([]);
     const [loading, setLoading] = useState(false);
 
     useEffect(() => {
       fetchHsnCodes();
-      if (refreshKey) {
-        fetchHsnCodes();
-      }
     }, [refreshKey]);
 
     const fetchHsnCodes = async () => {
@@ -84,7 +80,7 @@ const HsnCodeSelectorBottomSheet = React.forwardRef(
         );
       }
 
-      return filtered.sort((a, b) => a.code.localeCompare(b.code));
+      return [...filtered].sort((a, b) => a.code.localeCompare(b.code));
     }, [hsnCodes, searchQuery]);
 
     const handleHsnCodeSelect = useCallback(
@@ -106,17 +102,19 @@ const HsnCodeSelectorBottomSheet = React.forwardRef(
         //   ref.close();
         // }
       },
-      [onHsnCodeSelect, selectedHsnCode, ref],
+      [onHsnCodeSelect, selectedHsnCode],
     );
 
     const handleClose = useCallback(() => {
       setSearchQuery('');
+      onDismissPicker?.();
       if (ref?.current) {
         ref.current.close();
       }
-    }, [ref]);
+    }, [ref, onDismissPicker]);
 
     const handleAddNewHsnCode = useCallback(async () => {
+      if (onDismissPicker) { Keyboard.dismiss(); setEditor({}); return; }
       if (isAddingNew) return; // Prevent multiple calls
 
       setIsAddingNew(true);
@@ -130,59 +128,7 @@ const HsnCodeSelectorBottomSheet = React.forwardRef(
       } finally {
         setTimeout(() => setIsAddingNew(false), 500);
       }
-    }, [onAddNewHsnCode, isAddingNew]);
-
-    const handleUpdateHsnCode = useCallback(
-      async hsnCode => {
-        if (isUpdating) return;
-        setIsUpdating(true);
-        try {
-          setSearchQuery('');
-          await onAddNewHsnCode?.(hsnCode);
-          fetchHsnCodes();
-        } catch (error) {
-          console.error('Error in handleUpdateHsnCode:', error);
-        } finally {
-          setTimeout(() => setIsUpdating(false), 500);
-        }
-      },
-      [onAddNewHsnCode, isUpdating],
-    );
-
-    // Handle Delete
-    const handleDelete = useCallback(hsnCode => {
-      Alert.alert(
-        'Confirm Delete',
-        `Are you sure you want to delete HSN code "${hsnCode.code}"?`,
-        [
-          {
-            text: 'Cancel',
-            style: 'cancel',
-          },
-          {
-            text: 'Delete',
-            style: 'destructive',
-            onPress: async () => {
-              try {
-                setLoading(true);
-                await api.delete(`/hsncode/${hsnCode._id}`);
-                Toast.show({
-                  type: 'success',
-                  text1: 'Success',
-                  text2: 'HSN code deleted successfully!',
-                });
-                fetchHsnCodes();
-              } catch (error) {
-                console.error('Error deleting HSN code:', error);
-              } finally {
-                setLoading(false);
-              }
-            },
-          },
-        ],
-        { cancelable: true },
-      );
-    }, []);
+    }, [onAddNewHsnCode, isAddingNew, onDismissPicker]);
 
     const isSelected = useCallback(
       hsnCode => {
@@ -239,22 +185,17 @@ const HsnCodeSelectorBottomSheet = React.forwardRef(
                 >
                   {item.gstRate}%
                 </Chip>
-                {/* <IconButton
-                  icon="pencil-outline"
-                  size={20}
-                  onPress={() => {
-                    handleUpdateHsnCode(item);
-                  }}
-                  iconColor={theme.colors.onSurfaceVariant}
-                />
                 <IconButton
-                  icon="delete-outline"
+                  icon="pencil-outline"
+                  accessibilityLabel={'Edit HSN ' + item.code}
                   size={20}
-                  onPress={() => {
-                    handleDelete(item);
+                  onPress={event => {
+                    event?.stopPropagation?.();
+                    Keyboard.dismiss();
+                    setEditor(item);
                   }}
-                  iconColor={theme.colors.onSurfaceVariant}
-                /> */}
+                  iconColor={theme.colors.primary}
+                />
               </View>
             )}
             onPress={() => handleHsnCodeSelect(item)}
@@ -320,7 +261,7 @@ const HsnCodeSelectorBottomSheet = React.forwardRef(
           <Divider bold />
 
           {showSearch && (
-            <Searchbar
+            <VoiceSearchbar
               placeholder={placeholder}
               onChangeText={setSearchQuery}
               value={searchQuery}
@@ -361,7 +302,44 @@ const HsnCodeSelectorBottomSheet = React.forwardRef(
       [theme],
     );
 
+    const closePopup = () => editor ? setEditor(null) : handleClose();
+    const applyCode = updated => {
+      setHsnCodes(rows => rows.map(row => row._id === updated._id ? updated : row));
+      setSearchQuery('');
+      onHsnCodeSelect(updated);
+    };
+    const popup = (editor || onDismissPicker) && (
+      <Modal visible transparent animationType="fade" onRequestClose={closePopup}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.4)' }}>
+          <View style={{ width: '94%', maxWidth: 460, maxHeight: '88%', backgroundColor: theme.colors.surface, borderRadius: 20, overflow: 'hidden' }}>
+            {editor ? (
+              <HsnForm
+                inlineClose={() => setEditor(null)}
+                hsnCode={editor._id ? editor : null}
+                onUpdateHsnCode={applyCode}
+                onCreateHsnCode={applyCode}
+              />
+            ) : (
+              <FlatList
+                keyboardShouldPersistTaps="handled"
+                data={filteredHsnCodes}
+                keyExtractor={item => item._id}
+                renderItem={renderHsnCodeItem}
+                ListHeaderComponent={renderHeader}
+                ListEmptyComponent={loading ? <ActivityIndicator /> : emptyComponent}
+              />
+            )}
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    );
+    if (onDismissPicker) return popup;
+
     return (
+      <>
+      {popup}
       <BaseBottomSheet
         ref={ref}
         title={title}
@@ -382,6 +360,7 @@ const HsnCodeSelectorBottomSheet = React.forwardRef(
         )}
         {!loading && filteredHsnCodes.length === 0 && emptyComponent}
       </BaseBottomSheet>
+      </>
     );
   },
 );

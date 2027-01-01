@@ -315,6 +315,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.45)',
   },
   panel: {
+    height: '90%',
     maxHeight: '90%',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,

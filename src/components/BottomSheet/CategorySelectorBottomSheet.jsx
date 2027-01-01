@@ -1,3 +1,6 @@
+import {useAuth} from '../../context/AuthContext';
+import {catalogueKey} from '../../utils/itemCatalogue';
+import { VoiceSearchbar } from '../VoiceSearch';
 // components/BottomSheet/CategorySelectorBottomSheet.jsx
 import React, {
   useMemo,
@@ -6,9 +9,14 @@ import React, {
   useEffect,
   useImperativeHandle,
 } from 'react';
-import { View, StyleSheet, ActivityIndicator, Alert } from 'react-native';
 import {
-  Searchbar,
+  View,
+  StyleSheet,
+  ActivityIndicator,
+  Alert,
+  TouchableOpacity,
+} from 'react-native';
+import {
   List,
   Divider,
   Icon,
@@ -22,6 +30,9 @@ import api from '../../utils/api';
 import { useFocusEffect } from '@react-navigation/native';
 import Toast from 'react-native-toast-message';
 import CustomAlert from '../CustomAlert';
+import { useItemPages } from '../../hooks/useItemPages';
+
+const toCountItem = item => ({ id: item._id, category: item.category });
 
 const CategorySelectorBottomSheet = React.forwardRef(
   (
@@ -39,6 +50,27 @@ const CategorySelectorBottomSheet = React.forwardRef(
   ) => {
     const theme = useTheme();
     const [searchQuery, setSearchQuery] = useState('');
+    const {authState} = useAuth();
+    const { fetchItems } = useItemPages(toCountItem, true, catalogueKey(authState?.user));
+    const [itemCounts, setItemCounts] = useState(null);
+
+    useEffect(() => {
+      let active = true;
+      (async () => {
+        const all = await fetchItems();
+        if (!active || !all) return;
+        console.log('count items:', all.length, all[0]);
+        const counts = {};
+        all.forEach(({ category }) => {
+          const id = category?._id || category;
+          if (id) counts[id] = (counts[id] || 0) + 1;
+        });
+        setItemCounts(counts);
+      })();
+      return () => {
+        active = false;
+      };
+    }, [fetchItems, refreshKey]);
     const [isAddingNew, setIsAddingNew] = useState(false);
     const [isUpdating, setIsUpdating] = useState(false);
 
@@ -50,9 +82,6 @@ const CategorySelectorBottomSheet = React.forwardRef(
 
     useEffect(() => {
       fetchCategories();
-      if (refreshKey) {
-        fetchCategories();
-      }
     }, [refreshKey]);
 
     const fetchCategories = async () => {
@@ -86,7 +115,7 @@ const CategorySelectorBottomSheet = React.forwardRef(
         );
       }
 
-      return filtered.sort((a, b) => a.name.localeCompare(b.name));
+      return [...filtered].sort((a, b) => a.name.localeCompare(b.name));
     }, [categories, searchQuery]);
 
     const handleCategorySelect = useCallback(
@@ -231,115 +260,99 @@ const CategorySelectorBottomSheet = React.forwardRef(
       ({ item }) => {
         const selected = isSelected(item);
         return (
-          <List.Item
-            title={item.name}
-            description={item?.slug || ''}
-            left={props => (
-              <List.Icon
-                {...props}
-                icon={selected ? 'check-circle' : 'folder-outline'}
-                color={
-                  selected
-                    ? theme.colors.primary
-                    : theme.colors.onSurfaceVariant
-                }
-              />
-            )}
-            right={() => (
-              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <IconButton
-                  icon="pencil-outline"
-                  size={20}
-                  onPress={() => {
-                    handleUpdateCategory(item);
-                  }}
-                  iconColor={theme.colors.onSurfaceVariant}
-                />
-                <IconButton
-                  icon="delete-outline"
-                  size={20}
-                  onPress={() => {
-                    handleDelete(item);
-                  }}
-                  iconColor={theme.colors.onSurfaceVariant}
-                />
-              </View>
-            )}
-            onPress={() => handleCategorySelect(item)}
-            style={[
-              styles.categoryItem,
-              selected && { backgroundColor: theme.colors.primaryContainer },
-            ]}
-            titleStyle={[
-              { fontWeight: '500' },
-              selected && { color: theme.colors.primary, fontWeight: '600' },
-            ]}
-            descriptionStyle={[
-              { fontSize: 12, color: theme.colors.outline },
-              selected && { color: theme.colors.primary },
-            ]}
-          />
+          <TouchableOpacity
+  activeOpacity={0.8}
+  onPress={() => handleCategorySelect(item)}
+  accessibilityRole="button"
+  accessibilityState={{ selected }}
+  style={[styles.categoryItem, selected && styles.categoryItemSelected]}
+>
+  <View style={styles.categoryIcon}>
+    <Icon source={selected ? 'check-bold' : 'shape'} size={32} color="#2563EB" />
+  </View>
+  <View style={{ flex: 1, marginLeft: 12 }}>
+    <Text numberOfLines={1} style={styles.categoryName}>
+      {item.name}
+    </Text>
+    <Text style={{ fontSize: 12, color: '#64748B' }}>
+      {!itemCounts
+        ? '…'
+        : `${itemCounts[item._id] || 0} ${itemCounts[item._id] === 1 ? 'item' : 'items'}`}
+    </Text>
+  </View>
+  <IconButton
+    icon="square-edit-outline"
+    size={17}
+    iconColor="#475569"
+    style={styles.actionButton}
+    accessibilityLabel={`Edit ${item.name}`}
+    onPress={() => handleUpdateCategory(item)}
+  />
+  <IconButton
+    icon="trash-can-outline"
+    size={17}
+    iconColor="#F87171"
+    style={styles.actionButton}
+    accessibilityLabel={`Delete ${item.name}`}
+    onPress={() => handleDelete(item)}
+  />
+  <Icon source="chevron-right" size={28} color="#93B4E8" />
+</TouchableOpacity>
         );
       },
-      [theme, handleCategorySelect, isSelected],
+      [
+        handleCategorySelect,
+        isSelected,
+        handleUpdateCategory,
+        handleDelete,
+        itemCounts,
+      ],
     );
 
     const renderHeader = useMemo(
       () => (
-        <View style={styles.customHeader}>
+        <View style={[styles.customHeader, { backgroundColor: '#F2F7FF' }]}>
           <View style={styles.titleHeader}>
-            <Text style={[styles.title, { color: theme.colors.onSurface }]}>
+            <Text style={[styles.title, { color: '#0F172A', textAlign: 'center', paddingLeft: 40 }]}>
               {title}
             </Text>
             <IconButton
               icon="close"
               size={24}
-              iconColor={theme.colors.onSurface}
+              iconColor="#0F172A"
               onPress={handleClose}
               style={styles.closeButton}
             />
           </View>
 
-          <View style={styles.addButtonContainer}>
+          <View style={styles.searchRow}>
+            {showSearch && (
+              <VoiceSearchbar
+                placeholder={placeholder}
+                onChangeText={setSearchQuery}
+                value={searchQuery}
+                style={styles.searchBar}
+                inputStyle={styles.searchInput}
+                iconColor={theme.colors.primary}
+              />
+            )}
             <Button
-              mode="text"
+                  mode="contained"
+    buttonColor="#2563EB"
+    textColor="#FFFFFF"
+    icon="plus"
+              compact
               onPress={handleAddNewCategory}
               disabled={isAddingNew}
-              style={[
-                styles.addButton,
-                isAddingNew && styles.addButtonDisabled,
-              ]}
-              contentStyle={styles.addButtonContent}
-              labelStyle={[
-                styles.addButtonLabel,
-                {
-                  color: isAddingNew
-                    ? theme.colors.onSurfaceVariant
-                    : theme.colors.primary,
-                },
-              ]}
-              icon={isAddingNew ? 'loading' : 'plus-circle-outline'}
               loading={isAddingNew}
+              style={styles.addButton}
+              contentStyle={styles.addButtonContent}
+              labelStyle={styles.addButtonLabel}
+              accessibilityLabel="Add new category"
             >
-              {isAddingNew ? 'Opening...' : 'Add New Category'}
+              Add
             </Button>
           </View>
-
-          <Divider bold />
-
-          {showSearch && (
-            <Searchbar
-              placeholder={placeholder}
-              onChangeText={setSearchQuery}
-              value={searchQuery}
-              style={[
-                styles.searchBar,
-                { backgroundColor: theme.colors.surfaceVariant },
-              ]}
-              inputStyle={styles.searchInput}
-              iconColor={theme.colors.primary}
-            />
-          )}
         </View>
       ),
       [
@@ -406,10 +419,13 @@ const CategorySelectorBottomSheet = React.forwardRef(
           ref={ref}
           title={title}
           contentType="flatlist"
+          enableContentPanningGesture
           data={filteredCategories}
           renderItem={renderCategoryItem}
           keyExtractor={item => item._id.toString()}
           headerComponent={renderHeader}
+          backgroundStyle={{ backgroundColor: '#F2F7FF' }}
+          handleIndicatorStyle={{ backgroundColor: '#93B4E8' }}
           initialSnapIndex={
             props.initialSnapIndex !== undefined ? props.initialSnapIndex : -1
           }
@@ -445,41 +461,55 @@ const styles = StyleSheet.create({
   closeButton: {
     margin: 0,
   },
-  addButtonContainer: {
-    paddingHorizontal: 20,
-    paddingBottom: 12,
-    alignItems: 'flex-start',
-  },
-  addButton: {
-    borderRadius: 8,
-  },
-  addButtonDisabled: {
-    opacity: 0.6,
-  },
-  addButtonContent: {
-    height: 40,
-    paddingHorizontal: 8,
-  },
-  addButtonLabel: {
-    fontSize: 14,
-    fontWeight: '600',
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
   },
   searchBar: {
-    marginHorizontal: 20,
+    flex: 1,
+    height: 44,
     borderRadius: 12,
-    elevation: 1,
-    marginTop: 8,
+    elevation: 0,
+    backgroundColor: '#FFFFFF',
+    marginTop: 0,
+    marginBottom: 0,
   },
-  searchInput: {
-    fontSize: 16,
-  },
-  categoryItem: {
-    paddingVertical: 12,
-    paddingHorizontal: 8,
-    marginHorizontal: 16,
-    marginVertical: 8,
-    borderRadius: 8,
-  },
+  searchInput: { fontSize: 14, minHeight: 0, alignSelf: 'center' },
+  addButton: { borderRadius: 12 },
+  addButtonContent: { height: 44, paddingHorizontal: 6 },
+  addButtonLabel: { fontSize: 14, fontWeight: '700' },
+categoryItem: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  height: 72,
+  marginHorizontal: 16,
+  marginVertical: 8,
+  paddingRight: 6,
+  borderRadius: 14,
+  borderWidth: 1,
+  borderColor: '#D6E4FB',
+  backgroundColor: '#FFFFFF',
+  elevation: 4,
+  shadowColor: '#1E3A8A',
+  shadowOpacity: 0.15,
+  shadowRadius: 8,
+  shadowOffset: { width: 0, height: 4 },
+},
+categoryItemSelected: { borderColor: '#2563EB', borderWidth: 2 },
+categoryIcon: {
+  width: 76,
+  height: '100%',
+  alignItems: 'center',
+  justifyContent: 'center',
+  backgroundColor: '#E8F1FF',
+  borderTopLeftRadius: 13,
+  borderBottomLeftRadius: 13,
+},
+categoryName: { fontSize: 15, fontWeight: '700', color: '#0F172A' },
+actionButton: { margin: 0, width: 30, height: 30 },
   emptyContainer: {
     alignItems: 'center',
     justifyContent: 'center',

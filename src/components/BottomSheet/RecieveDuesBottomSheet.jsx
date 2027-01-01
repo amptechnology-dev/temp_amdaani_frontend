@@ -1,4 +1,4 @@
-import React, { forwardRef, useState, useEffect } from 'react';
+import React, { forwardRef, useState, useEffect, useRef } from 'react';
 import {
   View,
   StyleSheet,
@@ -46,14 +46,14 @@ const ReceivePaymentBottomSheet = forwardRef(
     const [errors, setErrors] = useState({});
     const [touched, setTouched] = useState({});
 
-    const dueAmount = invoiceData?.amountDue;
+    const submitting = useRef(false);
+    const dueAmount = Number(invoiceData?.amountDue) || 0;
 
     useEffect(() => {
       if (invoiceData && dueAmount > 0) {
-        setForm(prev => ({
-          ...prev,
-          amount: dueAmount.toFixed(0),
-        }));
+        setForm({ amount: String(dueAmount), paymentMethod: 'cash', note: '' });
+        setErrors({});
+        setTouched({});
       }
     }, [invoiceData, dueAmount]);
 
@@ -63,7 +63,7 @@ const ReceivePaymentBottomSheet = forwardRef(
         .positive('Amount must be positive')
         .required('Amount is required')
         .max(dueAmount, `Amount cannot exceed due amount (₹${dueAmount})`)
-        .min(1, 'Amount must be at least ₹1'),
+        .min(0.01, 'Amount must be at least ₹0.01'),
       paymentMethod: Yup.string()
         .oneOf(
           ['cash', 'card', 'upi', 'bank_transfer'], // ✅ underscore
@@ -107,7 +107,7 @@ const ReceivePaymentBottomSheet = forwardRef(
           newErrors[err.path] = err.message;
         });
         setErrors(newErrors);
-        setTouched({ amount: true, paymentMethod: true });
+        setTouched({ amount: true, paymentMethod: true, note: true });
         return false;
       }
     };
@@ -121,8 +121,13 @@ const ReceivePaymentBottomSheet = forwardRef(
     };
 
     const handlePayment = async () => {
+      if (submitting.current || !invoiceData?._id) return;
+      submitting.current = true;
       const isValid = await validateForm();
-      if (!isValid) return;
+      if (!isValid) {
+        submitting.current = false;
+        return;
+      }
 
       setLoading(true);
       try {
@@ -140,11 +145,11 @@ const ReceivePaymentBottomSheet = forwardRef(
             type: 'success',
             text1: 'Payment received successfully!',
           });
+          ref.current?.close();
+          resetForm();
           onPaymentSuccess?.(response.data);
-          setTimeout(() => {
-            ref.current?.close();
-            resetForm();
-          }, 1500);
+        } else {
+          showAlert('Payment Failed', response.message || 'Unable to record payment. Please try again.', 'error');
         }
       } catch (error) {
         console.log('Payment error:', error);
@@ -160,6 +165,7 @@ const ReceivePaymentBottomSheet = forwardRef(
           );
         }
       } finally {
+        submitting.current = false;
         setLoading(false);
       }
     };
@@ -198,7 +204,8 @@ const ReceivePaymentBottomSheet = forwardRef(
         <BaseBottomSheet
           ref={ref}
           title="Receive Payment"
-          snapPoints={['75%']}
+          snapPoints={['90%']}
+          subtitle="Record a payment received against this invoice."
           showHeader
           initialSnapIndex={-1}
           contentType="scroll"
@@ -239,7 +246,7 @@ const ReceivePaymentBottomSheet = forwardRef(
           }
         >
           <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             style={styles.container}
           >
             {/* ── Invoice Summary ── */}
@@ -276,7 +283,7 @@ const ReceivePaymentBottomSheet = forwardRef(
                     variant="bodyMedium"
                     style={{ color: theme.colors.onSurface, fontWeight: '500' }}
                   >
-                    {formatCurrency(Math.round(invoiceData?.grandTotal) || 0)}
+                    {formatCurrency(invoiceData?.grandTotal || 0)}
                   </Text>
                 </View>
 
@@ -321,23 +328,19 @@ const ReceivePaymentBottomSheet = forwardRef(
                 mode="outlined"
                 value={form.amount}
                 onChangeText={text =>
-                  handleChange('amount', text.replace(/[^0-9]/g, ''))
+                  /^\d*(\.\d{0,2})?$/.test(text) && handleChange('amount', text)
                 }
                 onBlur={() => handleBlur('amount')}
                 style={styles.input}
                 left={<TextInput.Icon icon="currency-inr" />}
                 right={
                   dueAmount > 0 ? (
-                    <TextInput.Icon
-                      icon="autorenew"
-                      onPress={setFullAmount}
-                      forceTextInputFocus={false}
-                    />
+                    <TextInput.Affix text="Full" onPress={setFullAmount} />
                   ) : null
                 }
                 keyboardType="decimal-pad"
                 error={touched.amount && !!errors.amount}
-                disabled={dueAmount <= 0}
+                disabled={loading || dueAmount <= 0}
                 outlineColor={theme.colors.outline}
                 activeOutlineColor={theme.colors.primary}
                 theme={{ roundness: 12 }}
@@ -375,6 +378,7 @@ const ReceivePaymentBottomSheet = forwardRef(
                   return (
                     <TouchableOpacity
                       key={method.value}
+                      disabled={loading}
                       onPress={() =>
                         handleChange('paymentMethod', method.value)
                       }
@@ -419,7 +423,11 @@ const ReceivePaymentBottomSheet = forwardRef(
 
               {/* Payment Reference / Note */}
               <TextInput
-                label="Payment Reference (Optional)"
+                label="Payment Reference / Note"
+                placeholder="Optional note (max 100 characters)"
+                maxLength={100}
+                multiline
+                disabled={loading}
                 mode="outlined"
                 value={form.note}
                 onChangeText={text => handleChange('note', text)}

@@ -1,3 +1,6 @@
+import { isService } from '../../utils/itemType';
+import { TourTarget } from '../../components/TourTarget';
+import { VoiceSearchInput } from '../../components/VoiceSearch';
 // /mnt/data/AddItems.jsx
 import React, {
   useState,
@@ -41,10 +44,13 @@ import Fuse from 'fuse.js';
 import { TextSkeleton, ProductListSkeleton } from '../../components/Skeletons';
 import CartBottomSheet from '../../components/BottomSheet/CartBottomSheet';
 import { useAuth, permissions } from '../../context/AuthContext';
+import PurchaseRateInfo from '../../components/PurchaseRateInfo';
+import { useRefreshStoreSettings } from '../../hooks/useRefreshStoreSettings';
 
 const { height: screenHeight } = Dimensions.get('window');
 
 const AddItems = () => {
+  useRefreshStoreSettings();
   const theme = useTheme();
   const navigation = useNavigation();
   const route = useRoute();
@@ -726,7 +732,7 @@ const AddItems = () => {
                   numberOfLines={2}
                   ellipsizeMode="tail"
                 >
-                  {highlightMatch(product, 'name', searchQuery)}
+                  {highlightMatch(product, 'name', searchQuery)}{isService(product) ? ' · Service' : ''}
                 </Text>
 
                 {/* {product.sku && <Badge style={styles.skuBadge}>{product.sku}</Badge>} */}
@@ -816,7 +822,8 @@ const AddItems = () => {
               </View>
 
               {/* Stock Indicator */}
-              {isStockEnabled && product.currentStock !== undefined && (
+              <PurchaseRateInfo product={product} context={isPurchase ? 'purchase' : 'sale'} />
+              {isStockEnabled && !isService(product) && product.currentStock !== undefined && (
                 <View
                   style={[
                     styles.stockBadge,
@@ -1086,7 +1093,7 @@ const AddItems = () => {
       >
         <Navbar title="Add Items" navigation={navigation} />
         <View style={styles.content}>
-          <View
+          <TourTarget hint="Find a product by name or SKU."
             style={{
               flexDirection: 'row',
               alignItems: 'center',
@@ -1094,7 +1101,8 @@ const AddItems = () => {
               marginBottom: 8,
             }}
           >
-            <TextInput
+            <VoiceSearchInput
+              searchBar
               ref={searchInputRef}
               label="Search Items"
               placeholder="Search by name or SKU..."
@@ -1126,18 +1134,14 @@ const AddItems = () => {
               }}
             />
 
-            {hasPermission(permissions.CAN_MANAGE_PRODUCTS) && (
-              <IconButton
-                icon="plus-circle"
+          </TourTarget>
+
+          {hasPermission(permissions.CAN_MANAGE_PRODUCTS) && (
+            <TourTarget hint="Create a missing product here." style={styles.createItemSection}>
+              <Button
+                icon="plus-circle-outline"
                 mode="contained"
-                size={28}
-                style={{
-                  marginBottom: 0,
-                  marginLeft: 8,
-                  marginRight: 4,
-                  alignSelf: 'center', // force center alignment
-                  padding: 0, // remove extra IconButton padding
-                }}
+                contentStyle={styles.createItemButton}
                 onPress={() => {
                   navigation.push('AddItem', {
                     name: searchQuery,
@@ -1178,12 +1182,14 @@ const AddItems = () => {
                     },
                   });
                 }}
-              />
-            )}
-          </View>
+              >
+                Create Item
+              </Button>
+            </TourTarget>
+          )}
 
           {/* Items List (merged catalog + cart) */}
-          <View style={styles.cartSection}>
+          <TourTarget hint="Review the selected items and quantities." style={styles.cartSection}>
             <View style={styles.cartHeader}>
               <Text variant="labelLarge" style={styles.sectionTitle}>
                 Items List
@@ -1267,7 +1273,7 @@ const AddItems = () => {
                 }
               />
             )}
-          </View>
+          </TourTarget>
         </View>
 
         {/* Footer */}
@@ -1275,7 +1281,7 @@ const AddItems = () => {
           style={[styles.footer, { backgroundColor: theme.colors.surface }]}
           elevation={6}
         >
-          <View style={styles.footerCompact}>
+          <TourTarget hint="Check the total before returning to the invoice." style={styles.footerCompact}>
             {/* Left: Totals */}
             <View style={styles.footerSummary}>
               <Text variant="labelMedium" style={styles.summaryValue}>
@@ -1319,7 +1325,7 @@ const AddItems = () => {
                 Add ({totals.itemCount})
               </Button>
             </View>
-          </View>
+          </TourTarget>
         </Surface>
       </SafeAreaView>
       <CartBottomSheet
@@ -1346,6 +1352,13 @@ const AddItems = () => {
 };
 
 const styles = StyleSheet.create({
+  createItemSection: {
+    paddingHorizontal: 8,
+    marginBottom: 12,
+  },
+  createItemButton: {
+    minHeight: 48,
+  },
   container: { flex: 1 },
   content: { flex: 1 },
   searchSection: {

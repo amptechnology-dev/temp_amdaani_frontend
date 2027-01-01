@@ -1,9 +1,10 @@
+import { TourTarget } from '../../components/TourTarget';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import React, { useEffect, useState } from 'react';
 import {
   View,
-  ScrollView,
   StyleSheet,
-  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import {
   TextInput,
@@ -165,14 +166,18 @@ const AdjustStock = ({ navigation }) => {
               onBackPress={() => navigation.goBack()}
             />
 
-            <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-              <ScrollView
+            <View style={{ flex: 1 }}>
+              <KeyboardAwareScrollView
+                enableOnAndroid
+                extraScrollHeight={24}
+                enableResetScrollToCoords={false}
+                keyboardDismissMode="on-drag"
                 style={styles.container}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
               >
                 {/* 🔘 Action Type */}
-                <Text style={styles.label}>Select Action</Text>
+                <TourTarget hint="Choose how the adjustment should change stock."><Text style={styles.label}>Select Action</Text></TourTarget>
                 <SegmentedButtons
                   value={values.actionType}
                   onValueChange={val => setFieldValue('actionType', val)}
@@ -233,7 +238,7 @@ const AdjustStock = ({ navigation }) => {
                 />
 
                 {/* 📦 Quantity */}
-                <TextInput
+                <TourTarget hint="Enter the quantity affected by this adjustment."><TextInput
                   label="Quantity"
                   mode="outlined"
                   value={values.quantity}
@@ -244,7 +249,7 @@ const AdjustStock = ({ navigation }) => {
                   placeholder="Enter quantity"
                   left={<TextInput.Icon icon="cube-outline" />}
                   theme={{ roundness: 12 }}
-                />
+                /></TourTarget>
                 {touched.quantity && errors.quantity && (
                   <Text
                     style={[styles.errorText, { color: theme.colors.error }]}
@@ -254,7 +259,7 @@ const AdjustStock = ({ navigation }) => {
                 )}
 
                 {/* 💰 Rate */}
-                <TextInput
+                <TourTarget hint="Enter the cost per unit for stock valuation."><TextInput
                   label="Cost Price"
                   mode="outlined"
                   value={values.rate}
@@ -265,7 +270,7 @@ const AdjustStock = ({ navigation }) => {
                   placeholder="Enter cost price"
                   left={<TextInput.Icon icon="currency-inr" />}
                   theme={{ roundness: 12 }}
-                />
+                /></TourTarget>
                 {touched.rate && errors.rate && (
                   <Text
                     style={[styles.errorText, { color: theme.colors.error }]}
@@ -296,10 +301,10 @@ const AdjustStock = ({ navigation }) => {
                     {errors.remarks}
                   </Text>
                 )}
-              </ScrollView>
-            </KeyboardAvoidingView>
+              </KeyboardAwareScrollView>
+            </View>
 
-            <View style={styles.footer}>
+            <TourTarget hint="Check the quantity and reason before saving." style={styles.footer}>
               <Button
                 mode="contained"
                 onPress={handleSubmit}
@@ -310,7 +315,7 @@ const AdjustStock = ({ navigation }) => {
               >
                 {values.actionType === 'add' ? 'Add Stock' : 'Reduce Stock'}
               </Button>
-            </View>
+            </TourTarget>
           </>
         )}
       </Formik>

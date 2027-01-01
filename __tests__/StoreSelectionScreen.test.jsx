@@ -21,6 +21,8 @@ jest.mock('react-native-paper/lib/module/components/ActivityIndicator', () => 'A
 jest.mock('react-native-paper/lib/module/components/Button/Button', () => 'Button');
 jest.mock('react-native-paper/lib/module/components/Typography/Text', () => 'Text');
 jest.mock('react-native-paper/lib/module/core/theming', () => ({ useTheme: () => ({ colors: {} }) }));
+jest.mock('react-native-paper/lib/module/components/Avatar/Avatar', () => ({ Icon: 'AvatarIcon' }));
+jest.mock('react-native-paper/lib/module/components/Surface', () => 'Surface');
 jest.mock('react-native-element-dropdown', () => ({ Dropdown: 'Dropdown' }));
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 

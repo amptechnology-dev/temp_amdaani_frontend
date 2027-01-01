@@ -36,6 +36,16 @@ class PrinterModule(private val reactCtx: ReactApplicationContext) :
 
     override fun getName() = NAME
 
+    @ReactMethod
+    fun printInvoicePdf(path: String, mode: String, promise: Promise) {
+        val activity = reactCtx.currentActivity
+        if (activity == null) {
+            promise.reject("INVOICE_PRINT", "Open the app before printing")
+            return
+        }
+        InvoicePdfPrinter.print(activity, path, mode, promise)
+    }
+
     // -------------------- Bluetooth --------------------
 
     @ReactMethod

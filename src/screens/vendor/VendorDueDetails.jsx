@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import { TourTarget } from '../../components/TourTarget';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   View,
   StyleSheet,
@@ -20,7 +21,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import api from '../../utils/api';
 import Navbar from '../../components/Navbar';
-import ReceivePaymentBottomSheet from '../../components/BottomSheet/RecieveDuesBottomSheet';
 import PurchaseDuesBottomSheet from '../../components/BottomSheet/PurchaseDuesBottomSheet';
 
 const VendorDueDetails = () => {
@@ -29,6 +29,7 @@ const VendorDueDetails = () => {
   const theme = useTheme();
   const navigation = useNavigation();
 
+  const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [customer, setCustomer] = useState(null);
@@ -37,43 +38,52 @@ const VendorDueDetails = () => {
 
   const receivePaymentBottomSheetRef = React.useRef(null);
 
-  const fetchDueDetails = async () => {
+  const fetchDueDetails = useCallback(async () => {
+    setError('');
     try {
+      if (!id) throw new Error('Vendor ID is missing.');
       const res = await api.get(`/vendor/due/${id}`);
       // console.log("Due Response", res)
       if (res.success) {
         setCustomer(res.data.vendor);
-        console.log('dew vendor', res.data.vendor);
-        setInvoices(res.data.purchases);
+        setInvoices(res.data.purchases || []);
+      } else {
+        throw new Error(res.message || 'Unable to load vendor due details.');
       }
     } catch (err) {
-      // console.log('Error fetching due details:', err);
+      setError(err.message || 'Unable to load vendor due details. Please try again.');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [id]);
 
   useEffect(() => {
-    if (id) fetchDueDetails();
-  }, [id]);
+    fetchDueDetails();
+  }, [fetchDueDetails]);
 
   const onRefresh = () => {
     setRefreshing(true);
     fetchDueDetails();
   };
 
-  const handlePaymentSuccess = updatedInvoice => {
+  const handlePaymentSuccess = data => {
+    const updated = data?.updatedPurchase;
+    if (updated) {
+      setInvoices(current => current.map(invoice => invoice._id === updated._id
+        ? { ...invoice, ...updated } : invoice).filter(invoice => Number(invoice.amountDue) > 0));
+    }
+    setSelectedInvoice(null);
     fetchDueDetails();
   };
 
   const openReceivePaymentSheet = invoice => {
-    setSelectedInvoice(invoice);
+    setSelectedInvoice({ ...invoice });
     receivePaymentBottomSheetRef.current?.present();
   };
 
   const getTotalDue = () => {
-    return invoices.reduce((sum, inv) => sum + inv.amountDue, 0);
+    return invoices.reduce((sum, inv) => sum + (Number(inv.amountDue) || 0), 0);
   };
 
   // console.log("-->costomer",customer)
@@ -156,7 +166,7 @@ const VendorDueDetails = () => {
             variant="titleLarge"
             style={{ marginTop: 16, color: theme.colors.onSurface }}
           >
-            Customer Not Found
+            Vendor Not Found
           </Text>
           <Text
             variant="bodyMedium"
@@ -166,7 +176,7 @@ const VendorDueDetails = () => {
               textAlign: 'center',
             }}
           >
-            Unable to load customer details. Please try again.
+            {error || 'Unable to load vendor details. Please try again.'}
           </Text>
           <IconButton
             icon="refresh"
@@ -202,12 +212,17 @@ const VendorDueDetails = () => {
           />
         }
       >
+        <View style={styles.sectionHeaderContainer}>
+          <Text style={{ flex: 1, color: theme.colors.onSurfaceVariant }}>Outstanding purchases and payment settlement</Text>
+          <Button icon="refresh" onPress={onRefresh} loading={refreshing} disabled={refreshing}>Refresh</Button>
+        </View>
+        {!!error && <Text accessibilityRole="alert" style={{ marginHorizontal: 16, color: theme.colors.error }}>{error}</Text>}
         {/* Header Summary Card */}
         <Card
           style={[styles.headerCard, { backgroundColor: theme.colors.surface }]}
         >
           <Card.Content>
-            <View style={styles.headerContent}>
+            <TourTarget hint="Check the vendor before reviewing bills." style={styles.headerContent}>
               <Avatar.Icon
                 size={60}
                 icon="account"
@@ -266,12 +281,13 @@ const VendorDueDetails = () => {
                   </View>
                 )}
               </View>
-            </View>
+            </TourTarget>
 
             <Divider style={{ marginVertical: 16 }} />
 
+            <Text style={{ marginBottom: 12, color: theme.colors.onSurfaceVariant }}>Purchases: {invoices.length}</Text>
             {/* Quick Stats */}
-            <View style={styles.statsGrid}>
+            <TourTarget hint="Compare the outstanding total with unpaid and partially paid purchases." style={styles.statsGrid}>
               <View style={styles.statItem}>
                 <Text
                   variant="labelSmall"
@@ -338,7 +354,7 @@ const VendorDueDetails = () => {
                   {partialInvoices}
                 </Text>
               </View>
-            </View>
+            </TourTarget>
           </Card.Content>
         </Card>
 
@@ -348,7 +364,7 @@ const VendorDueDetails = () => {
             variant="titleLarge"
             style={{ color: theme.colors.onSurface, fontWeight: '700' }}
           >
-            Due Invoices
+            Due Purchases
           </Text>
           <Chip
             icon="file-document-multiple"
@@ -374,7 +390,7 @@ const VendorDueDetails = () => {
             >
               <Card.Content>
                 {/* Invoice Header */}
-                <View style={styles.invoiceHeader}>
+                <TourTarget hint="Identify the supplier bill before recording payment." style={styles.invoiceHeader}>
                   <View style={styles.invoiceTitle}>
                     <Text
                       onPress={() =>
@@ -414,12 +430,12 @@ const VendorDueDetails = () => {
                   >
                     {invoice.paymentStatus.toUpperCase()}
                   </Chip>
-                </View>
+                </TourTarget>
 
                 <Divider style={{ marginVertical: 12 }} />
 
                 {/* Invoice Amounts */}
-                <View style={styles.amountsContainer}>
+                <TourTarget hint="Check how much you have already paid." style={styles.amountsContainer}>
                   <View style={styles.amountRow}>
                     <Text
                       variant="bodyMedium"
@@ -480,7 +496,7 @@ const VendorDueDetails = () => {
                   >
                     Send Payment
                   </Button>
-                </View>
+                </TourTarget>
 
                 {/* Progress Bar */}
                 {invoice.paymentStatus === 'partial' && (
@@ -523,6 +539,16 @@ const VendorDueDetails = () => {
           );
         })}
 
+        {invoices.length > 0 && (
+          <Card style={styles.headerCard}>
+            <Card.Content>
+              <Text variant="titleMedium">Total</Text>
+              <View style={styles.amountRow}><Text>Grand Total</Text><Text>{formatCurrency(invoices.reduce((sum, invoice) => sum + (Number(invoice.grandTotal) || 0), 0))}</Text></View>
+              <View style={styles.amountRow}><Text>Paid</Text><Text style={{ color: theme.colors.primary }}>{formatCurrency(invoices.reduce((sum, invoice) => sum + (Number(invoice.amountPaid) || 0), 0))}</Text></View>
+              <View style={styles.amountRow}><Text>Due</Text><Text style={{ color: theme.colors.error, fontWeight: '700' }}>{formatCurrency(totalDue)}</Text></View>
+            </Card.Content>
+          </Card>
+        )}
         {/* Empty State */}
         {invoices.length === 0 && (
           <Card
@@ -556,7 +582,7 @@ const VendorDueDetails = () => {
                   textAlign: 'center',
                 }}
               >
-                All invoices for this customer are fully paid.
+                All purchases for this vendor are fully paid.
               </Text>
             </Card.Content>
           </Card>

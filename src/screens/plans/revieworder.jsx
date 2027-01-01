@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import React, { use, useState } from 'react';
 import { View, ScrollView, TouchableOpacity } from 'react-native';
@@ -8,6 +9,8 @@ import {
   Divider,
   TextInput,
   ActivityIndicator,
+  Switch,
+  Icon,
 } from 'react-native-paper';
 import Navbar from '../../components/Navbar';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -22,6 +25,7 @@ const ReviewOrder = () => {
   const [gstin, setGstin] = useState('');
   const [couponApplied, setCouponApplied] = useState(false);
 
+  const [autoPayPreview, setAutoPayPreview] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const initiatePayment = async () => {
@@ -30,16 +34,19 @@ const ReviewOrder = () => {
       setLoading(true);
       const res = await api.post('/subscription/initiate-payment', {
         planId: plan._id,
-        amount: calculateTotal(), // already number now
-        gstin: gstin || null,
-        couponCode: couponApplied ? couponCode : null,
+        platform: 'web',
+        ...(gstin && { gstin }),
+        ...(couponApplied && { couponCode }),
       });
 
       if (res.success) {
         const { paymentUrl, formData } = res.data;
-        navigation.navigate('PaymentScreen', { paymentUrl, formData });
+        navigation.navigate('PaymentScreen', {
+          paymentUrl, formData, planId: plan._id,
+          paymentType: plan.planType === 'topup' ? 'topup' : 'plan',
+        });
       }
-      console.log(res);
+
     } catch (err) {
       console.error(err);
     } finally {
@@ -107,7 +114,7 @@ const ReviewOrder = () => {
       >
         <ScrollView showsVerticalScrollIndicator={false}>
           {/* Selected Plan Details */}
-          <View
+          <TourTarget hint="Verify the plan you selected."
             style={{
               //backgroundColor: theme.colors.elevation.level2,
               backgroundColor: hexToRgba(plan.color, 0.15),
@@ -162,10 +169,10 @@ const ReviewOrder = () => {
                 )}
               </View>
             </View>
-          </View>
+          </TourTarget>
 
           {/* Coupon Section */}
-          <View
+          <TourTarget hint="Enter and apply a coupon before checkout."
             style={{
               backgroundColor: theme.colors.elevation.level2,
               borderRadius: 8,
@@ -220,10 +227,10 @@ const ReviewOrder = () => {
                 Coupon applied successfully!
               </Text>
             )}
-          </View>
+          </TourTarget>
 
           {/* Price Details */}
-          <View
+          <TourTarget hint="Check the discount, tax and final total."
             style={{
               backgroundColor: theme.colors.elevation.level2,
               borderRadius: 8,
@@ -295,10 +302,21 @@ const ReviewOrder = () => {
                 ₹{calculateTotal()}
               </Text>
             </View>
-          </View>
+          </TourTarget>
 
           {/* Features Included */}
-          <View
+          <View style={{padding:16, borderRadius:16, marginBottom:16, backgroundColor:theme.colors.elevation.level2}}>
+            <View style={{flexDirection:'row',gap:10,alignItems:'center'}}>
+              <Icon source="calendar-sync-outline" size={24} color={theme.colors.primary}/>
+              <Text variant="titleMedium" style={{flex:1,fontWeight:'700'}}>AutoPay</Text>
+              <Text variant="labelMedium" style={{color:theme.colors.primary}}>Preview only</Text>
+              <Switch accessibilityLabel="Preview AutoPay" value={autoPayPreview} onValueChange={setAutoPayPreview}/>
+            </View>
+            <Text variant="bodyMedium" style={{marginTop:6,color:theme.colors.onSurfaceVariant}}>
+              {autoPayPreview ? 'Automatic renewal preview. Checkout is still a one-time payment. No recurring charges will be set up.' : 'Renew your subscription automatically when your plan ends. This feature is coming soon.'}
+            </Text>
+          </View>
+          <TourTarget hint="Review the features included in the plan."
             style={{
               backgroundColor: theme.colors.elevation.level2,
               borderRadius: 8,
@@ -340,7 +358,7 @@ const ReviewOrder = () => {
                 </Text>
               </View>
             ))}
-          </View>
+          </TourTarget>
         </ScrollView>
 
         {/* Continue Button */}

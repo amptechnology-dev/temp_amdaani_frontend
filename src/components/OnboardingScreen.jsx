@@ -1,3 +1,4 @@
+import { TourTarget } from './TourTarget';
 // src/screens/OnboardingScreen.jsx
 import React, { useState, useRef, useEffect } from 'react';
 import {
@@ -151,7 +152,7 @@ const OnboardingScreen = () => {
                     </Text>
                 </View>
                 {currentIndex < slides.length - 1 && (
-                    <TouchableOpacity
+                    <TourTarget as={TouchableOpacity} hint="Skip the introduction to get started."
                         onPress={completeOnboarding}
                         style={[
                             styles.skipButton,
@@ -160,12 +161,12 @@ const OnboardingScreen = () => {
                         <Text style={[styles.skipText, { color: theme.colors.primary }]}>
                             Skip
                         </Text>
-                    </TouchableOpacity>
+                    </TourTarget>
                 )}
             </View>
 
             {/* Main Carousel - Fixed ScrollView */}
-            <View style={styles.carouselWrapper}>
+            <TourTarget hint="Swipe through these slides to discover Amdaani features." style={styles.carouselWrapper}>
                 <Animated.ScrollView
                     ref={scrollViewRef}
                     horizontal
@@ -190,12 +191,12 @@ const OnboardingScreen = () => {
                         />
                     ))}
                 </Animated.ScrollView>
-            </View>
+            </TourTarget>
 
             {/* Bottom Section */}
             <View style={styles.bottomContainer}>
                 {/* Modern Pagination */}
-                <View style={styles.paginationWrapper}>
+                <TourTarget hint="These dots show your progress through the introduction." style={styles.paginationWrapper}>
                     {slides.map((item, index) => (
                         <PaginationDot
                             key={item.id}
@@ -206,7 +207,7 @@ const OnboardingScreen = () => {
                             theme={theme}
                         />
                     ))}
-                </View>
+                </TourTarget>
 
                 {/* Action Button - Fixed */}
                 <Button
@@ -231,7 +232,7 @@ const OnboardingScreen = () => {
 // ✅ Animated Gradient Background
 const AnimatedGradientBackground = ({ scrollX, slides, theme }) => {
     return (
-        <View style={styles.gradientContainer}>
+        <TourTarget hint="Continue to the next step here." style={styles.gradientContainer}>
             {slides.map((slide, index) => {
                 const animatedStyle = useAnimatedStyle(() => {
                     const inputRange = [
@@ -269,7 +270,7 @@ const AnimatedGradientBackground = ({ scrollX, slides, theme }) => {
                     </Animated.View>
                 );
             })}
-        </View>
+        </TourTarget>
     );
 };
 

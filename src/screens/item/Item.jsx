@@ -1,3 +1,10 @@
+import {catalogueKey} from '../../utils/itemCatalogue';
+import { itemTypeOf, isService } from '../../utils/itemType';
+import BillActions from '../../components/BillActions';
+import { openItemEditor } from '../../utils/itemEditor';
+import { TourTarget } from '../../components/TourTarget';
+import api from '../../utils/api';
+import { VoiceSearchbar } from '../../components/VoiceSearch';
 import React, {
   useState,
   useEffect,
@@ -6,17 +13,20 @@ import React, {
   useRef,
 } from 'react';
 import {
+  Platform,
+  Text as RNText,
   View,
   StyleSheet,
   FlatList,
   RefreshControl,
+  Pressable,
   TouchableOpacity,
 } from 'react-native';
 import {
   Text,
+  Portal,
   useTheme,
   Chip,
-  Searchbar,
   ActivityIndicator,
   FAB,
   Icon,
@@ -30,6 +40,8 @@ import Toast from 'react-native-toast-message';
 import CarouselSlider from '../../components/CarouselSlider';
 import { ProductListSkeleton } from '../../components/Skeletons';
 import Navbar from '../../components/Navbar';
+import BarcodeScannerModal from '../../components/BarcodeScannerModal';
+import { normalizeBarcode, productHasBarcode, productMatchesSearch } from '../../utils/barcode';
 import {
   SafeAreaView,
   useSafeAreaInsets,
@@ -37,33 +49,22 @@ import {
 import AdjustStockBottomSheet from '../../components/BottomSheet/AdjustStocksBottmSheet';
 import SelectStockReasonBottomSheet from '../../components/BottomSheet/SelectStockReasonBottomSheet';
 
-// ─── Filter chip types ────────────────────────────────────────────────────────
-// Each chip is either a "sort" type or a "category" type.
-// Sort chips are fixed; category chips are derived from data.
-const CATEGORY_THEMES = [
-  { bg: '#E8F1FF', accent: '#2F6FED' },
-  { bg: '#E6F8F1', accent: '#0F9D6E' },
-  { bg: '#FFF1E3', accent: '#E8830C' },
-  { bg: '#F3E9FF', accent: '#8B4DE0' },
-  { bg: '#FFE9EF', accent: '#E03A6B' },
-  { bg: '#E5F7FA', accent: '#0E9BB0' },
-  { bg: '#FFF9DB', accent: '#C29A00' },
-];
-const themeFor = name => {
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 997;
-  return CATEGORY_THEMES[h % CATEGORY_THEMES.length];
-};
-
 const SORT_MODES = {
   DEFAULT: 'default',
   RECENT: 'recent',
   TOP_SELLING: 'top_selling',
-  RESELLING: 'reselling',
+  SERVICES: 'services',
+  LOW: 'low',
+  OUT: 'out',
+  IN: 'in',
 };
 
 // Fixed sort chips that always appear first
 const SORT_CHIPS = [
+  { kind: 'sort', mode: SORT_MODES.SERVICES, label: 'Services', icon: 'briefcase-outline' },
+  { kind: 'sort', mode: SORT_MODES.LOW, label: 'Low Stock', icon: 'alert-outline' },
+  { kind: 'sort', mode: SORT_MODES.OUT, label: 'Not in Stock', icon: 'package-variant' },
+  { kind: 'sort', mode: SORT_MODES.IN, label: 'In Stock', icon: 'check-circle-outline' },
   {
     kind: 'sort',
     mode: SORT_MODES.RECENT,
@@ -76,23 +77,26 @@ const SORT_CHIPS = [
     label: 'Top Selling',
     icon: 'fire',
   },
-  {
-    kind: 'sort',
-    mode: SORT_MODES.RESELLING,
-    label: 'Re-selling',
-    icon: 'refresh',
-  },
 ];
+
+const RealTourTarget = TourTarget;
+
+// Cheap stand-in for TourTarget on list rows
+const PlainTarget = ({ as: As = View, hint, children, ...props }) => (
+  <As {...props}>{children}</As>
+);
 
 const Item = ({ navigation }) => {
   const theme = useTheme();
-  const { isStockEnabled, hasPermission } = useAuth();
+  const { authState, isStockEnabled, isBatchTrackingEnabled, hasPermission } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [sortMode, setSortMode] = useState(SORT_MODES.DEFAULT);
   const route = useRoute();
   const fromMenu = route.params?.fromMenu;
+  const StockLayer = route.name === 'Item' && !fromMenu ? Portal : React.Fragment;
+  const openItem = useCallback(item => openItemEditor(navigation, item), [navigation]);
 
 
   const adjustSheetRef = useRef(null);
@@ -102,6 +106,12 @@ const Item = ({ navigation }) => {
   const [selectedProductForStock, setSelectedProductForStock] = useState(null);
   const [openToken, setOpenToken] = useState(0);
   const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [scannerVisible, setScannerVisible] = useState(false);
+  useEffect(() => {
+    if (!isBatchTrackingEnabled) setScannerVisible(false);
+  }, [isBatchTrackingEnabled]);
+  const [scannedCode, setScannedCode] = useState('');
+  const closeScanner = useCallback(() => setScannerVisible(false), []);
 
   useEffect(() => {
     const handle = setTimeout(() => setDebouncedQuery(searchQuery), 300);
@@ -114,6 +124,7 @@ const Item = ({ navigation }) => {
   const transformItem = useCallback(
     item => ({
       id: item._id,
+      type: itemTypeOf(item),
       name: item.name,
       category: item.category ? item.category : null,
       price: item.sellingPrice,
@@ -123,10 +134,11 @@ const Item = ({ navigation }) => {
       discountPercentage: item.discountPercentage || 0,
       purchaseDiscountType: item.purchaseDiscountType || 'amount',
       purchaseDiscountPercentage: item.purchaseDiscountPercentage || 0,
-      purchaseDiscountPrice: item.purchaseDiscountPrice || 0,
+      purchaseDiscountPrice: item.purchaseDiscount ?? item.purchaseDiscountPrice ?? 0,
       isTaxInclusive: item.isTaxInclusive ?? false,
       isPurchaseTaxInclusive: item.isPurchaseTaxInclusive ?? false,
       gstRate: item.gstRate || 0,
+      purchaseGstRate: item.purchaseGstRate ?? item.gstRate ?? 0,
       sellCount: item.sellCount || 0,
       currentStock: item.currentStock || 0,
       costPrice: item.costPrice || 0,
@@ -135,6 +147,10 @@ const Item = ({ navigation }) => {
       status: item.status,
       unit: item.unit,
       sku: item.sku || '',
+      barcodes: item.barcodes || [],
+      barcode: item.barcode,
+      batchNo: item.batchNo,
+      batches: item.batches,
       hsn: item.hsn || '',
       brand: item.brand || '',
       weight: item.weight || 0,
@@ -147,7 +163,7 @@ const Item = ({ navigation }) => {
     [],
   );
 
-  const { items, loading, loadingMore, currentPage, hasNextPage, fetchItems } = useItemPages(transformItem);
+  const { items, loading, loadingMore, currentPage, hasNextPage, fetchItems } = useItemPages(transformItem, true, catalogueKey(authState?.user));
 
   const loadMoreItems = useCallback(() => {
     if (hasNextPage && !loadingMore && !loading) {
@@ -157,13 +173,13 @@ const Item = ({ navigation }) => {
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await fetchItems(1, false);
+    await fetchItems(1, false, true);
     setRefreshing(false);
   }, [fetchItems]);
 
   useFocusEffect(
     useCallback(() => {
-      fetchItems(1, false);
+      fetchItems();
     }, [fetchItems]),
   );
 
@@ -189,8 +205,9 @@ const Item = ({ navigation }) => {
       counts.set(name, (counts.get(name) || 0) + 1);
     });
     return [
-      { name: 'all', label: 'All', count: items.length, ...themeFor('All') },
-      ...Array.from(counts, ([name, count]) => ({ name, label: name, count, ...themeFor(name) })),
+      { name: 'all', label: 'All', count: items.length },
+      ...Array.from(counts, ([name, count]) => ({ name, label: name, count }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
     ];
   }, [items]);
 
@@ -229,11 +246,39 @@ const Item = ({ navigation }) => {
   }, []);
 
   // ─── Filter + sort pipeline ──────────────────────────────────────────────────
+  const storeId = authState?.user?.store?._id;
+  const searchBatches = Boolean(storeId && debouncedQuery.trim() &&
+    (isBatchTrackingEnabled || authState.user.store.settings?.batchNumberTracking));
+  const [batchIndex, setBatchIndex] = useState(null);
+  useEffect(() => {
+    if (!searchBatches || batchIndex?.items === items) return;
+    const controller = new AbortController();
+    api.get('/batch/stock-report', {
+      params: { stock: 'all', expiry: 'all', days: 30 },
+      signal: controller.signal,
+    }).then(response => {
+      if (controller.signal.aborted || !response?.success) return;
+      const index = new Map();
+      for (const product of response.data.products) {
+        index.set(String(product.productId), [product.barcode, ...product.batches.map(batch => batch.batchNo)]);
+      }
+      setBatchIndex({ storeId, index, items });
+    }).catch(() => {
+      if (!controller.signal.aborted) Toast.show({ type: 'info', text1: 'Batch search unavailable' });
+    });
+    return () => controller.abort();
+  }, [searchBatches, storeId, items, batchIndex]);
+
   const searchFiltered = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase();
     if (!q) return items;
-    return items.filter(item => item.name.toLowerCase().includes(q));
-  }, [items, debouncedQuery]);
+    const index = searchBatches && batchIndex?.storeId === storeId ? batchIndex.index : null;
+    const matches = value => String(value ?? '').toLowerCase().includes(q);
+    return items.filter(item => productMatchesSearch(item, q) ||
+      matches(item.category?.name || 'Uncategorised') || matches(item.barcode) ||
+      matches(item.batchNo) || item.batches?.some(batch => matches(batch.batchNo)) ||
+      index?.get(String(item.id))?.some(matches));
+  }, [items, debouncedQuery, batchIndex, searchBatches, storeId]);
 
   const categoryFiltered = useMemo(() => {
     if (selectedCategory === 'all') return searchFiltered;
@@ -252,11 +297,14 @@ const Item = ({ navigation }) => {
       case SORT_MODES.TOP_SELLING:
         result.sort((a, b) => (b.sellCount || 0) - (a.sellCount || 0));
         break;
-      case SORT_MODES.RESELLING:
-        result = result
-          .filter(item => (item.sellCount || 0) > 0)
-          .sort((a, b) => (b.sellCount || 0) - (a.sellCount || 0));
-        break;
+      case SORT_MODES.SERVICES:
+        return result.filter(isService);
+      case SORT_MODES.LOW:
+        return result.filter(item => !isService(item) && item.currentStock > 0 && item.currentStock <= 5);
+      case SORT_MODES.OUT:
+        return result.filter(item => !isService(item) && item.currentStock <= 0);
+      case SORT_MODES.IN:
+        return result.filter(item => !isService(item) && item.currentStock > 0);
       case SORT_MODES.DEFAULT:
       default:
         result.sort((a, b) => (b.sellCount || 0) - (a.sellCount || 0));
@@ -314,18 +362,23 @@ const Item = ({ navigation }) => {
     );
   };
 
+  const canAdjustStock = isStockEnabled && hasPermission(permissions.CAN_MANAGE_STOCKS);
+
   const renderItemCard = useCallback(
-    ({ item }) => {
+    ({ item, index }) => {
+      const TourTarget = index === 0 ? RealTourTarget : PlainTarget;
+      const Text = RNText; // lighter Text for rows
       const isTopSelling =
         topSellingProduct &&
         item.id === topSellingProduct.id &&
         (item.sellCount || 0) > 0;
 
+      const categoryName = item.category?.name?.trim();
+      const hasCategory = !!categoryName && !/^no category$/i.test(categoryName);
       const displayPrice =
         item.discountPrice > 0 ? item.price - item.discountPrice : item.price;
 
-      const showStockButton =
-        isStockEnabled && hasPermission(permissions.CAN_MANAGE_STOCKS);
+      const showStockButton = canAdjustStock && !isService(item);
 
       return (
         <Surface
@@ -359,139 +412,112 @@ const Item = ({ navigation }) => {
             </View>
           )}
 
-          <TouchableOpacity
-            activeOpacity={0.72}
-            style={[
-              styles.cardPressArea,
-              isTopSelling && styles.cardPressAreaWithTag,
-            ]}
-            onPress={() => navigation.navigate('AddItem', { item })}
+          <Pressable
+            android_ripple={{ color: theme.colors.primaryContainer }}
+            accessibilityRole="button"
+            accessibilityLabel={`Open ${item.name}`}
+            style={styles.cardPressArea}
+            onPress={() => openItem(item)}
           >
-            <View style={styles.cardMainRow}>
-              {/* LEFT */}
-              <View style={styles.itemInfo}>
-                <Text
-                  variant="titleSmall"
-                  style={styles.itemName}
-                  numberOfLines={2}
-                >
-                  {item.name}
-                </Text>
-                <Text
-                  variant="bodySmall"
-                  style={[
-                    styles.category,
-                    { color: theme.colors.onSurfaceVariant },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {`${item.category?.name || 'No Category'} • ${item.unit}`}
-                </Text>
-                <View style={styles.metaRow}>
-                  {item.hsn ? (
+            <View>
+              <TourTarget hint="Check the product name, unit and selling price here." style={styles.cardMainRow}>
+                <View style={hasCategory ? styles.equalColumn : styles.itemInfo}>
+                  <Text style={[styles.itemName, { color: theme.colors.onSurface }]}>
+                    {item.name}
+                    {isService(item) && <Text style={[styles.unit, {color: theme.colors.primary}]}> · Service</Text>}
+                    {!!item.unit && (
+                      <Text style={[styles.unit, { color: theme.colors.onSurfaceVariant }]}>
+                        {' · '}{item.unit}
+                      </Text>
+                    )}
+                  </Text>
+                </View>
+                {hasCategory && (
+                  <Text style={[styles.category, { color: theme.colors.onSurfaceVariant }]}>
+                    {categoryName}
+                  </Text>
+                )}
+                <View style={[styles.priceBlock, hasCategory && styles.equalColumn]}>
+                  <Text
+                    style={[styles.price, { color: theme.colors.primary }]}
+                  >
+                    {formatCurrency(displayPrice)}
+                  </Text>
+                  {item.discountPrice > 0 && (
                     <Text
-                      variant="bodySmall"
                       style={[
-                        styles.metaText,
+                        styles.originalPrice,
                         { color: theme.colors.onSurfaceVariant },
                       ]}
-                      numberOfLines={1}
                     >
-                      HSN {item.hsn}
+                      {formatCurrency(item.price)}
                     </Text>
-                  ) : null}
-                  {isStockEnabled && item.currentStock !== undefined && (
-                    <View
-                      style={[
-                        styles.stockBadge,
-                        {
-                          backgroundColor:
-                            item.currentStock <= 5
-                              ? '#ffebee'
-                              : item.currentStock <= 20
-                              ? '#fff3e0'
-                              : '#e8f5e9',
-                          borderWidth: 1,
-                          borderColor:
-                            item.currentStock <= 5
-                              ? '#f44336'
-                              : item.currentStock <= 20
-                              ? '#ff9800'
-                              : '#4caf50',
-                          alignSelf: 'flex-start',
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 10,
-                          fontWeight: '600',
-                          color:
-                            item.currentStock <= 5
-                              ? '#c62828'
-                              : item.currentStock <= 20
-                              ? '#e65100'
-                              : '#2e7d32',
-                        }}
-                      >
-                        {item.currentStock} in stock
-                      </Text>
-                    </View>
                   )}
                 </View>
-              </View>
+              </TourTarget>
 
-              {/* RIGHT */}
-              <View style={styles.rightColumn}>
-                <View style={styles.priceBlock}>
-                  {item.discountPrice > 0 ? (
-                    <>
-                      <Text
-                        style={[styles.price, { color: theme.colors.primary }]}
-                        numberOfLines={1}
-                      >
-                        {formatCurrency(displayPrice)}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.originalPrice,
-                          { color: theme.colors.onSurfaceVariant },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {formatCurrency(item.price)}
-                      </Text>
-                    </>
-                  ) : (
+              <View style={[styles.metaRow, { borderTopColor: theme.colors.outlineVariant }]}>
+                {isStockEnabled && !isService(item) && item.currentStock !== undefined && (
+                  <View
+                    style={[
+                      styles.stockBadge,
+                      {
+                        backgroundColor:
+                          item.currentStock <= 5
+                            ? '#ffebee'
+                            : item.currentStock <= 20
+                            ? '#fff3e0'
+                            : '#e8f5e9',
+                        borderWidth: 1,
+                        borderColor:
+                          item.currentStock <= 5
+                            ? '#f44336'
+                            : item.currentStock <= 20
+                            ? '#ff9800'
+                            : '#4caf50',
+                      },
+                    ]}
+                  >
                     <Text
-                      style={[styles.price, { color: theme.colors.primary }]}
-                      numberOfLines={1}
+                      style={{
+                        fontSize: 10,
+                        fontWeight: '600',
+                        color:
+                          item.currentStock <= 5
+                            ? '#c62828'
+                            : item.currentStock <= 20
+                            ? '#e65100'
+                            : '#2e7d32',
+                      }}
                     >
-                      {formatCurrency(displayPrice)}
-                    </Text>
-                  )}
-                  <View style={styles.soldRow}>
-                    <Icon
-                      source="cart-outline"
-                      size={12}
-                      color={theme.colors.onSurfaceVariant}
-                    />
-                    <Text
-                      style={[
-                        styles.soldText,
-                        { color: theme.colors.onSurfaceVariant },
-                      ]}
-                    >
-                      {item.sellCount} sold
+                      {item.currentStock} in stock
                     </Text>
                   </View>
+                )}
+                <View style={styles.soldRow}>
+                  <Icon
+                    source="cart-outline"
+                    size={15}
+                    color={theme.colors.onSurfaceVariant}
+                  />
+                  <Text
+                    style={[
+                      styles.soldText,
+                      { color: theme.colors.onSurfaceVariant },
+                    ]}
+                  >
+                    {item.sellCount} sold
+                  </Text>
                 </View>
-
                 {showStockButton && (
-                  <TouchableOpacity
+                  <TourTarget as={TouchableOpacity} hint="Open stock adjustment to record a quantity change."
                     activeOpacity={0.85}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    onPress={() => openStockSheet(item, 'add')}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    accessibilityLabel={`Adjust stock for ${item.name}`}
+                    onPress={event => {
+                      event.stopPropagation();
+                      openStockSheet(item, 'add');
+                    }}
                     style={[
                       styles.stockButton,
                       { backgroundColor: theme.colors.primaryContainer },
@@ -508,23 +534,23 @@ const Item = ({ navigation }) => {
                         { color: theme.colors.primary },
                       ]}
                     >
-                      Stock
+                      Adjust Stock
                     </Text>
-                  </TouchableOpacity>
+                  </TourTarget>
                 )}
               </View>
             </View>
-          </TouchableOpacity>
+          </Pressable>
         </Surface>
       );
     },
     [
       topSellingProduct,
       isStockEnabled,
-      hasPermission,
+      canAdjustStock,
       theme.colors,
       formatCurrency,
-      navigation,
+      openItem,
       openStockSheet,
     ],
   );
@@ -555,18 +581,67 @@ const Item = ({ navigation }) => {
     <View
       style={[styles.fixedHeader, { backgroundColor: theme.colors.background }]}
     >
-      {!fromMenu && <CarouselSlider />}
 
-      <Searchbar
-        placeholder="Search items..."
-        onChangeText={setSearchQuery}
-        value={searchQuery}
-        style={styles.searchbar}
-        inputStyle={styles.searchInput}
-      />
+
+      <TourTarget hint="Find stock by item, category, batch or barcode." style={styles.searchRow}>
+        <VoiceSearchbar
+          placeholder="Item, category, batch, barcode"
+          rightMicColor="#1565C0"
+          iconColor="#475569"
+          placeholderTextColor="#64748B"
+          onChangeText={setSearchQuery}
+          value={searchQuery}
+          style={styles.searchbar}
+          inputStyle={styles.searchInput}
+        />
+        {isBatchTrackingEnabled && <TourTarget as={TouchableOpacity} hint="Scan a barcode to look up a product."
+          accessibilityRole="button"
+          accessibilityLabel="Scan barcode"
+          activeOpacity={0.8}
+          onPress={() => setScannerVisible(true)}
+          style={[styles.scanIconButton, { backgroundColor: theme.colors.primaryContainer }]}
+        >
+          <Icon source="barcode-scan" size={22} color={theme.colors.primary} />
+        </TourTarget>}
+      </TourTarget>
+
+      <Text variant="titleSmall" style={styles.categoryHeading}>Categories</Text>
+      {!loading && <FlatList
+        horizontal
+        data={categoryCards}
+        keyExtractor={category => category.name}
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.categoryList}
+        renderItem={({ item: category }) => {
+          const active = selectedCategory === category.name;
+          return (
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={category.label + ', ' + category.count + ' items'}
+              activeOpacity={0.8}
+              onPress={() => setSelectedCategory(previous => previous === category.name ? 'all' : category.name)}
+              style={[styles.categoryCard, {
+                backgroundColor: active ? '#1565C0' : theme.dark ? '#152E4D' : '#E8F1FF',
+                borderColor: active ? '#1565C0' : theme.dark ? '#315580' : '#C6DCFF',
+              }]}
+            >
+              <Text
+                numberOfLines={2}
+                style={[styles.categoryName, {
+                  color: active ? '#FFFFFF' : theme.dark ? '#B9D9FF' : '#1459AD',
+                }]}
+              >
+                {category.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        }}
+      />}
 
       {/* ── Single unified filter row ── */}
-      <View style={styles.filterContainer}>
+      <TourTarget hint="Filter the list by category." style={styles.filterContainer}>
         <FlatList
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -594,59 +669,49 @@ const Item = ({ navigation }) => {
           }}
           contentContainerStyle={styles.filterChipList}
         />
-      </View>
-      <Text variant="titleSmall" style={styles.categoryHeading}>Categories</Text>
-      <FlatList
-        horizontal
-        data={categoryCards}
-        keyExtractor={category => category.name}
-        showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.categoryList}
-        renderItem={({ item: category }) => {
-          const active = selectedCategory === category.name;
-          return (
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={category.label + ', ' + category.count + ' items'}
-              activeOpacity={0.8}
-              onPress={() => setSelectedCategory(previous => previous === category.name ? 'all' : category.name)}
-              style={[styles.categoryCard, {
-                backgroundColor: theme.dark ? theme.colors.surfaceVariant : category.bg,
-                borderColor: active ? theme.colors.primary : 'transparent',
-              }]}
-            >
-              <Icon
-                source={category.name === 'all' ? 'view-grid-outline' : 'shape-outline'}
-                size={18}
-                color={active ? theme.colors.primary : theme.dark ? theme.colors.onSurface : category.accent}
-              />
-              <Text numberOfLines={2} style={styles.categoryName}>{category.label}</Text>
-              {active && (
-                <View style={[styles.categoryIndicator, { backgroundColor: theme.colors.primary }]}>
-                  <Icon source="check" size={10} color={theme.colors.onPrimary} />
-                </View>
-              )}
-            </TouchableOpacity>
-          );
-        }}
-      />
+      </TourTarget>
     </View>
   );
 
   // ─── Main render ──────────────────────────────────────────────────────────────
   return (
     <SafeAreaView
-      edges={['top', 'left', 'right']}
+      edges={fromMenu ? ['top', 'left', 'right'] : ['left', 'right']}
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
-      {fromMenu && <Navbar title={'Items'} />}
+      {fromMenu && <Navbar title={'Items'} showSettings />}
 
       {renderFixedHeader()}
 
+      <BarcodeScannerModal
+        visible={isBatchTrackingEnabled && scannerVisible}
+        onClose={closeScanner}
+        onScanned={async code => {
+          const value = normalizeBarcode(code);
+          setScannedCode(value);
+          setSearchQuery(value);
+          setDebouncedQuery(value);
+          setSelectedCategory('all');
+          setSortMode(SORT_MODES.DEFAULT);
+          // Confirm against a complete, freshly loaded catalogue before creating.
+          const catalogue = await fetchItems(1, false, true);
+          if (!catalogue || !navigation.isFocused() || catalogue.some(item => productHasBarcode(item, value))) return;
+          if (!hasPermission(permissions.CAN_MANAGE_PRODUCTS)) {
+            Toast.show({ type: 'info', text1: 'No item found', text2: 'You do not have permission to add items.' });
+            return;
+          }
+          navigation.navigate('AddItem', {
+            barcode: value,
+            onItemCreated: () => fetchItems(),
+          });
+        }}
+      />
+
       {loading ? <ProductListSkeleton count={6} style={{ paddingTop: 16 }} /> : <FlatList
+        key={selectedCategory}
         data={orderedItems}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         renderItem={renderItemCard}
         keyExtractor={item => item.id}
         ListEmptyComponent={renderEmptyState}
@@ -654,7 +719,7 @@ const Item = ({ navigation }) => {
         contentContainerStyle={[
           styles.listContainer,
           orderedItems.length === 0 && styles.emptyListContainer,
-          { paddingBottom: fromMenu ? 80 + bottom : 50 + bottom },
+          { paddingBottom: fromMenu ? 100 + bottom : 164 + Math.max(bottom, 12) },
         ]}
         refreshControl={
           <RefreshControl
@@ -666,41 +731,32 @@ const Item = ({ navigation }) => {
         onEndReached={loadMoreItems}
         onEndReachedThreshold={0.5}
         showsVerticalScrollIndicator={false}
-        removeClippedSubviews={true}
-        initialNumToRender={10} // ← add this: only render 10 cards on first paint
-        maxToRenderPerBatch={10}
-        updateCellsBatchingPeriod={50} // ← add this: batches renders during fast scroll
-        windowSize={7} // ← lower slightly from 10 → 7 for less memory overhead
+        removeClippedSubviews={Platform.OS === 'android'}
+        initialNumToRender={8}
+        maxToRenderPerBatch={6}
+        updateCellsBatchingPeriod={50}
+        windowSize={5}
       />}
 
       {hasPermission(permissions.CAN_MANAGE_PRODUCTS) && (
-        <FAB
-          variant="primary"
-          style={[
-            styles.fab,
-            {
-              backgroundColor: theme.colors.primary,
-              marginBottom: fromMenu ? 20 + bottom : 68 + Math.max(bottom, 12) + 16,
-            },
-          ]}
-          icon="package-variant-plus"
-          color="white"
-          onPress={() => {
-            if (hasPermission(permissions.CAN_MANAGE_PRODUCTS)) {
-              navigation.navigate('AddItem');
-            } else {
-              Toast.show({
-                type: 'error',
-                text1: 'Permission Denied',
-                text2: 'You do not have permission to create items.',
-              });
-            }
-          }}
-        />
+        <BillActions
+          navigation={navigation}
+          itemMode
+          offset={fromMenu ? 20 + bottom : 84 + Math.max(bottom, 12)}
+        >
+          <FAB
+            variant="primary"
+            style={{ backgroundColor: theme.colors.primary }}
+            icon="package-variant-plus"
+            accessibilityLabel="New item"
+            color="white"
+            onPress={() => navigation.navigate('AddItem')}
+          />
+        </BillActions>
       )}
 
       {isStockEnabled && (
-        <>
+        <StockLayer>
           <AdjustStockBottomSheet
             ref={adjustSheetRef}
             productId={selectedProductForStock?.id}
@@ -708,53 +764,61 @@ const Item = ({ navigation }) => {
             selectedReason={selectedReason}
             initialActionType={actionType}
             openSignal={openToken}
-            onActionTypeChange={setActionType}
-            onOpenReason={() => {
-              adjustSheetRef.current?.close();
-              setTimeout(() => reasonSheetRef.current?.present(), 250);
-            }}
+            onActionTypeChange={value => { setActionType(value); setSelectedReason(null); }}
+            onOpenReason={() => reasonSheetRef.current?.present()}
             onStockAdjusted={() => {
-              setSelectedProductForStock(null);
-              fetchItems(1, false);
+              return fetchItems(1, false);
             }}
           />
           <SelectStockReasonBottomSheet
             ref={reasonSheetRef}
             actionType={actionType}
             selectedReason={selectedReason}
-            onSelect={reasonItem => {
-              setSelectedReason(reasonItem);
-              reasonSheetRef.current?.close();
-              setTimeout(() => adjustSheetRef.current?.present(), 250);
-            }}
+            onSelect={setSelectedReason}
           />
-        </>
+        </StockLayer>
       )}
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
+  searchRow: { flexDirection: 'row', alignItems: 'center', marginTop: 12, marginBottom: 6 },
+  scanIconButton: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginLeft: 8 },
   categoryHeading: { marginTop: 6, marginBottom: 6, fontWeight: '700' },
   categoryList: { paddingRight: 8, paddingBottom: 10 },
-  categoryCard: { width: 56, height: 56, padding: 3, marginRight: 6, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center', gap: 3 },
-  categoryName: { fontSize: 10, lineHeight: 11, fontWeight: '600', textAlign: 'center' },
-  categoryIndicator: { position: 'absolute', top: 3, right: 3, width: 14, height: 14, borderRadius: 7, alignItems: 'center', justifyContent: 'center' },
+  categoryCard: {
+    minWidth: 48,
+    maxWidth: 160,
+    minHeight: 38,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    marginRight: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  categoryName: { fontSize: 12, lineHeight: 15, fontWeight: '600', textAlign: 'center' },
   container: { flex: 1 },
   fixedHeader: {
     paddingHorizontal: 16,
-    paddingTop: 4,
+    paddingTop: 0,
   },
   searchbar: {
-    marginVertical: 6,
+    backgroundColor: '#FFFFFF',
+    flex: 1,
+    marginTop: 0,
+    marginBottom: 0,
     elevation: 0,
     borderRadius: 12,
+    height: 44,
   },
-  searchInput: { fontSize: 14 },
+  searchInput: { color: '#182230', fontSize: 14, minHeight: 0, alignSelf: 'center' },
 
   // ── Unified filter row ──
   filterContainer: {
-    marginBottom: 0,
+    marginBottom: 12,
   },
   filterChipList: {
     paddingRight: 8,
@@ -771,80 +835,74 @@ const styles = StyleSheet.create({
 
   // ── Card ──
   itemCard: {
-    marginBottom: 8,
+    marginBottom: 10,
     borderRadius: 14,
     borderWidth: 1,
     overflow: 'hidden',
     position: 'relative',
   },
   topSellingTag: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
+    alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 3,
     borderBottomRightRadius: 10,
     zIndex: 1,
   },
   topSellingTagText: {
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: '700',
     letterSpacing: 0.3,
   },
   cardPressArea: {
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-  },
-  cardPressAreaWithTag: {
-    paddingTop: 28,
+    minHeight: 84,
+    justifyContent: 'center',
+    paddingVertical: 11,
+    paddingHorizontal: 10,
   },
   cardMainRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 4,
   },
   itemInfo: {
     flex: 1,
-    marginRight: 12,
     minWidth: 0,
   },
   itemName: {
     fontWeight: '700',
-    fontSize: 15,
-    lineHeight: 20,
+    fontSize: 14,
+    lineHeight: 18,
     textTransform: 'capitalize',
-    marginBottom: 4,
+  },
+  unit: {
+    fontWeight: '400',
+    fontSize: 11,
+    lineHeight: 14,
+    textTransform: 'capitalize',
   },
   category: {
-    fontSize: 12,
-    marginBottom: 8,
+    flex: 1,
+    alignSelf: 'center',
+    textAlign: 'center',
+    fontSize: 11,
+    lineHeight: 14,
     textTransform: 'capitalize',
   },
-  metaRow: {
+  equalColumn: { width: '35%' },
+  priceBlock: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    justifyContent: 'flex-end',
     alignItems: 'center',
-  },
-  metaText: {
-    fontSize: 11,
-    fontWeight: '500',
-    marginRight: 8,
-  },
-  rightColumn: {
-    alignItems: 'flex-end',
-    justifyContent: 'flex-start',
-    minWidth: 88,
-    maxWidth: 120,
-  },
-  priceBlock: {
-    alignItems: 'flex-end',
-    marginBottom: 10,
+    columnGap: 5,
+    maxWidth: '48%',
   },
   price: {
-    fontSize: 16,
+    fontSize: 15,
+    lineHeight: 18,
     fontWeight: '700',
     textAlign: 'right',
   },
@@ -852,26 +910,40 @@ const styles = StyleSheet.create({
     fontSize: 11,
     textDecorationLine: 'line-through',
     textAlign: 'right',
-    marginTop: 2,
+    lineHeight: 14,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 4,
+    marginTop: 4,
+    paddingTop: 4,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   soldRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 6,
+    gap: 5,
+    maxWidth: '100%',
   },
   soldText: {
+    flexShrink: 1,
     fontSize: 11,
     fontWeight: '500',
-    marginLeft: 3,
   },
   stockButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    justifyContent: 'center',
+    paddingHorizontal: 9,
+    paddingVertical: 2,
+    minHeight: 28,
     borderRadius: 20,
   },
   stockButtonLabel: {
+    flexShrink: 1,
     fontSize: 11,
     fontWeight: '700',
     marginLeft: 4,
@@ -902,18 +974,12 @@ const styles = StyleSheet.create({
     marginLeft: 8,
     fontSize: 14,
   },
-  fab: {
-    position: 'absolute',
-    margin: 16,
-    right: 0,
-    bottom: 0,
-  },
   stockBadge: {
-    flexDirection: 'row',
+    maxWidth: '100%',
     alignItems: 'center',
     borderRadius: 20,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
   },
 });
 

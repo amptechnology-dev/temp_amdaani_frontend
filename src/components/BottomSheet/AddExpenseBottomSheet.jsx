@@ -381,6 +381,7 @@ const AddExpenseBottomSheet = React.forwardRef(
       <>
         {/* Expense Head Selector */}
         <ExpenseHeadSelectorBottomSheet
+          lazyMount={props.lazyMount}
           ref={headSelectorRef}
           onExpenseHeadSelect={handleHeadSelect}
           selectedExpenseHead={head}
@@ -400,7 +401,7 @@ const AddExpenseBottomSheet = React.forwardRef(
           {...props}
         >
           <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             style={styles.formContainer}
           >
             <View style={styles.form}>

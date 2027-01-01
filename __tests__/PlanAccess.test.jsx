@@ -1,15 +1,17 @@
 /* eslint-env jest */
 import React from 'react';
 import { act, create } from 'react-test-renderer';
+import { BackHandler } from 'react-native';
 import { withStorePlan, usePlanAccess } from '../src/components/PlanAccess';
 
 let mockStatus = 'none';
+let mockFocused = true;
 const mockNavigate = jest.fn();
 const mockAction = jest.fn();
 jest.mock('../src/context/AuthContext', () => ({ useAuth: () => ({
   planStatus: mockStatus, fetchSubscription: jest.fn(), authState: { user: { store: { name: 'Second Store' } } },
 }) }));
-jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: mockNavigate }) }));
+jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: mockNavigate }), useIsFocused: () => mockFocused }));
 jest.mock('react-native-paper/lib/module/components/Dialog/Dialog', () => {
   const Dialog = 'Dialog';
   return { __esModule: true, default: Object.assign(props => require('react').createElement(Dialog, props, props.children), {
@@ -23,7 +25,7 @@ jest.mock('react-native-paper/lib/module/components/Icon', () => 'Icon');
 jest.mock('react-native-paper/lib/module/components/Typography/Text', () => 'Text');
 jest.mock('react-native-paper/lib/module/core/theming', () => ({ useTheme: () => ({ colors: {} }) }));
 
-beforeEach(() => { mockStatus = 'none'; jest.clearAllMocks(); });
+beforeEach(() => { mockStatus = 'none'; mockFocused = true; jest.clearAllMocks(); });
 
 const Protected = withStorePlan(() => <React.Fragment>Protected content</React.Fragment>, 'Purchase Management');
 const nav = { canGoBack: () => true, goBack: jest.fn(), navigate: mockNavigate };
@@ -82,4 +84,38 @@ test('store with a plan opens the feature normally', () => {
   act(() => renderer.root.findByType('entry').props.onPress());
   expect(mockAction).toHaveBeenCalledTimes(1);
   act(() => renderer.unmount());
+});
+
+
+test('clears pending dialogs on blur without flashing when returning', () => {
+  let renderer;
+  act(() => { renderer = create(<Entry />); });
+  act(() => renderer.root.findByType('entry').props.onPress());
+  expect(renderer.root.findAllByType('Dialog')).toHaveLength(1);
+  mockFocused = false;
+  act(() => renderer.update(<Entry />));
+  expect(renderer.root.findAllByType('Dialog')).toHaveLength(0);
+  mockFocused = true;
+  act(() => renderer.update(<Entry />));
+  expect(renderer.root.findAllByType('Dialog')).toHaveLength(0);
+  act(() => renderer.unmount());
+});
+
+
+test('phone Back dismisses a premium dialog without running its action', () => {
+  let onBack;
+  const remove = jest.fn();
+  const spy = jest.spyOn(BackHandler, 'addEventListener').mockImplementation((event, callback) => {
+    onBack = callback;
+    return { remove };
+  });
+  let renderer;
+  act(() => { renderer = create(<Entry />); });
+  act(() => renderer.root.findByType('entry').props.onPress());
+  act(() => expect(onBack()).toBe(true));
+  expect(renderer.root.findAllByType('Dialog')).toHaveLength(0);
+  expect(mockAction).not.toHaveBeenCalled();
+  expect(remove).toHaveBeenCalled();
+  act(() => renderer.unmount());
+  spy.mockRestore();
 });

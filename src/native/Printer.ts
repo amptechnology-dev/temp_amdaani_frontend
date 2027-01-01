@@ -40,6 +40,12 @@ export async function ensureBtPermissions(): Promise<boolean> {
 /*                              Printer API Wrapper                            */
 /* -------------------------------------------------------------------------- */
 export const Printer = {
+  async printInvoicePdf(path: string, mode: 'a4' | 'a5'): Promise<void> {
+    if (!PrinterModule.printInvoicePdf) {
+      throw new Error('Rebuild and reinstall the Android app to enable correct invoice paper sizing.');
+    }
+    await PrinterModule.printInvoicePdf(path, mode);
+  },
   /* ---------------------------- Bluetooth Basics ---------------------------- */
   async isBluetoothAvailable(): Promise<boolean> {
     try {

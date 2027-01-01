@@ -1,3 +1,4 @@
+import { TourTarget } from '../components/TourTarget';
 import MaterialDesignIcons from '@react-native-vector-icons/material-design-icons';
 import React, { useRef, useEffect, useState } from 'react';
 import {
@@ -8,6 +9,8 @@ import {
   Animated,
   Easing,
   PanResponder,
+  Platform,
+  InteractionManager,
 } from 'react-native';
 import { useTheme } from 'react-native-paper';
 import { BlurView } from '@react-native-community/blur';
@@ -66,17 +69,13 @@ const CustomTabBar = ({
   const theme = useTheme();
   const insets = useSafeAreaInsets();
 
-  // Animated rotation value
-  const rotation = useRef(new Animated.Value(0)).current;
-
+  // Prepare the menu after the initial screen settles, not on its first tap.
   useEffect(() => {
-    Animated.timing(rotation, {
-      toValue: fabOpen ? 1 : 0,
-      duration: 350,
-      easing: Easing.out(Easing.quad), // fast → slow rotation
-      useNativeDriver: true,
-    }).start();
-  }, [fabOpen]);
+    const task = InteractionManager.runAfterInteractions(() => {
+      navigation.preload('Menu');
+    });
+    return () => task.cancel();
+  }, [navigation]);
 
   // Show the bar again when switching tabs or opening the FAB menu
   useEffect(() => {
@@ -102,7 +101,6 @@ const CustomTabBar = ({
   const BAR_H = 68;
   const BASE_W = 100;
   const BASE_H = 96;
-  const RADIUS = 46;
   const BORDER = StyleSheet.hairlineWidth * 2;
   const PAD_X = 22;
   const PAD_Y = 14;
@@ -282,41 +280,7 @@ const CustomTabBar = ({
     });
   };
 
-  // Speed drives the stretch and how "clear" the lens becomes
-    useEffect(() => {
-    const id = selectorX.addListener(({ value }) => {
-      selectorValue.current = value;
-      if (!moving.current) {
-        lastX.current = value;
-        return;
-      }
-      const delta = value - lastX.current;
-      lastX.current = value;
-      smooth.current =
-        smooth.current * 0.6 + Math.min(Math.abs(delta) / 25, 1) * 0.4;
-      dirSmooth.current =
-        dirSmooth.current * 0.6 + Math.max(-1, Math.min(1, delta / 25)) * 0.4;
-      stretch.setValue(smooth.current);
-      dir.setValue(dirSmooth.current);
-      lens.setValue(dragging.current ? 1 : Math.min(smooth.current * 2.2, 1));
-
-      // finger held still while dragging: relax the stretch
-      if (dragging.current) {
-        clearTimeout(idleTimer.current);
-        idleTimer.current = setTimeout(() => {
-          dirSmooth.current = 0;
-          Animated.spring(dir, {
-            toValue: 0,
-            friction: 5,
-            tension: 120,
-            useNativeDriver: true,
-          }).start();
-        }, 90);
-      }
-    });
-    return () => selectorX.removeListener(id);
-  }, []);
-
+  // Selector motion stays on the native animation driver.
   // Slide / resize the selector to the active tab (taps, drags, navigation)
   const activeRect = rectOf(state.index);
   useEffect(() => {
@@ -367,8 +331,7 @@ const CustomTabBar = ({
         dragging.current = true;
         zoomIn(latest.current.state.index);
         moving.current = true;
-        dragStartX.current = selectorValue.current;
-        selectorX.stopAnimation();
+        selectorX.stopAnimation(value => { dragStartX.current = value; });
         Animated.timing(lens, {
           toValue: 1,
           duration: 120,
@@ -458,13 +421,10 @@ const CustomTabBar = ({
     extrapolate: 'clamp',
   });
 
-  // Interpolate rotation for the icon
-  const spin = rotation.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '135deg'], // rotate into "×"
-  });
   const isDark = theme.dark;
-  const tint = isDark ? 'rgba(28,28,32,0.40)' : 'rgba(255,255,255,0.45)';
+  // Avoid capturing and blurring the moving list on every Android frame.
+  const useTintOnly = Platform.OS === 'android' && ['Invoice', 'Item'].includes(state.routes[state.index].name);
+  const tint = useTintOnly ? (isDark ? '#1C1C20F2' : '#FFFFFFF2') : isDark ? 'rgba(28,28,32,0.40)' : 'rgba(255,255,255,0.45)';
   const borderColor = isDark
     ? 'rgba(255,255,255,0.18)'
     : 'rgba(255,255,255,0.75)';
@@ -478,13 +438,13 @@ const CustomTabBar = ({
       ]}
     >
       <View style={[styles.glass, { borderColor }]}>
-        <BlurView
+        {!useTintOnly && <BlurView
           style={StyleSheet.absoluteFill}
           blurType={isDark ? 'dark' : 'light'}
           blurAmount={20}
           overlayColor="transparent"
           reducedTransparencyFallbackColor={isDark ? '#1c1c20' : '#ffffff'}
-        />
+        />}
         <View
           pointerEvents="none"
           style={[StyleSheet.absoluteFill, { backgroundColor: tint }]}
@@ -495,18 +455,19 @@ const CustomTabBar = ({
         if (route.name === 'Add') {
           return (
             <View key={route.key} style={styles.fabInlineWrapper}>
-              <TouchableOpacity
+              <TourTarget as={TouchableOpacity} hint="Tap the plus to see available shortcuts for creating new records."
                 style={[
                   styles.fabButton,
                   { backgroundColor: theme.colors.primary, zIndex: 1000 }, // always above overlay
                 ]}
                 activeOpacity={0.9}
-                onPress={() => setFabOpen(!fabOpen)}
+                accessibilityRole="button"
+                accessibilityLabel="Open shortcuts"
+                accessibilityState={{ expanded: fabOpen }}
+                onPress={() => setFabOpen(true)}
               >
-                <Animated.View style={{ transform: [{ rotate: spin }] }}>
-                  <MaterialCommunityIcons name="plus" size={32} color="#fff" />
-                </Animated.View>
-              </TouchableOpacity>
+                <MaterialCommunityIcons name="plus" size={32} color="#fff" />
+              </TourTarget>
             </View>
           );
         }
@@ -539,7 +500,7 @@ const CustomTabBar = ({
         }
 
         return (
-          <TouchableOpacity
+          <TourTarget as={TouchableOpacity} hint={{ Dashboard: "See sales totals and quick links on the dashboard.", Invoice: "Open recent transactions or find a customer.", Item: "Browse your catalogue and check stock.", Menu: "Open more tools, reports and account options." }[route.name]}
             activeOpacity={0.7}
             key={route.key}
             accessibilityRole="button"
@@ -581,7 +542,7 @@ const CustomTabBar = ({
               {label}
             </Text>
             </Animated.View>
-          </TouchableOpacity>
+          </TourTarget>
         );
       })}
         </View>
@@ -605,105 +566,29 @@ const CustomTabBar = ({
             },
           ]}
         >
-          {/* Rim layers: outside-in = dark edge (depth), bright rim, soft inner glow */}
-                    {/* Soft rim: many thin layers fading inward, no hard lines */}
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              StyleSheet.absoluteFill,
-              {
-                opacity: lens.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [0.6, 1],
-                }),
-              },
-            ]}
-          >
-            {[
-              {
-                inset: -1,
-                width: 1,
-                color: isDark ? 'rgba(0,0,0,0.22)' : 'rgba(0,0,0,0.10)',
-              },
-              { inset: 0, width: 1, color: 'rgba(255,255,255,0.10)' },
-              { inset: 1, width: 1.5, color: 'rgba(255,255,255,0.38)' },
-              { inset: 2.5, width: 2, color: 'rgba(255,255,255,0.20)' },
-              { inset: 4.5, width: 3, color: 'rgba(255,255,255,0.10)' },
-              { inset: 7.5, width: 4, color: 'rgba(255,255,255,0.05)' },
-              { inset: 11, width: 5, color: 'rgba(255,255,255,0.025)' },
-            ].map((r, i) => (
-              <View
-                key={i}
-                pointerEvents="none"
-                style={{
-                  position: 'absolute',
-                  top: r.inset,
-                  bottom: r.inset,
-                  left: r.inset,
-                  right: r.inset,
-                  borderRadius: RADIUS - r.inset,
-                  borderWidth: r.width,
-                  borderColor: r.color,
-                }}
-              />
-            ))}
-          </Animated.View>
-
-          {/* Faint colour fringes, offset rings so they blend smoothly */}
-          <Animated.View
-            pointerEvents="none"
-            style={[StyleSheet.absoluteFill, { opacity: lens }]}
-          >
-            <View
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                top: 2,
-                bottom: 2,
-                left: 2,
-                right: 2,
-                borderRadius: RADIUS - 2,
-                borderWidth: 1,
-                borderColor: 'rgba(90,200,255,0.20)',
-              }}
-            />
-            <View
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                top: 3.5,
-                bottom: 3.5,
-                left: 3.5,
-                right: 3.5,
-                borderRadius: RADIUS - 3.5,
-                borderWidth: 1,
-                borderColor: 'rgba(255,110,190,0.18)',
-              }}
+          {/* Keep the centre clear over the icon and label. */}
+          <Animated.View style={[styles.lensFill, { opacity: idleOpacity }]}>
+            <LinearGradient
+              style={StyleSheet.absoluteFill}
+              colors={isDark
+                ? ['#AEEDFF55', '#60CBFF15', '#629AFF12', '#649DFF50']
+                : ['#72DDFF52', '#54C8FF12', '#3A91FF10', '#408CFF55']}
+              locations={[0, 0.28, 0.72, 1]}
             />
           </Animated.View>
-
-          {/* Colour fringes on the edge only, visible while moving */}
-          <Animated.View
-            pointerEvents="none"
-            style={[StyleSheet.absoluteFill, { opacity: lens }]}
-          >
-            <View
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                top: 2.5,
-                bottom: 2.5,
-                left: 2.5,
-                right: 2.5,
-                borderRadius: RADIUS - 2.5,
-                borderWidth: 1.5,
-                borderTopColor: 'rgba(90,200,255,0.45)',
-                borderLeftColor: 'rgba(90,200,255,0.35)',
-                borderRightColor: 'rgba(255,110,190,0.45)',
-                borderBottomColor: 'rgba(255,110,190,0.35)',
-              }}
-            />
-          </Animated.View>
+          <View style={[styles.lensEdge, {
+            borderColor: isDark ? '#83CFFF99' : '#3889DE70',
+            borderTopColor: isDark ? '#C1F4FFCC' : '#52C5EE99',
+            borderBottomColor: isDark ? '#699AFFBB' : '#327DE799',
+          }]} />
+          <View style={styles.innerRim} />
+          <LinearGradient
+            style={styles.selectorShine}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            colors={['#FFFFFF00', '#FFFFFFFF', '#FFFFFF44', '#FFFFFF00']}
+          />
+          <Animated.View style={[styles.movingRim, { opacity: lens }]} />
         </Animated.View>
       )}
     </Animated.View>
@@ -730,34 +615,44 @@ const styles = StyleSheet.create({
   lensSelector: {
     position: 'absolute',
     left: 0,
-    
+  },
+  lensFill: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 48,
+    overflow: 'hidden',
   },
   lensEdge: {
-    borderRadius: 30,
-    borderWidth: 1.5,
-    overflow: 'hidden',
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 48,
+    borderWidth: 1.8,
   },
-  tabContent: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  selector: {
+  innerRim: {
     position: 'absolute',
-    left: 0,
-    top: 8,
-    height: 52,
-    borderRadius: 26,
-    overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 2,
+    top: 2, bottom: 2, left: 2, right: 2,
+    borderRadius: 46,
+    borderWidth: 2,
+    borderColor: '#FFFFFF55',
+    borderTopColor: '#FFFFFFCC',
+    borderBottomColor: '#FFFFFF99',
+  },
+  movingRim: {
+    position: 'absolute',
+    top: 4, bottom: 4, left: 4, right: 4,
+    borderRadius: 44,
+    borderWidth: 2,
+    borderTopColor: '#5FE2FF88',
+    borderLeftColor: '#52BCFF77',
+    borderRightColor: '#A38BFF77',
+    borderBottomColor: '#799BFF88',
   },
   selectorShine: {
     position: 'absolute',
-    top: 3,
+    top: 6,
     left: '18%',
-    right: '18%',
+    right: '26%',
     height: 5,
     borderRadius: 3,
-    backgroundColor: 'rgba(255,255,255,0.55)',
+    transform: [{ rotate: '-9deg' }],
   },
   tabBarContainer: {
     flexDirection: 'row',
@@ -771,6 +666,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 8,
+  },
+  tabContent: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tabLabel: {
     fontSize: 12,

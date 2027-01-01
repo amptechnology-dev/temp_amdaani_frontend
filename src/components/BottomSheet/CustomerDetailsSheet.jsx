@@ -17,6 +17,7 @@ const CustomerDetailBottomSheet = forwardRef(
       mobile: customerData?.mobile || '',
       gstNumber: customerData?.gstNumber || '',
       address: customerData?.address || '',
+      deliveryAddress: customerData?.deliveryAddress || '',
       city: customerData?.city || '',
       state: customerData?.state || '',
       country: customerData?.country || 'India',
@@ -66,7 +67,12 @@ const CustomerDetailBottomSheet = forwardRef(
         }),
     });
 
+    const previousCustomer = useRef(null);
     useEffect(() => {
+      // Parent renders can pass a fresh object while the user is editing.
+      const previous = previousCustomer.current;
+      if (previous && customerData && Object.keys(customerData).every(key => previous[key] === customerData[key])) return;
+      previousCustomer.current = customerData;
       if (customerData && Object.keys(customerData).length > 0) {
         setForm(prev => {
           // Only update fields if different from previous to avoid resetting while typing
@@ -84,7 +90,7 @@ const CustomerDetailBottomSheet = forwardRef(
           return hasChange ? updated : prev;
         });
       }
-    }, [customerData?.name, customerData?.mobile]);
+    }, [customerData]);
 
     const handleChange = (field, value) => {
       setForm(prev => ({ ...prev, [field]: value }));
@@ -259,6 +265,18 @@ const CustomerDetailBottomSheet = forwardRef(
               value={form.address}
               onChangeText={t => handleChange('address', t)}
               onBlur={() => handleBlur('address')}
+              left={<TextInput.Icon icon="map-marker" />}
+              theme={{ roundness: 12 }}
+              style={styles.input}
+            />
+
+            <TextInput
+              label="Delivery Address (optional)"
+              mode="outlined"
+              multiline
+              value={form.deliveryAddress}
+              onChangeText={t => handleChange('deliveryAddress', t)}
+              onBlur={() => handleBlur('deliveryAddress')}
               left={<TextInput.Icon icon="map-marker" />}
               theme={{ roundness: 12 }}
               style={styles.input}

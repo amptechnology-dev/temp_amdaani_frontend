@@ -1,9 +1,12 @@
+import VendorContactSuggestions from '../../components/VendorContactSuggestions';
+import { TourTarget } from '../../components/TourTarget';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import {
+  Keyboard,
   View,
-  ScrollView,
   StyleSheet,
   Alert,
-  KeyboardAvoidingView,
+  Platform,
   BackHandler,
   TouchableOpacity,
 } from 'react-native';
@@ -19,10 +22,6 @@ import { useEffect, useRef, useState } from 'react';
 import { extractErrorMessage } from '../../utils/errorHandler';
 import StateSelectorBottomSheet from '../../components/BottomSheet/SelectStateBottomSheet';
 
-const isFormChanged = (initial, current) => {
-  const keys = Object.keys(initial);
-  return keys.some(key => (initial[key] || '') !== (current[key] || ''));
-};
 
 // ✅ Industry-standard validation schema for AddNewParty form
 const validationSchema = Yup.object().shape({
@@ -126,12 +125,14 @@ const AddNewParty = ({ navigation, route }) => {
     partyName: existingParty?.name || '',
     contactNumber: existingParty?.mobile || '',
     address: existingParty?.address || '',
+    deliveryAddress: existingParty?.deliveryAddress || '',
     city: existingParty?.city || '',
     state: existingParty?.state || '',
     postalCode: existingParty?.postalCode || '',
     gstin: existingParty?.gstNumber || '',
   };
 
+  const [contactFocused, setContactFocused] = useState(false);
   const [alertConfig, setAlertConfig] = useState({
     visible: false,
     title: '',
@@ -139,7 +140,7 @@ const AddNewParty = ({ navigation, route }) => {
     type: 'info',
     actions: [],
   });
-  const [formDirty, setFormDirty] = useState(false);
+
   const showAlert = ({ title, message, type = 'info', actions = [] }) => {
     setAlertConfig({ visible: true, title, message, type, actions });
   };
@@ -163,7 +164,7 @@ const AddNewParty = ({ navigation, route }) => {
   };
 
   const handleCancel = values => {
-    if (!formDirty) {
+    if (!formikRef.current?.dirty) {
       navigation.goBack();
       return;
     }
@@ -189,7 +190,7 @@ const AddNewParty = ({ navigation, route }) => {
   // 🟢 Handle hardware back
   useEffect(() => {
     const backAction = () => {
-      if (formDirty) {
+      if (formikRef.current?.dirty) {
         showAlert({
           title: 'Discard Changes?',
           message: 'You have unsaved changes. Do you really want to go back?',
@@ -220,7 +221,7 @@ const AddNewParty = ({ navigation, route }) => {
 
     // ✅ Clean up correctly
     return () => backHandler.remove();
-  }, [formDirty, navigation]);
+  }, [navigation, theme.colors.error]);
 
   const handleSubmit = async (values, { setSubmitting, resetForm }) => {
     try {
@@ -228,6 +229,7 @@ const AddNewParty = ({ navigation, route }) => {
         name: values.partyName,
         mobile: values.contactNumber,
         address: values.address || '',
+        deliveryAddress: values.deliveryAddress.trim(),
         city: values.city || '',
         state: values.state || '',
         postalCode: values.postalCode || '',
@@ -258,6 +260,9 @@ const AddNewParty = ({ navigation, route }) => {
             : 'Party added successfully!',
         });
 
+        if (!isUpdate && response.data?._id) {
+          route.params?.onCustomerCreated?.({...requestBody, ...response.data});
+        }
         resetForm();
         navigation?.goBack();
       } else {
@@ -313,15 +318,12 @@ const AddNewParty = ({ navigation, route }) => {
           values,
           errors,
           touched,
+          setFieldValue,
           handleChange,
           handleBlur,
           handleSubmit,
           isSubmitting,
         }) => {
-          useEffect(() => {
-            const changed = isFormChanged(initialValues, values);
-            setFormDirty(changed);
-          }, [values]);
 
           return (
             <>
@@ -329,20 +331,28 @@ const AddNewParty = ({ navigation, route }) => {
                 title={isUpdate ? 'Update Customer' : 'Add New Customer'}
                 onBackPress={() => handleCancel(values)}
               />
-              <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-                <ScrollView
+              <View style={{ flex: 1 }}>
+                <KeyboardAwareScrollView
+                enableOnAndroid
+                extraScrollHeight={24}
+                enableResetScrollToCoords={false}
+                keyboardDismissMode="on-drag"
                   style={[styles.container]}
                   showsVerticalScrollIndicator={false}
                   keyboardShouldPersistTaps="handled"
                 >
                   <View style={styles.form}>
                     {/* Contact Number */}
-                    <TextInput
+                    <TourTarget hint="Use the customer phone number to find them during billing."><TextInput
                       label="Contact Number *"
                       mode="outlined"
                       value={values.contactNumber}
                       onChangeText={handleChange('contactNumber')}
-                      onBlur={handleBlur('contactNumber')}
+                      onFocus={() => setContactFocused('contactNumber')}
+                      onBlur={event => {
+                        setContactFocused(false);
+                        handleBlur('contactNumber')(event);
+                      }}
                       error={touched.contactNumber && errors.contactNumber}
                       style={styles.input}
                       placeholder="Enter contact number"
@@ -350,7 +360,16 @@ const AddNewParty = ({ navigation, route }) => {
                       maxLength={10}
                       theme={{ roundness: 12 }}
                       left={<TextInput.Icon icon="phone" />}
-                    />
+                    /></TourTarget>
+                    {contactFocused === 'contactNumber' && (
+                      <VendorContactSuggestions inline focused number={String(values.contactNumber || '')}
+                        onSelect={contact => {
+                          setFieldValue('contactNumber', contact.number);
+                          setFieldValue('partyName', contact.name.slice(0, 50));
+                          setContactFocused(false);
+                          Keyboard.dismiss();
+                        }} />
+                    )}
                     {touched.contactNumber && errors.contactNumber && (
                       <Text
                         style={[
@@ -363,12 +382,16 @@ const AddNewParty = ({ navigation, route }) => {
                     )}
 
                     {/* Party Name */}
-                    <TextInput
+                    <TourTarget hint="Enter the name to display on invoices."><TextInput
                       label="Customer Name"
                       mode="outlined"
                       value={values.partyName}
                       onChangeText={handleChange('partyName')}
-                      onBlur={handleBlur('partyName')}
+                      onFocus={() => setContactFocused('partyName')}
+                      onBlur={event => {
+                        setContactFocused(false);
+                        handleBlur('partyName')(event);
+                      }}
                       error={touched.partyName && errors.partyName}
                       style={styles.input}
                       placeholder="Enter Customer name"
@@ -376,7 +399,16 @@ const AddNewParty = ({ navigation, route }) => {
                       maxLength={50}
                       theme={{ roundness: 12 }}
                       left={<TextInput.Icon icon="account" />}
-                    />
+                    /></TourTarget>
+                    {contactFocused === 'partyName' && (
+                      <VendorContactSuggestions inline focused number={String(values.partyName || '')}
+                        onSelect={contact => {
+                          setFieldValue('contactNumber', contact.number);
+                          setFieldValue('partyName', contact.name.slice(0, 50));
+                          setContactFocused(false);
+                          Keyboard.dismiss();
+                        }} />
+                    )}
                     {touched.partyName && errors.partyName && (
                       <Text
                         style={[
@@ -436,6 +468,22 @@ const AddNewParty = ({ navigation, route }) => {
                     />
 
                     <TextInput
+                      label="Delivery Address (optional)"
+                      mode="outlined"
+                      value={values.deliveryAddress}
+                      onChangeText={handleChange('deliveryAddress')}
+                      onBlur={handleBlur('deliveryAddress')}
+                      style={styles.input}
+                      placeholder="Enter delivery address"
+                      multiline
+                      numberOfLines={3}
+                      textAlignVertical="top"
+                      left={<TextInput.Icon icon="truck-delivery-outline" />}
+                      theme={{ roundness: 12 }}
+                      maxLength={100}
+                    />
+
+                    <TextInput
                       label="City"
                       mode="outlined"
                       value={values.city}
@@ -448,7 +496,7 @@ const AddNewParty = ({ navigation, route }) => {
                       maxLength={25}
                     />
 
-                    <TouchableOpacity onPress={openStateSelector} activeOpacity={0.8}>
+                    <TourTarget as={TouchableOpacity} hint="Select the state for the customer address." onPress={openStateSelector} activeOpacity={0.8}>
                       <TextInput
                         label="State"
                         mode="outlined"
@@ -461,7 +509,7 @@ const AddNewParty = ({ navigation, route }) => {
                         pointerEvents="none"
                         theme={{ roundness: 12 }}
                       />
-                    </TouchableOpacity>
+                    </TourTarget>
 
                     <TextInput
                       label="Postal Code"
@@ -479,11 +527,11 @@ const AddNewParty = ({ navigation, route }) => {
 
 
                   </View>
-                </ScrollView>
-              </KeyboardAvoidingView>
+                </KeyboardAwareScrollView>
+              </View>
 
               {/* Action Buttons */}
-              <View style={styles.buttonContainer}>
+              <TourTarget hint="Save the customer after checking their details." style={styles.buttonContainer}>
                 <Button
                   mode="outlined"
                   onPress={handleCancel}
@@ -507,7 +555,7 @@ const AddNewParty = ({ navigation, route }) => {
                 >
                   {isUpdate ? 'Update' : 'Save'}
                 </Button>
-              </View>
+              </TourTarget>
             </>
           );
         }}

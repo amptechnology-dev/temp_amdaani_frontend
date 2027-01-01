@@ -6,11 +6,21 @@ import {
   Dimensions,
   Image,
   InteractionManager,
+  Alert,
 } from 'react-native';
 import { Appbar, useTheme, Button } from 'react-native-paper';
 import SignatureCanvas from 'react-native-signature-canvas';
+import RNFS from 'react-native-fs';
+import { signatureExportScript } from '../utils/signatureExport';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
+
+// Hide the library's own footer (we have our own buttons) and make the pad fill the box
+const webStyle = `
+  .m-signature-pad { box-shadow: none; border: none; margin: 0; width: 100%; height: 100%; }
+  .m-signature-pad--body { border: none; top: 0; left: 0; right: 0; bottom: 0; }
+  .m-signature-pad--footer { display: none; margin: 0; }
+`;
 
 const SignaturePadModal = ({
   visible,
@@ -38,14 +48,17 @@ const SignaturePadModal = ({
     }
   }, [visible]);
 
-  const handleOK = sig => {
+  const handleOK = async sig => {
     if (!sig) return;
-    setSignature(sig);
-    onDone?.({
-      uri: sig,
-      type: 'image/png',
-      fileName: `signature_${Date.now()}.png`,
-    });
+    try {
+      const fileName = `signature_${Date.now()}.png`;
+      const path = `${RNFS.CachesDirectoryPath}/${fileName}`;
+      await RNFS.writeFile(path, sig.split(',')[1], 'base64');
+      setSignature(sig);
+      onDone?.({ uri: `file://${path}`, type: 'image/png', fileName });
+    } catch {
+      Alert.alert('Signature not saved', 'Please try saving your signature again.');
+    }
   };
 
   const handleClear = () => {
@@ -92,12 +105,16 @@ const SignaturePadModal = ({
               penColor="black"
               backgroundColor="white"
               style={styles.canvas}
-              androidLayerType="hardware"
+              webStyle={webStyle}
+              imageType="image/png"
+              trimWhitespace
+              androidLayerType="software"
               webviewProps={{
+                injectedJavaScript: signatureExportScript,
                 scrollEnabled: false, // Prevents the page from moving while signing
                 javaScriptEnabled: true,
                 domStorageEnabled: true,
-                androidLayerType: 'hardware',
+                androidLayerType: 'software',
                 mixedContentMode: 'always',
               }}
             />

@@ -106,6 +106,7 @@ android {
     }
     buildTypes {
         debug {
+            applicationIdSuffix ".debug"
             signingConfig signingConfigs.debug
         }
         release {
@@ -123,8 +124,8 @@ android {
         prod {
             dimension "env"
             applicationId "com.amdaani.app"
-            versionCode 5
-            versionName "1.0.5"
+            versionCode 6
+            versionName "1.0.6"
             resValue "string", "build_config_package", "com.amdaani.app"
         }
         beta {
@@ -138,6 +139,10 @@ android {
 }
 
 dependencies {
+    implementation("com.google.firebase:firebase-messaging:23.4.0")
+    implementation("com.google.android.gms:play-services-auth-api-phone:18.0.2")
+    implementation("com.alphacephei:vosk-android:0.3.47@aar")
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 
@@ -145,5 +150,27 @@ dependencies {
         implementation("com.facebook.react:hermes-android")
     } else {
         implementation jscFlavor
+    }
+}
+
+// Only prodRelease matches the registered Firebase client. OneSignal already supplies FCM.
+androidComponents {
+    onVariants(selector().withName("prodRelease")) { variant ->
+        def config = file("google-services.json")
+        if (!config.exists()) return
+        def services = new groovy.json.JsonSlurper().parse(config)
+        def client = services.client.find { it.client_info.android_client_info.package_name == "com.amdaani.app" }
+        if (!client) throw new GradleException("Missing Firebase client for com.amdaani.app")
+        def projectInfo = services.project_info
+        [
+            google_app_id: client.client_info.mobilesdk_app_id,
+            google_api_key: client.api_key.first().current_key,
+            gcm_defaultSenderId: projectInfo.project_number,
+            project_id: projectInfo.project_id,
+            google_storage_bucket: projectInfo.storage_bucket
+        ].each { name, value ->
+            if (value) variant.resValues.put(variant.makeResValueKey("string", name),
+                new com.android.build.api.variant.ResValue(value.toString(), "Firebase"))
+        }
     }
 }

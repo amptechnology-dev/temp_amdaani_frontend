@@ -1,8 +1,8 @@
+import { VoiceSearchbar } from '../VoiceSearch';
 // components/BottomSheet/UnitSelectorBottomSheet.jsx
 import React, { useMemo, useState, useCallback } from 'react';
 import { View, StyleSheet } from 'react-native';
 import {
-  Searchbar,
   List,
   Divider,
   Icon,
@@ -153,7 +153,7 @@ const UnitSelectorBottomSheet = React.forwardRef(
           <Divider bold />
 
           {showSearch && (
-            <Searchbar
+            <VoiceSearchbar
               ref={searchRef}
               placeholder={placeholder}
               onChangeText={setSearchQuery}

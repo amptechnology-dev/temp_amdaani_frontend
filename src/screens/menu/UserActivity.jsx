@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, { useState, useEffect } from 'react';
 import { View, StyleSheet, FlatList } from 'react-native';
 import {
@@ -114,7 +115,7 @@ const UserActivity = () => {
         },
       ]}
     >
-      <View style={styles.bannerRow}>
+      <TourTarget hint="Sign out all devices if you see unfamiliar activity." style={styles.bannerRow}>
         <Icon
           source="shield-alert-outline"
           size={18}
@@ -123,7 +124,7 @@ const UserActivity = () => {
         <Text style={[styles.bannerTitle, { color: theme.colors.error }]}>
           Suspicious activity?
         </Text>
-      </View>
+      </TourTarget>
       <Text
         style={[
           styles.bannerSubtitle,
@@ -153,7 +154,7 @@ const UserActivity = () => {
     <Card mode="outlined" style={styles.card} contentStyle={styles.cardContent}>
       {/* Top Row: Device + Date */}
       <View style={styles.cardHeader}>
-        <View style={styles.deviceRow}>
+        <TourTarget hint="Identify the device used to sign in." style={styles.deviceRow}>
           <Icon
             source={getDeviceIcon(item.device)}
             size={20}
@@ -162,7 +163,7 @@ const UserActivity = () => {
           <Text style={[styles.deviceText, { color: theme.colors.onSurface }]}>
             {item.device || 'Unknown Device'}
           </Text>
-        </View>
+        </TourTarget>
         <Text
           style={[styles.dateText, { color: theme.colors.onSurfaceVariant }]}
         >
@@ -180,7 +181,7 @@ const UserActivity = () => {
 
       {/* Bottom Row: IP + Location + Time */}
       <View style={styles.cardFooter}>
-        <View style={styles.infoRow}>
+        <TourTarget hint="Review when the session was active." style={styles.infoRow}>
           <View style={styles.infoItem}>
             <Icon
               source="ip-network"
@@ -215,7 +216,7 @@ const UserActivity = () => {
                 : 'Unknown Location'}
             </Text>
           </View>
-        </View>
+        </TourTarget>
 
         <Chip
           icon="clock-outline"
@@ -236,14 +237,14 @@ const UserActivity = () => {
   );
 
   const renderEmpty = () => (
-    <View style={styles.emptyContainer}>
+    <TourTarget hint="Login history will appear here when available." style={styles.emptyContainer}>
       <Icon source="history" size={48} color={theme.colors.onSurfaceVariant} />
       <Text
         style={[styles.emptyText, { color: theme.colors.onSurfaceVariant }]}
       >
         No login history found
       </Text>
-    </View>
+    </TourTarget>
   );
 
   return (

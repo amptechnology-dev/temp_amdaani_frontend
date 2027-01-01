@@ -1,3 +1,5 @@
+import { TourTarget } from '../../components/TourTarget';
+import GraphLoader from '../../components/GraphLoader';
 import React, {
   useState,
   useMemo,
@@ -37,6 +39,14 @@ import Navbar from '../../components/Navbar';
 import FileViewer from 'react-native-file-viewer';
 import { useAuth } from '../../context/AuthContext';
 import { useRoute } from '@react-navigation/native';
+import {
+  ReportScreen,
+  ReportFilters,
+  DateRangeFilter,
+  PresetChips,
+  GenerateButton,
+  SummaryCard,
+} from '../../components/ReportLayout';
 
 const ProfitLossReport = () => {
   const theme = useTheme();
@@ -795,7 +805,7 @@ const ProfitLossReport = () => {
           }}
         >
           {/* Header: Invoice number + Amount */}
-          <View style={styles.cardHeader}>
+          <TourTarget hint="Identify the invoice behind this result." style={styles.cardHeader}>
             <View style={{ flex: 1 }}>
               <Text variant="titleMedium" numberOfLines={1}>
                 {item.invoiceNumber || '-'}
@@ -807,7 +817,7 @@ const ProfitLossReport = () => {
             <Text variant="titleMedium">
               ₹{Number(item.totalSales || 0).toFixed(2)}
             </Text>
-          </View>
+          </TourTarget>
 
           {/* Meta: Date + Profit/Loss tag */}
           <View style={styles.cardMeta}>
@@ -846,7 +856,7 @@ const ProfitLossReport = () => {
           </View>
 
           {/* Details row */}
-          <View style={styles.cardDetails}>
+          <TourTarget hint="Compare sales with purchase costs." style={styles.cardDetails}>
             <View style={styles.detailCol}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <Icon
@@ -876,9 +886,9 @@ const ProfitLossReport = () => {
                 ₹{Number(item.totalPurchase || 0).toFixed(2)}
               </Text>
             </View>
-          </View>
+          </TourTarget>
 
-          <View style={[styles.cardDetails, { marginTop: 12 }]}>
+          <TourTarget hint="Check whether this sale produced a profit or loss." style={[styles.cardDetails, { marginTop: 12 }]}>
             <View style={styles.detailCol}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <Icon
@@ -900,7 +910,7 @@ const ProfitLossReport = () => {
                 ₹{Number(item.profitLoss || 0).toFixed(2)}
               </Text>
             </View>
-          </View>
+          </TourTarget>
         </Card>
       );
     },
@@ -908,115 +918,34 @@ const ProfitLossReport = () => {
   );
 
   return (
-    <SafeAreaView
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
+    <ReportScreen
+      title="Profit Loss Report"
+      onExportPDF={() => exportPDF(gstMode)}
+      onExportExcel={() => exportExcel(gstMode)}
+      exportDisabled={!records.length || loading}
     >
-      <Navbar
-        showBackButton
-        title="Profit Loss Report"
-        rightComponent={
-          <>
-            <IconButton
-              icon="file-pdf-box"
-              iconColor="red"
-              onPress={() => exportPDF(gstMode)}
-              disabled={!records.length || loading}
-              accessibilityLabel="Export PDF"
-            />
-            <IconButton
-              icon="file-excel"
-              iconColor="green"
-              onPress={() => exportExcel(gstMode)}
-              disabled={!records.length || loading}
-              accessibilityLabel="Export Excel"
-            />
-          </>
-        }
-      />
-      <View style={[styles.header, compact && { paddingHorizontal: 12 }]}>
-        <View style={[styles.row, compact && { gap: 6 }]}>
-          <Button
-            mode="outlined"
-            onPress={() => setPickerMode('start')}
-            style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
-            icon="calendar-start"
-            contentStyle={{ flexDirection: 'row-reverse' }}
-          >
-            {startDate ? formatDate(startDate) : 'Start Date'}
-          </Button>
-          <Button
-            mode="outlined"
-            onPress={() => setPickerMode('end')}
-            style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
-            icon="calendar-end"
-            contentStyle={{ flexDirection: 'row-reverse' }}
-          >
-            {endDate ? formatDate(endDate) : 'End Date'}
-          </Button>
-          <IconButton
-            icon="calendar-remove"
-            mode="contained-tonal"
-            size={20}
-            onPress={() => {
-              setStartDate(null);
-              setEndDate(null);
-            }}
-            style={styles.iconBtn}
-            disabled={loading || (!startDate && !endDate)}
-            accessibilityLabel="Clear date range"
-          />
-        </View>
+      <ReportFilters>
+        <DateRangeFilter
+          startDate={startDate}
+          endDate={endDate}
+          formatDate={formatDate}
+          onPressStart={() => setPickerMode('start')}
+          onPressEnd={() => setPickerMode('end')}
+          onClear={() => {
+            setStartDate(null);
+            setEndDate(null);
+          }}
+          clearDisabled={loading || (!startDate && !endDate)}
+        />
 
-        <View style={[styles.row, compact && { gap: 4 }]}>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyThisYear}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            This Year
-          </Button>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyThisMonth}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            This Month
-          </Button>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyPreviousMonth}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            Prev Month
-          </Button>
-        </View>
+        <PresetChips
+          presets={[
+            { label: 'This Year', onPress: applyThisYear },
+            { label: 'This Month', onPress: applyThisMonth },
+            { label: 'Prev Month', onPress: applyPreviousMonth },
+          ]}
+        />
 
-        <View style={[styles.row, compact && { gap: 6 }]}>
-          <Button
-            mode="contained"
-            onPress={fetchRecords}
-            disabled={!startDate || !endDate}
-            style={{ flex: 1 }}
-            labelStyle={{
-              color:
-                !startDate || !endDate
-                  ? theme.colors.onBackground
-                  : theme.colors.onSurface,
-            }}
-            icon={loading ? 'progress-clock' : 'refresh'}
-          >
-            {loading ? 'Loading...' : 'Generate'}
-          </Button>
-        </View>
-      </View>
-
-      <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
         <SegmentedButtons
           value={gstMode}
           onValueChange={setGstMode}
@@ -1026,12 +955,17 @@ const ProfitLossReport = () => {
             { value: 'gst', label: 'With GST' },
           ]}
         />
-      </View>
+
+        <GenerateButton
+          loading={loading}
+          onPress={fetchRecords}
+          disabled={!startDate || !endDate}
+        />
+      </ReportFilters>
 
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator />
-          <Text style={styles.mt8}>Loading...</Text>
+          <GraphLoader label="Loading report…" />
         </View>
       ) : records.length === 0 ? (
         <View style={styles.center}>
@@ -1041,65 +975,14 @@ const ProfitLossReport = () => {
         </View>
       ) : (
         <>
-          <View style={[styles.summaryWrap]}>
-            <Card mode="elevated" style={styles.summaryCard}>
-              <Card.Content style={styles.summaryContent}>
-                <View style={styles.summaryHeader}>
-                  <Text variant="labelSmall" style={styles.summaryLabel}>
-                    Range
-                  </Text>
-                  <Text
-                    variant="titleSmall"
-                    numberOfLines={1}
-                    style={styles.summaryValue}
-                  >
-                    {formattedRange}
-                  </Text>
-                </View>
-                <View
-                  style={[styles.hr, { backgroundColor: theme.colors.outline }]}
-                />
-                <View style={styles.summaryRow}>
-                  <View style={styles.summaryCol}>
-                    <Text variant="labelSmall" style={styles.summaryLabel}>
-                      Count
-                    </Text>
-                    <Text variant="titleMedium" style={styles.summaryValue}>
-                      {totals.count}
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.vDivider,
-                      { backgroundColor: theme.colors.outline },
-                    ]}
-                  />
-                  <View style={styles.summaryCol}>
-                    <Text variant="labelSmall" style={styles.summaryLabel}>
-                      Invoice Amount
-                    </Text>
-                    <Text variant="titleMedium" style={styles.summaryValue}>
-                      ₹{totals.totalSales.toFixed(2)}
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.vDivider,
-                      { backgroundColor: theme.colors.outline },
-                    ]}
-                  />
-                  <View style={styles.summaryCol}>
-                    <Text variant="labelSmall" style={styles.summaryLabel}>
-                      Profit/Loss
-                    </Text>
-                    <Text variant="titleMedium" style={styles.summaryValue}>
-                      ₹{totals.profitLoss.toFixed(2)}
-                    </Text>
-                  </View>
-                </View>
-              </Card.Content>
-            </Card>
-          </View>
+          <SummaryCard
+            period={formattedRange}
+            stats={[
+              { label: 'Count', value: String(totals.count) },
+              { label: 'Invoice Amount', value: `₹${totals.totalSales.toFixed(2)}` },
+              { label: 'Profit/Loss', value: `₹${totals.profitLoss.toFixed(2)}` },
+            ]}
+          />
           <FlatList
             data={records.map(r => adjustRec(r, gstMode))}
             keyExtractor={(item, idx) =>
@@ -1150,7 +1033,7 @@ const ProfitLossReport = () => {
         </Dialog>
       </Portal>
 
-    </SafeAreaView>
+    </ReportScreen>
   );
 };
 

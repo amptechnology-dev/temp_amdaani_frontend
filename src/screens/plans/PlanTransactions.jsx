@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -198,7 +199,7 @@ const PlanTransactions = () => {
                 />
               </View>
 
-              <View style={styles.detailsSection}>
+              <TourTarget hint="Review the plan payment details." style={styles.detailsSection}>
                 <Text variant="bodyLarge" style={styles.paymentMethod}>
                   {transaction?.subscription?.planName || transaction.method}
                 </Text>
@@ -210,11 +211,11 @@ const PlanTransactions = () => {
                     isPaid ? transaction.paidAt : transaction.createdAt,
                   )}
                 </Text>
-              </View>
+              </TourTarget>
             </View>
 
             {/* Right Section: Amount & Status */}
-            <View style={styles.rightSection}>
+            <TourTarget hint="Check the amount and status." style={styles.rightSection}>
               <Text variant="titleMedium" style={styles.amount}>
                 ₹{(Number(transaction.amount) / 100).toFixed(2)}
               </Text>
@@ -232,7 +233,7 @@ const PlanTransactions = () => {
               >
                 {statusConfig.label}
               </Chip>
-            </View>
+            </TourTarget>
           </View>
 
           {/* Failed Reason */}
@@ -289,7 +290,7 @@ const PlanTransactions = () => {
         style={[styles.container, { backgroundColor: theme.colors.background }]}
       >
         <Navbar title="Transactions" />
-        <View style={styles.centerContainer}>
+        <TourTarget hint="Plan payments appear here when available." style={styles.centerContainer}>
           <IconButton
             icon="receipt-text-outline"
             size={64}
@@ -301,7 +302,7 @@ const PlanTransactions = () => {
           <Text variant="bodyMedium" style={styles.emptySubtitle}>
             Your payment history will appear here
           </Text>
-        </View>
+        </TourTarget>
       </SafeAreaView>
     );
   }
@@ -314,7 +315,7 @@ const PlanTransactions = () => {
       <Navbar title="Transactions" />
 
       {/* Filter Section */}
-      <View style={styles.filterContainer}>
+      <TourTarget hint="Filter plan payments by transaction status." style={styles.filterContainer}>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -400,7 +401,7 @@ const PlanTransactions = () => {
             Failed ({filterCounts.failed})
           </Chip>
         </ScrollView>
-      </View>
+      </TourTarget>
 
       {/* Transactions List */}
       <ScrollView

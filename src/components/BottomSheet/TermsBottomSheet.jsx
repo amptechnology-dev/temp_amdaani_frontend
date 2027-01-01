@@ -13,6 +13,7 @@ const TermsBottomSheet = forwardRef(
       showCloseButton = true,
       enableDismissOnClose = true,
       backdropbehavior = 'close',
+      lazyMount = false,
     },
     ref,
   ) => {
@@ -59,6 +60,7 @@ const TermsBottomSheet = forwardRef(
 
     return (
       <BaseBottomSheet
+        lazyMount={lazyMount}
         ref={ref}
         title="Terms & Conditions"
         subtitle="Please read carefully before using our services"

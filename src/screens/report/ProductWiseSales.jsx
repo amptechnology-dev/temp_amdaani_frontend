@@ -1,3 +1,5 @@
+import { TourTarget } from '../../components/TourTarget';
+import GraphLoader from '../../components/GraphLoader';
 import React, {
   useState,
   useMemo,
@@ -36,6 +38,14 @@ import FileViewer from 'react-native-file-viewer';
 import CustomAlert from '../../components/CustomAlert';
 import { useAuth } from '../../context/AuthContext';
 import { Icon } from 'react-native-paper';
+import {
+  ReportScreen,
+  ReportFilters,
+  DateRangeFilter,
+  PresetChips,
+  GenerateButton,
+  SummaryCard,
+} from '../../components/ReportLayout';
 
 const ProductWiseSalesReport = () => {
   const theme = useTheme();
@@ -680,7 +690,7 @@ const ProductWiseSalesReport = () => {
         }}
       >
         {/* Header: Product name + HSN tag */}
-        <View style={styles.cardHeader}>
+        <TourTarget hint="Identify the product and classification code." style={styles.cardHeader}>
           <View style={{ flex: 1 }}>
             <Text variant="titleMedium" numberOfLines={1}>
               {item.name}
@@ -699,7 +709,7 @@ const ProductWiseSalesReport = () => {
               {item.unit || '-'}
             </Text>
           </View>
-        </View>
+        </TourTarget>
 
         {/* Divider-like meta row */}
         <View style={styles.cardMeta}>
@@ -726,7 +736,7 @@ const ProductWiseSalesReport = () => {
         </View>
 
         {/* Details row */}
-        <View style={styles.cardDetails}>
+        <TourTarget hint="Compare units sold and total sales value." style={styles.cardDetails}>
           <View style={styles.detailCol}>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <Icon
@@ -768,123 +778,51 @@ const ProductWiseSalesReport = () => {
               ₹{Number(item.totalRevenue || 0).toFixed(2)}
             </Text>
           </View>
-        </View>
+        </TourTarget>
       </Card>
     ),
     [theme.colors],
   );
 
   return (
-    <SafeAreaView
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
+    <ReportScreen
+      title="Product Wise Sales"
+      onExportPDF={exportPDF}
+      onExportExcel={exportExcel}
+      exportDisabled={!data.length || loading}
     >
-      <Navbar
-        showBackButton
-        title="Product Wise Sales"
-        rightComponent={
-          <>
-            <IconButton
-              icon="file-pdf-box"
-              iconColor="red"
-              onPress={exportPDF}
-              disabled={!data.length || loading}
-            />
-            <IconButton
-              icon="file-excel"
-              iconColor="green"
-              onPress={exportExcel}
-              disabled={!data.length || loading}
-            />
-          </>
-        }
-      />
+      <ReportFilters>
+        <DateRangeFilter
+          startDate={startDate}
+          endDate={endDate}
+          formatDate={formatDate}
+          onPressStart={() => setPickerMode('start')}
+          onPressEnd={() => setPickerMode('end')}
+          onClear={() => {
+            setStartDate(null);
+            setEndDate(null);
+          }}
+          clearDisabled={!startDate && !endDate}
+        />
 
-      <View style={[styles.header, compact && { paddingHorizontal: 12 }]}>
-        <View style={styles.row}>
-          <Button
-            mode="outlined"
-            icon="calendar-start"
-            onPress={() => setPickerMode('start')}
-            style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
-            contentStyle={{ flexDirection: 'row-reverse' }}
-          >
-            {startDate ? formatDate(startDate) : 'Start Date'}
-          </Button>
-          <Button
-            mode="outlined"
-            icon="calendar-end"
-            onPress={() => setPickerMode('end')}
-            style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
-            contentStyle={{ flexDirection: 'row-reverse' }}
-          >
-            {endDate ? formatDate(endDate) : 'End Date'}
-          </Button>
-          <IconButton
-            icon="calendar-remove"
-            onPress={() => {
-              setStartDate(null);
-              setEndDate(null);
-            }}
-            disabled={!startDate && !endDate}
-          />
-        </View>
+        <PresetChips
+          presets={[
+            { label: 'This Year', onPress: applyThisYear },
+            { label: 'This Month', onPress: applyThisMonth },
+            { label: 'Prev Month', onPress: applyPreviousMonth },
+          ]}
+        />
 
-        <View style={[styles.row, compact && { gap: 4 }]}>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyThisYear}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            This Year
-          </Button>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyThisMonth}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            This Month
-          </Button>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyPreviousMonth}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            Prev Month
-          </Button>
-        </View>
-
-        <View style={[styles.row, compact && { gap: 6 }]}>
-          <Button
-            mode="contained"
-            onPress={fetchReport}
-            disabled={!startDate || !endDate}
-            style={{ flex: 1 }}
-            labelStyle={[
-              styles.submitButtonLabel,
-              {
-                color:
-                  !startDate || !endDate
-                    ? theme.colors.onBackground
-                    : theme.colors.onSurface,
-              },
-            ]}
-            icon={loading ? 'progress-clock' : 'refresh'}
-          >
-            {loading ? 'Loading...' : 'Generate'}
-          </Button>
-        </View>
-      </View>
+        <GenerateButton
+          loading={loading}
+          onPress={fetchReport}
+          disabled={!startDate || !endDate}
+        />
+      </ReportFilters>
 
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator />
-          <Text>Loading...</Text>
+          <GraphLoader label="Loading report…" />
         </View>
       ) : data.length === 0 ? (
         <View style={styles.center}>
@@ -938,7 +876,7 @@ const ProductWiseSalesReport = () => {
           </Dialog.Actions>
         </Dialog>
       </Portal>
-    </SafeAreaView>
+    </ReportScreen>
   );
 };
 

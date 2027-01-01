@@ -1,3 +1,5 @@
+import { TourTarget } from '../../components/TourTarget';
+import GraphLoader from '../../components/GraphLoader';
 import React, { useState, useMemo, useCallback } from 'react';
 import {
   View,
@@ -26,7 +28,15 @@ import XLSX from 'xlsx';
 import api from '../../utils/api';
 import { ensureStoragePermission } from '../../utils/permissions';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Navbar from '../../components/Navbar';
+import {
+  ReportScreen,
+  ReportFilters,
+  DateRangeFilter,
+  PresetChips,
+  GenerateButton,
+  SummaryCard,
+  ReportBody,
+} from '../../components/ReportLayout';
 import FileViewer from 'react-native-file-viewer';
 import { useAuth } from '../../context/AuthContext';
 
@@ -556,7 +566,7 @@ const ExpenseHeadReport = () => {
     ({ item: r }) => (
       <Card mode="outlined" style={styles.card}>
         <Card.Content style={styles.cardContent}>
-          <View style={styles.cardHeader}>
+          <TourTarget hint="Identify the expense category." style={styles.cardHeader}>
             <View style={{ flex: 1 }}>
               <Text
                 variant="titleSmall"
@@ -580,15 +590,15 @@ const ExpenseHeadReport = () => {
                 {currency(r.totalExpense)}
               </Text>
             </View>
-          </View>
+          </TourTarget>
           <Divider style={{ marginBottom: 10 }} />
-          <View style={styles.detailGrid}>
+          <TourTarget hint="Review the payment details for this expense." style={styles.detailGrid}>
             <StatCol label="Qty" value={String(num(r.totalQuantity))} />
             <StatCol label="Rate" value={currency(r.rate)} />
             <StatCol label="Taxable" value={currency(r.taxableValue)} />
             <StatCol label="CGST" value={currency(r.cgst)} color="#e65100" />
             <StatCol label="SGST" value={currency(r.sgst)} color="#e65100" />
-          </View>
+          </TourTarget>
         </Card.Content>
       </Card>
     ),
@@ -791,7 +801,7 @@ const ExpenseHeadReport = () => {
                     ))}
 
                     {/* Head subtotal footer */}
-                    <View
+                    <TourTarget hint="Check total spending across the listed categories."
                       style={[
                         styles.grandTotalRow,
                         { borderTopColor: '#ff9800' },
@@ -814,7 +824,7 @@ const ExpenseHeadReport = () => {
                           {currency(group.totalAmount)}
                         </Text>
                       </View>
-                    </View>
+                    </TourTarget>
                   </>
                 )}
               </Card.Content>
@@ -837,164 +847,66 @@ const ExpenseHeadReport = () => {
   // ─────────────────────────────────────────────────────────────────────────
 
   return (
-    <SafeAreaView
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
+    <ReportScreen
+      title="Expense Report"
+      onExportPDF={exportPDF}
+      onExportExcel={exportExcel}
+      exportDisabled={
+        (!purchaseData.length && !otherExpenses.length) || loading
+      }
     >
-      <Navbar
-        showBackButton
-        title="Expense Report"
-        rightComponent={
-          <>
-            <IconButton
-              icon="file-pdf-box"
-              iconColor="red"
-              onPress={exportPDF}
-              disabled={
-                (!purchaseData.length && !otherExpenses.length) || loading
-              }
-            />
-            <IconButton
-              icon="file-excel"
-              iconColor="green"
-              onPress={exportExcel}
-              disabled={
-                (!purchaseData.length && !otherExpenses.length) || loading
-              }
-            />
-          </>
-        }
-      />
-
-      {/* ── Controls ── */}
-      <View style={[styles.header, compact && { paddingHorizontal: 12 }]}>
-        <View style={[styles.row, compact && { gap: 6 }]}>
-          <Button
-            mode="outlined"
-            onPress={() => setPickerMode('start')}
-            style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
-            icon="calendar-start"
-            contentStyle={{ flexDirection: 'row-reverse' }}
-          >
-            {startDate ? formatShort(startDate) : 'Start Date'}
-          </Button>
-          <Button
-            mode="outlined"
-            onPress={() => setPickerMode('end')}
-            style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
-            icon="calendar-end"
-            contentStyle={{ flexDirection: 'row-reverse' }}
-          >
-            {endDate ? formatShort(endDate) : 'End Date'}
-          </Button>
-          <IconButton
-            icon="calendar-remove"
-            mode="contained-tonal"
-            size={20}
-            onPress={clearDates}
-            style={styles.iconBtn}
-            disabled={loading || (!startDate && !endDate)}
-          />
-        </View>
-
-        <View style={[styles.row, compact && { gap: 4 }]}>
-          {[
-            { label: 'This Year', fn: applyThisYear },
-            { label: 'This Month', fn: applyThisMonth },
-            { label: 'Prev Month', fn: applyPreviousMonth },
-          ].map(({ label, fn }) => (
-            <Button
-              key={label}
-              mode="outlined"
-              compact
-              onPress={fn}
-              style={{ flex: 1 }}
-              labelStyle={{ fontSize: 11 }}
-              disabled={loading}
-            >
-              {label}
-            </Button>
-          ))}
-        </View>
-
-        <Button
-          mode="contained"
+      <ReportFilters>
+        <DateRangeFilter
+          startDate={startDate}
+          endDate={endDate}
+          formatDate={formatShort}
+          onPressStart={() => setPickerMode('start')}
+          onPressEnd={() => setPickerMode('end')}
+          onClear={clearDates}
+          clearDisabled={loading || (!startDate && !endDate)}
+        />
+        <PresetChips
+          presets={[
+            { label: 'This Year', onPress: applyThisYear },
+            { label: 'This Month', onPress: applyThisMonth },
+            { label: 'Prev Month', onPress: applyPreviousMonth },
+          ]}
+        />
+        <GenerateButton
+          loading={loading}
           onPress={() => fetchReport(startDate, endDate)}
           disabled={!startDate || !endDate || loading}
-          style={{ borderRadius: 8 }}
-          icon={loading ? 'progress-clock' : 'refresh'}
-        >
-          {loading ? 'Loading…' : 'Generate'}
-        </Button>
-      </View>
+        />
+      </ReportFilters>
 
-      {/* ── Body ── */}
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator />
-          <Text style={styles.mt8}>Loading…</Text>
-        </View>
-      ) : !purchaseData.length && !otherExpenses.length ? (
-        <View style={styles.center}>
-          <Text style={styles.mutedText}>{emptyMessage}</Text>
-        </View>
-      ) : (
-        <>
-          {summary && (
-            <View style={styles.summaryWrap}>
-              <Card mode="elevated" style={styles.summaryCard}>
-                <Card.Content style={styles.summaryContent}>
-                  <Text variant="labelSmall" style={styles.mutedText}>
-                    {formattedRange}
-                  </Text>
-                  <View style={styles.summaryRow}>
-                    <SummaryCol
-                      theme={theme}
-                      label="Taxable"
-                      value={currency(summary.totalTaxableValue)}
-                    />
-                    <SummaryDivider theme={theme} />
-                    <SummaryCol
-                      theme={theme}
-                      label="CGST"
-                      value={currency(summary.totalCGST)}
-                      red
-                    />
-                    <SummaryDivider theme={theme} />
-                    <SummaryCol
-                      theme={theme}
-                      label="SGST"
-                      value={currency(summary.totalSGST)}
-                      red
-                    />
-                    <SummaryDivider theme={theme} />
-                    <SummaryCol
-                      theme={theme}
-                      label="Other Exp"
-                      value={currency(summary.totalOtherExpense)}
-                      red
-                    />
-                    <SummaryDivider theme={theme} />
-                    <SummaryCol
-                      theme={theme}
-                      label="Grand Total" // already correct — shows purchase + other
-                      value={currency(summary.grandTotalExpense)} // = totalPurchaseExpense + totalOtherExpense
-                    />
-                  </View>
-                </Card.Content>
-              </Card>
-            </View>
-          )}
-
-          <FlatList
-            data={purchaseData}
-            keyExtractor={item => item._id || String(Math.random())}
-            renderItem={renderPurchaseCard}
-            contentContainerStyle={styles.list}
-            showsVerticalScrollIndicator={false}
-            ListFooterComponent={<OtherExpensesSection />}
+      <ReportBody
+        loading={loading}
+        isEmpty={!purchaseData.length && !otherExpenses.length}
+        emptyMessage={emptyMessage}
+      >
+        {summary && (
+          <SummaryCard
+            period={formattedRange}
+            stats={[
+              { label: 'Taxable', value: currency(summary.totalTaxableValue) },
+              { label: 'CGST', value: currency(summary.totalCGST), color: theme.colors.error },
+              { label: 'SGST', value: currency(summary.totalSGST), color: theme.colors.error },
+              { label: 'Purchase Total', value: currency(summary.totalPurchaseExpense) },
+              { label: 'Other Exp', value: currency(summary.totalOtherExpense), color: theme.colors.error },
+              { label: 'Grand Total', value: currency(summary.grandTotalExpense), color: theme.colors.primary },
+            ]}
           />
-        </>
-      )}
+        )}
+
+        <FlatList
+          data={purchaseData}
+          keyExtractor={item => item._id || String(Math.random())}
+          renderItem={renderPurchaseCard}
+          contentContainerStyle={styles.list}
+          showsVerticalScrollIndicator={false}
+          ListFooterComponent={<OtherExpensesSection />}
+        />
+      </ReportBody>
 
       <DateTimePickerModal
         isVisible={!!pickerMode}
@@ -1023,7 +935,7 @@ const ExpenseHeadReport = () => {
           </Dialog.Actions>
         </Dialog>
       </Portal>
-    </SafeAreaView>
+    </ReportScreen>
   );
 };
 

@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
@@ -273,7 +274,7 @@ const ProductCard = ({ item, onOpen }) => {
           )}
         </View>
 
-        <View style={styles.cardBody}>
+        <TourTarget hint="Read the product name and description." style={styles.cardBody}>
           <Text variant="titleMedium" numberOfLines={1} style={{ fontWeight: '700' }}>
             {item.name}
           </Text>
@@ -298,7 +299,7 @@ const ProductCard = ({ item, onOpen }) => {
             {!!item.unit && <Text variant="labelSmall">{item.unit}</Text>}
           </View>
 
-          <View style={styles.cardFooter}>
+          <TourTarget hint="Review the price before opening purchase options." style={styles.cardFooter}>
             <View style={{ flex: 1 }}>
               <PriceBlock item={item} />
             </View>
@@ -310,8 +311,8 @@ const ProductCard = ({ item, onOpen }) => {
             >
               Buy Now
             </Button>
-          </View>
-        </View>
+          </TourTarget>
+        </TourTarget>
       </Surface>
     </TouchableOpacity>
   );
@@ -377,7 +378,7 @@ const ProductDetail = ({ item, onClose }) => {
             <View style={{ marginTop: 16 }}>
               <Text variant="labelSmall" style={styles.sectionTitle}>AVAILABLE OPTIONS</Text>
               {item.variants.map(v => (
-                <View
+                <TourTarget hint="Choose a product variant."
                   key={v.key}
                   style={[styles.variantRow, { borderColor: theme.colors.outlineVariant }]}
                 >
@@ -416,13 +417,13 @@ const ProductDetail = ({ item, onClose }) => {
                       <Text variant="labelMedium">On request</Text>
                     )}
                   </View>
-                </View>
+                </TourTarget>
               ))}
             </View>
           )}
 
           {item.tiers.length > 0 && (
-            <View style={{ marginTop: 16 }}>
+            <TourTarget hint="Check the prices for larger quantities." style={{ marginTop: 16 }}>
               <Text variant="labelSmall" style={styles.sectionTitle}>BULK PRICING</Text>
               {item.tiers.map((t, i) => (
                 <View
@@ -435,7 +436,7 @@ const ProductDetail = ({ item, onClose }) => {
                   <Text style={{ fontWeight: '800' }}>{formatINR(t.price)} / unit</Text>
                 </View>
               ))}
-            </View>
+            </TourTarget>
           )}
         </ScrollView>
 

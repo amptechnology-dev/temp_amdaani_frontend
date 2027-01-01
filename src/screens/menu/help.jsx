@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -142,10 +143,10 @@ const HelpSupport = () => {
             { backgroundColor: theme.colors.elevation.level1 },
           ]}
         >
-          <Card.Title
+          <TourTarget hint="Expand a frequently asked question to read its answer."><Card.Title
             title="FAQs"
             titleStyle={{ color: theme.colors.onSurface }}
-          />
+          /></TourTarget>
           <Card.Content>
             {loading && (
               <ActivityIndicator
@@ -180,7 +181,7 @@ const HelpSupport = () => {
             {!loading &&
               !error &&
               faqs.map((item, index) => (
-                <View key={item._id || index}>
+                <TourTarget hint="Tap a question to show or hide the answer." key={item._id || index}>
                   <List.Accordion
                     title={item.question || item.q || 'No Question'}
                     expanded={expanded === index}
@@ -201,7 +202,7 @@ const HelpSupport = () => {
                     </View>
                   </List.Accordion>
                   {index < faqs.length - 1 && <Divider />}
-                </View>
+                </TourTarget>
               ))}
           </Card.Content>
         </Card>
@@ -213,10 +214,10 @@ const HelpSupport = () => {
             { backgroundColor: theme.colors.elevation.level1 },
           ]}
         >
-          <Card.Title
+          <TourTarget hint="Find support channels here if the FAQs do not resolve your issue."><Card.Title
             title="Contact Us"
             titleStyle={{ color: theme.colors.onSurface }}
-          />
+          /></TourTarget>
           <Card.Content>
             {helplineLoading && (
               <ActivityIndicator
@@ -251,7 +252,7 @@ const HelpSupport = () => {
             {!helplineLoading &&
               !helplineError &&
               helplines.map((item, index) => (
-                <View key={item._id || index}>
+                <TourTarget hint="Choose a contact method to reach support." key={item._id || index}>
                   {!!item.email && (
                     <>
                       <List.Item
@@ -314,7 +315,7 @@ const HelpSupport = () => {
                       {index < helplines.length - 1 && <Divider />}
                     </>
                   )}
-                </View>
+                </TourTarget>
               ))}
           </Card.Content>
         </Card>

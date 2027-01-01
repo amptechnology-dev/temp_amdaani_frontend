@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, { useEffect, useRef } from 'react';
 import {
   View,
@@ -91,13 +92,13 @@ const PaymentSuccess = () => {
   }, []);
 
   const DetailRow = ({ icon, label, value, iconColor = '#666' }) => (
-    <View style={styles.detailRow}>
+    <TourTarget hint="Keep the transaction reference for support." style={styles.detailRow}>
       <View style={styles.detailLeft}>
         <Icon name={icon} size={20} color={iconColor} />
         <Text style={styles.detailLabel}>{label}</Text>
       </View>
       <Text style={styles.detailValue}>{value}</Text>
-    </View>
+    </TourTarget>
   );
 
   return (
@@ -123,7 +124,7 @@ const PaymentSuccess = () => {
                 },
               ]}
             >
-              <View style={styles.iconContainer}>
+              <TourTarget hint="Your payment succeeded. Review the transaction details below." style={styles.iconContainer}>
                 <View style={styles.iconCircle}>
                   <LottieView
                     ref={lottieRef}
@@ -132,7 +133,7 @@ const PaymentSuccess = () => {
                     style={styles.lottie}
                   />
                 </View>
-              </View>
+              </TourTarget>
 
               <Text style={styles.successTitle}>Payment Successful!</Text>
               <Text style={styles.successSubtitle}>
@@ -243,7 +244,7 @@ const PaymentSuccess = () => {
               Download Receipt
             </Button> */}
 
-            <Button
+            <TourTarget hint="Return to the plan list when you finish."><Button
               mode="contained"
               icon="check"
               onPress={() => navigation.replace('Pricings')}
@@ -252,7 +253,7 @@ const PaymentSuccess = () => {
               contentStyle={styles.buttonContent}
             >
               Done
-            </Button>
+            </Button></TourTarget>
           </Animated.View>
         </LinearGradient>
       </SafeAreaView>

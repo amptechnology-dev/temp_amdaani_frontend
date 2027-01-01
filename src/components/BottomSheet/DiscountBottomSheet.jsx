@@ -89,6 +89,7 @@ const DiscountBottomSheet = forwardRef(
           if (index === -1) setLocalDiscount(discount);
         }}
         initialSnapIndex={-1}
+        keepKeyboardOnScroll
         contentType="scroll"
         showFooter
         enableDismissOnClose={false}

@@ -1,3 +1,4 @@
+import GraphLoader from './GraphLoader';
 import React from "react";
 import { View, StyleSheet, Dimensions, ScrollView } from "react-native";
 import LinearGradient from "react-native-linear-gradient";
@@ -15,10 +16,10 @@ export const MetricCardSkeleton = () => {
 
   return (
     <View style={[styles.metricCard, { backgroundColor: theme.colors.surface }]}>
-      <ShimmerPlaceHolder shimmerColors={shimmerColors} style={styles.metricIcon} />
-      <ShimmerPlaceHolder shimmerColors={shimmerColors} style={styles.metricTitle} />
-      <ShimmerPlaceHolder shimmerColors={shimmerColors} style={styles.metricValue} />
-      <ShimmerPlaceHolder shimmerColors={shimmerColors} style={styles.metricFooter} />
+      <ShimmerPlaceHolder isInteraction={false} shimmerColors={shimmerColors} style={styles.metricIcon} />
+      <ShimmerPlaceHolder isInteraction={false} shimmerColors={shimmerColors} style={styles.metricTitle} />
+      <ShimmerPlaceHolder isInteraction={false} shimmerColors={shimmerColors} style={styles.metricValue} />
+      <ShimmerPlaceHolder isInteraction={false} shimmerColors={shimmerColors} style={styles.metricFooter} />
     </View>
   );
 };
@@ -34,8 +35,8 @@ export const ListSkeleton = ({ rows = 5 }) => {
     <View>
       {Array.from({ length: rows }).map((_, i) => (
         <View key={i} style={styles.listRow}>
-          <ShimmerPlaceHolder shimmerColors={shimmerColors} style={styles.listText} />
-          <ShimmerPlaceHolder shimmerColors={shimmerColors} style={styles.listValue} />
+          <ShimmerPlaceHolder isInteraction={false} shimmerColors={shimmerColors} style={styles.listText} />
+          <ShimmerPlaceHolder isInteraction={false} shimmerColors={shimmerColors} style={styles.listValue} />
         </View>
       ))}
     </View>
@@ -51,7 +52,7 @@ export const ChartSkeleton = ({ height = 180 }) => {
 
   return (
     <View style={[styles.chartCard, { backgroundColor: theme.colors.surface }]}>
-      <ShimmerPlaceHolder shimmerColors={shimmerColors} style={[styles.chart, { height }]} />
+      <ShimmerPlaceHolder isInteraction={false} shimmerColors={shimmerColors} style={[styles.chart, { height }]} />
     </View>
   );
 };
@@ -66,7 +67,7 @@ export const CarouselSkeleton = ({ height = 90, borderRadius = 12, slides = 3 })
   return (
     <View style={{ flexDirection: "row", justifyContent: "center" }}>
       {Array.from({ length: slides }).map((_, index) => (
-        <ShimmerPlaceHolder
+        <ShimmerPlaceHolder isInteraction={false}
           key={index}
           shimmerColors={shimmerColors}
           style={{
@@ -90,8 +91,8 @@ export const TextSkeleton = ({ width = 60, height = 16, style }) => {
     : ["#f5f5f5", "#e0e0e0", "#f5f5f5"];
 
   return (
-    <ShimmerPlaceHolder 
-      shimmerColors={shimmerColors} 
+    <ShimmerPlaceHolder isInteraction={false}
+      shimmerColors={shimmerColors}
       style={[{
         width,
         height,
@@ -101,297 +102,17 @@ export const TextSkeleton = ({ width = 60, height = 16, style }) => {
   );
 };
 
-export const TransactionsSkeleton = ({ count = 5 }) => {
-  const theme = useTheme();
-  const shimmerColors = theme.dark
-    ? [theme.colors.surfaceVariant, theme.colors.outlineVariant, theme.colors.surfaceVariant]
-    : ["#f5f5f5", "#e0e0e0", "#f5f5f5"];
+export const TransactionsSkeleton = () => <GraphLoader />;
 
-  return (
-    <View style={{ padding: 16 }}>
-      {Array.from({ length: count }).map((_, index) => (
-        <View key={index} style={[styles.transactionSkeleton, { backgroundColor: theme.colors.surface }]}>
-          <View style={styles.transactionHeaderSkeleton}>
-            <ShimmerPlaceHolder 
-              shimmerColors={shimmerColors} 
-              style={styles.transactionCustomerSkeleton} 
-            />
-            <ShimmerPlaceHolder 
-              shimmerColors={shimmerColors} 
-              style={styles.transactionIdSkeleton} 
-            />
-          </View>
-          <View style={styles.transactionDetailsSkeleton}>
-            <View style={styles.transactionDetailRow}>
-              <ShimmerPlaceHolder 
-                shimmerColors={shimmerColors} 
-                style={styles.transactionDetailLabelSkeleton} 
-              />
-              <ShimmerPlaceHolder 
-                shimmerColors={shimmerColors} 
-                style={styles.transactionDetailValueSkeleton} 
-              />
-            </View>
-            <View style={styles.transactionDetailRow}>
-              <ShimmerPlaceHolder 
-                shimmerColors={shimmerColors} 
-                style={styles.transactionDetailLabelSkeleton} 
-              />
-              <ShimmerPlaceHolder 
-                shimmerColors={shimmerColors} 
-                style={styles.transactionDetailValueSkeleton} 
-              />
-            </View>
-          </View>
-          <View style={styles.transactionFooterSkeleton}>
-            <ShimmerPlaceHolder 
-              shimmerColors={shimmerColors} 
-              style={styles.transactionStatusSkeleton} 
-            />
-            <ShimmerPlaceHolder 
-              shimmerColors={shimmerColors} 
-              style={styles.transactionAmountSkeleton} 
-            />
-          </View>
-        </View>
-      ))}
-    </View>
-  );
-};
+export const PartyListSkeleton = () => <GraphLoader />;
 
-export const PartyListSkeleton = ({ count = 5 }) => {
-  const theme = useTheme();
-  const shimmerColors = theme.dark
-    ? [theme.colors.surfaceVariant, theme.colors.outlineVariant, theme.colors.surfaceVariant]
-    : ["#f5f5f5", "#e0e0e0", "#f5f5f5"];
+export const PricingCardSkeleton = () => <GraphLoader />;
 
-  const renderSkeletonItem = (_, index) => (
-    <View key={index} style={[styles.partySkeleton, { backgroundColor: theme.colors.surface }]}>
-      <View style={styles.partySkeletonLeft}>
-        <ShimmerPlaceHolder 
-          shimmerColors={shimmerColors} 
-          style={styles.partySkeletonAvatar} 
-        />
-        <View style={styles.partySkeletonInfo}>
-          <ShimmerPlaceHolder 
-            shimmerColors={shimmerColors} 
-            style={styles.partySkeletonName} 
-          />
-          <ShimmerPlaceHolder 
-            shimmerColors={shimmerColors} 
-            style={styles.partySkeletonPhone} 
-          />
-        </View>
-      </View>
-      <ShimmerPlaceHolder 
-        shimmerColors={shimmerColors} 
-        style={styles.partySkeletonAmount} 
-      />
-    </View>
-  );
+export const ReceivedPaymentsSkeleton = () => <GraphLoader />;
 
-  return (
-    <View style={styles.partySkeletonContainer}>
-      {Array.from({ length: count }).map(renderSkeletonItem)}
-    </View>
-  );
-};
+export const ProductListSkeleton = () => <GraphLoader />;
 
-export const PricingCardSkeleton = ({ count = 3 }) => {
-  const theme = useTheme();
-  const shimmerColors = theme.dark
-    ? [theme.colors.surfaceVariant, theme.colors.outlineVariant, theme.colors.surfaceVariant]
-    : ["#f5f5f5", "#e0e0e0", "#f5f5f5"];
-
-  const renderSkeletonCard = (_, index) => (
-    <View key={index} style={[styles.pricingCardSkeleton, { backgroundColor: theme.colors.surface }]}>
-      {/* Plan Name */}
-      <ShimmerPlaceHolder 
-        shimmerColors={shimmerColors} 
-        style={styles.pricingCardTitleSkeleton} 
-      />
-      
-      {/* Price */}
-      <ShimmerPlaceHolder 
-        shimmerColors={shimmerColors} 
-        style={styles.pricingCardPriceSkeleton} 
-      />
-      
-      {/* Billing Period */}
-      <ShimmerPlaceHolder 
-        shimmerColors={shimmerColors} 
-        style={styles.pricingCardPeriodSkeleton} 
-      />
-      
-      {/* Divider */}
-      <View style={styles.pricingCardDividerSkeleton} />
-      
-      {/* Features */}
-      {[1, 2, 3, 4].map((_, i) => (
-        <View key={i} style={styles.pricingCardFeatureSkeleton}>
-          <ShimmerPlaceHolder 
-            shimmerColors={shimmerColors} 
-            style={styles.pricingCardFeatureBulletSkeleton} 
-          />
-          <ShimmerPlaceHolder 
-            shimmerColors={shimmerColors} 
-            style={styles.pricingCardFeatureTextSkeleton} 
-          />
-        </View>
-      ))}
-      
-      {/* Button */}
-      <ShimmerPlaceHolder 
-        shimmerColors={shimmerColors} 
-        style={styles.pricingCardButtonSkeleton} 
-      />
-    </View>
-  );
-
-  return (
-    <View style={styles.pricingCardSkeletonContainer}>
-      {Array.from({ length: count }).map(renderSkeletonCard)}
-    </View>
-  );
-};
-
-export const ReceivedPaymentsSkeleton = ({ count = 5 }) => {
-  const theme = useTheme();
-  const shimmerColors = theme.dark
-    ? [theme.colors.surface, theme.colors.outlineVariant, theme.colors.surface]
-    : ["#f5f5f5", "#e0e0e0", "#f5f5f5"];
-
-  const renderSkeletonCard = (_, index) => (
-    <View key={index} style={[styles.receivedPaymentsCard, { backgroundColor: theme.colors.surface }]}>
-      <View style={styles.receivedPaymentsRow}>
-        <ShimmerPlaceHolder 
-          shimmerColors={shimmerColors}
-          style={styles.receivedPaymentsAvatarSkeleton}
-        />
-        <View style={styles.receivedPaymentsDetailsSkeleton}>
-          <ShimmerPlaceHolder 
-            shimmerColors={shimmerColors}
-            style={[styles.receivedPaymentsLine, { width: '60%' }]}
-          />
-          <ShimmerPlaceHolder 
-            shimmerColors={shimmerColors}
-            style={[styles.receivedPaymentsLine, { width: '40%', marginTop: 8 }]}
-          />
-        </View>
-        <ShimmerPlaceHolder 
-          shimmerColors={shimmerColors}
-          style={[styles.receivedPaymentsStatusSkeleton, { marginLeft: 'auto' }]}
-        />
-      </View>
-    </View>
-  );
-
-  return (
-    <View style={{ flex: 1 }}>
-      {/* Only show payment cards skeleton */}
-      {Array.from({ length: count }).map((_, i) => renderSkeletonCard(_, i))}
-    </View>
-  );
-};
-
-export const ProductListSkeleton = ({ count = 5 }) => {
-  const theme = useTheme();
-  const shimmerColors = theme.dark
-    ? [theme.colors.surfaceVariant, theme.colors.outlineVariant, theme.colors.surfaceVariant]
-    : ["#f5f5f5", "#e0e0e0", "#f5f5f5"];
-
-  return (
-    <View style={{ padding: 16 }}>
-      {Array.from({ length: count }).map((_, index) => (
-        <View key={index} style={[styles.productSkeleton, { backgroundColor: theme.colors.surface }]}>
-          <ShimmerPlaceHolder 
-            shimmerColors={shimmerColors} 
-            style={styles.productImageSkeleton} 
-          />
-          <View style={styles.productInfoSkeleton}>
-            <ShimmerPlaceHolder 
-              shimmerColors={shimmerColors} 
-              style={styles.productTitleSkeleton} 
-            />
-            <ShimmerPlaceHolder 
-              shimmerColors={shimmerColors} 
-              style={styles.productPriceSkeleton} 
-            />
-          </View>
-          <ShimmerPlaceHolder 
-            shimmerColors={shimmerColors} 
-            style={styles.productButtonSkeleton} 
-          />
-        </View>
-      ))}
-    </View>
-  );
-};
-
-export const ProfileSkeleton = () => {
-  const theme = useTheme();
-  const shimmerColors = theme.dark
-    ? [theme.colors.surface, theme.colors.outlineVariant, theme.colors.surface]
-    : ["#f5f5f5", "#e0e0e0", "#f5f5f5"];
-
-  const renderFieldSkeleton = (width = '100%') => (
-    <View style={styles.profileFieldContainer}>
-      <ShimmerPlaceHolder 
-        shimmerColors={shimmerColors} 
-        style={[styles.profileFieldLabel, { width: '40%' }]} 
-      />
-      <ShimmerPlaceHolder 
-        shimmerColors={shimmerColors} 
-        style={[styles.profileFieldValue, { width }]} 
-      />
-    </View>
-  );
-
-  return (
-    <View style={[styles.profileSkeletonContainer,{backgroundColor:theme.colors.background}]}>
-      {/* Header with Avatar */}
-      <View style={styles.profileHeaderSkeleton}>
-        <ShimmerPlaceHolder 
-          shimmerColors={shimmerColors}
-          style={styles.profileAvatarSkeleton}
-        />
-        <View style={styles.profileHeaderText}>
-          <ShimmerPlaceHolder 
-            shimmerColors={shimmerColors}
-            style={styles.profileNameSkeleton}
-          />
-          <ShimmerPlaceHolder 
-            shimmerColors={shimmerColors}
-            style={styles.profileEmailSkeleton}
-          />
-        </View>
-      </View>
-
-      <View style={styles.profileContent}>
-        {/* Basic Info Section */}
-        <View style={[styles.profileSection,{backgroundColor:theme.colors.surface}]}>
-          <ShimmerPlaceHolder 
-            shimmerColors={shimmerColors}
-            style={styles.sectionTitleSkeleton}
-          />
-          {renderFieldSkeleton('90%')}
-          {renderFieldSkeleton('70%')}
-          {renderFieldSkeleton('80%')}
-        </View>
-
-        {/* Business Info Section */}
-        <View style={[styles.profileSection,{backgroundColor:theme.colors.surface}]}>
-          <ShimmerPlaceHolder 
-            shimmerColors={shimmerColors}
-            style={styles.sectionTitleSkeleton}
-          />
-          {renderFieldSkeleton('85%')}
-          {renderFieldSkeleton('75%')}
-        </View>
-      </View>
-    </View>
-  );
-};
+export const ProfileSkeleton = () => <GraphLoader />;
 
 const styles = StyleSheet.create({
   // Profile Skeleton Styles
@@ -522,7 +243,7 @@ const styles = StyleSheet.create({
     height: 24,
     borderRadius: 12,
   },
-  
+
   // Pricing Card Skeleton Styles
   pricingCardSkeletonContainer: {
     flexDirection: 'row',

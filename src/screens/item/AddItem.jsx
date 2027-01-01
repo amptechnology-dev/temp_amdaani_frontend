@@ -1,3 +1,9 @@
+import Segmented from '../../components/ItemSegmented';
+import Reanimated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { generateBatchNumber } from '../../utils/batchNumber';
+import { itemTypeOf, typedProduct } from '../../utils/itemType';
+import { loadItemForEdit, productPrefill } from '../../utils/itemEditor';
+import { TourTarget } from '../../components/TourTarget';
 import React, {
   useState,
   useCallback,
@@ -10,10 +16,13 @@ import {
   Text,
   useTheme,
   Icon,
+  IconButton,
   Button,
   TextInput,
   Divider,
   ActivityIndicator,
+  ThemeProvider,
+  Switch,
 } from 'react-native-paper';
 import {
   KeyboardAvoidingView,
@@ -24,11 +33,26 @@ import {
   View,
   Platform,
   Keyboard,
+  InteractionManager,
+  LayoutAnimation,
+  UIManager,
+  Text as RNText,
 } from 'react-native';
 import { Formik } from 'formik';
 import * as Yup from 'yup';
+import {
+  itemValidationSchema as validationSchema,
+  itemSaveError,
+  requiredItemFieldsReady,
+} from '../../utils/itemValidation';
 import Toast from 'react-native-toast-message';
 import Navbar from '../../components/Navbar';
+import BarcodePreview from './BarcodePreview';
+import ProductBatches from './ProductBatches';
+import {createItem} from '../../utils/createItem';
+import {batchErrors, openingBatchRows, initialBatch, withProductBatches} from '../../utils/productBatches';
+import BarcodeScannerModal from '../../components/BarcodeScannerModal';
+import { normalizeBarcode } from '../../utils/barcode';
 import UnitSelectorBottomSheet from '../../components/BottomSheet/UnitSelectorBottomSheet';
 import CategorySelectorBottomSheet from '../../components/BottomSheet/CategorySelectorBottomSheet';
 import AddCategoryBottomSheet from '../../components/BottomSheet/AddCategoryBottomSheet';
@@ -46,54 +70,12 @@ import api from '../../utils/api';
 import HsnCodeSelectorBottomSheet from '../../components/BottomSheet/HsnCodeSelectorBottomSheet';
 import AddHsnCodeBottomSheet from '../../components/BottomSheet/HsnCodeCreateBottomSheet';
 import { useAuth, permissions } from '../../context/AuthContext';
-import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import CustomAlert from '../../components/CustomAlert';
+import DateTimePickerModal from 'react-native-modal-datetime-picker';
 //import { useAuth, permissions } from '../../context/AuthContext';
 
 // Validation Schema
-const validationSchema = Yup.object().shape({
-  itemName: Yup.string()
-    .trim()
-    .required('Item name is required')
-    .min(2, 'Item name must be at least 2 characters'),
-  itemCode: Yup.string().trim(),
-  hsnCode: Yup.string().trim(),
-  salesPrice: Yup.number()
-    .required('Sales price is required')
-    .positive('Sales price must be positive'),
-  purchasePrice: Yup.number().positive('Purchase price must be positive'),
-  mrp: Yup.number()
-    .nullable()
-    .positive('MRP must be positive')
-    .typeError('MRP must be a valid number'),
-  selectedUnit: Yup.object().nullable().required('Unit is required'),
-  selectedCategory: Yup.object().nullable(),
-  selectedTaxOption: Yup.object().nullable().required('Tax option is required'),
-  selectedTaxRate: Yup.object()
-    .nullable()
-    .when('selectedTaxOption', {
-      is: taxOption => taxOption && taxOption.id !== 'without_tax',
-      then: schema =>
-        schema.required('Tax rate is required when tax is applicable'),
-      otherwise: schema => schema.nullable(),
-    }),
-  discountPrice: Yup.number()
-    .nullable()
-    .min(0, 'Discount price cannot be negative')
-    .typeError('Discount must be a valid number'),
-  selectedDiscountType: Yup.object().nullable(),
-  discountType: Yup.string().oneOf(['percentage', 'amount']),
-  discountPercentage: Yup.number()
-    .typeError('Discount percentage must be a number')
-    .min(0, 'Discount percentage cannot be negative')
-    .max(100, 'Discount percentage cannot be more than 100'),
-  purchaseDiscountType: Yup.string().oneOf(['percentage', 'amount']),
-  purchaseDiscountPercentage: Yup.number()
-    .typeError('Purchase discount percentage must be a number')
-    .min(0, 'Purchase discount percentage cannot be negative')
-    .max(100, 'Purchase discount percentage cannot be more than 100'),
-});
-
+const serviceSchema = validationSchema.omit(['batchNo', 'mfgDate', 'expiryDate']);
 const openingStockSchema = Yup.object().shape({
   openingStock: Yup.number()
     .typeError('Opening stock must be a number')
@@ -106,20 +88,87 @@ const openingStockSchema = Yup.object().shape({
     .required('Value is required'),
 });
 
+if (Platform.OS === 'android') {
+  UIManager.setLayoutAnimationEnabledExperimental?.(true);
+}
+
+const PURPLE = '#C4B5FD';
+
+// Keep the card mounted so each change starts at its current displayed height.
+function PricingCard({children}) {
+  const height = useSharedValue(-1);
+  const measured = useRef(null);
+  const frame = useAnimatedStyle(() => ({
+    height: height.value < 0 ? undefined : height.value,
+  }));
+  function measure({nativeEvent: {layout}}) {
+    if (layout.height <= 0 || measured.current === layout.height) return;
+    height.value = measured.current == null
+      ? layout.height
+      : withTiming(layout.height, {
+          duration: 320,
+          easing: Easing.bezier(0.22, 0.68, 0.24, 1),
+        });
+    measured.current = layout.height;
+  }
+  return (
+    <View style={styles.card}>
+      <Reanimated.View style={[{overflow:'hidden'}, frame]}>
+        <View style={{flexShrink:0}} onLayout={measure}>{children}</View>
+      </Reanimated.View>
+    </View>
+  );
+}
+
+
+
+const requiredLabel = text => (
+  <RNText>
+    {text}
+    <RNText style={{ color: '#DC2626' }}> *</RNText>
+  </RNText>
+);
+
+const FieldError = ({ msg }) => {
+  const theme = useTheme();
+  return msg ? (
+    <Text style={[styles.errorText, { color: theme.colors.error }]}>{msg}</Text>
+  ) : null;
+};
+
 const AddItem = () => {
   const navigation = useNavigation();
   const route = useRoute();
   const itemToEdit = route.params?.item || null;
-
-
+  const scannedBarcode = String(route.params?.barcode ?? '').trim();
+  const draftName = route.params?.name || '';
+  const draftPrice = route.params?.voicePrice;
+  const draftUnit = route.params?.draftUnit;
 
   const isEditMode = Boolean(itemToEdit);
-  const { authState, isStockEnabled, hasPermission } = useAuth();
+  const { authState, isStockEnabled, isBatchTrackingEnabled, hasPermission } =
+    useAuth();
   const storedata = authState?.user?.store;
+  const isBatchNumberEnabled =
+    authState?.user?.store?.settings?.batchNumberTracking === true;
+  const showBarcodeFields = isBatchTrackingEnabled || !!scannedBarcode;
 
   const theme = useTheme();
   const formikRef = useRef(null);
+  const barcodeRequestRef = useRef(false);
+  const [isGeneratingBarcode, setIsGeneratingBarcode] = useState(false);
+  const [barcodeError, setBarcodeError] = useState('');
+  const [itemDatePicker, setItemDatePicker] = useState(null);
   const [serverError, setServerError] = useState(null);
+
+  const dropdownGroup = useRef(null);
+  const [showCategory, setShowCategory] = useState(false);
+  const [showBarcode, setShowBarcode] = useState(null);
+  const [showStock, setShowStock] = useState(false);
+  const [showPurchaseDiscount, setShowPurchaseDiscount] = useState(null);
+  const [showMrpOnBill, setShowMrpOnBill] = useState(false);
+  const [itemType, setItemType] = useState(() => itemTypeOf(itemToEdit || route.params));
+  const [scannerVisible, setScannerVisible] = useState(!!route.params?.scanOnOpen);
 
   // Bottom Sheet Hooks
   const unitSheet = useBottomSheet();
@@ -130,13 +179,32 @@ const AddItem = () => {
   const taxOptionSheet = useBottomSheet();
   const discountTypeSheet = useBottomSheet();
   const taxRateSheet = useBottomSheet();
+  const purchaseRateSheet = useBottomSheet();
   const adjustSheetRef = useRef(null);
   const reasonSheetRef = useRef(null);
   const [showOpeningStockInline, setShowOpeningStockInline] = useState(false);
   const [selectedReason, setSelectedReason] = useState(null);
   const [actionType, setActionType] = useState('add');
 
-  const { isMrpEnabled, updateAuthState } = useAuth();
+  const { isMrpEnabled, updateAuthState } = {
+    isMrpEnabled: undefined,
+    updateAuthState: undefined,
+    ...useAuth(),
+  };
+
+  const [batchRows, setBatchRows] = useState([]);
+  const [batchSubmitted, setBatchSubmitted] = useState(false);
+  const savedBatches = useRef(null);
+  const [batchLoadFailed, setBatchLoadFailed] = useState(false);
+  const [batchRetry, setBatchRetry] = useState(0);
+  const canBatch = itemType === 'product' &&
+    (isBatchTrackingEnabled || isBatchNumberEnabled);
+  const batching = canBatch && batchRows.length > 0;
+  const formSchema = useMemo(() => {
+    if (batching) return validationSchema.pick(['itemName', 'selectedUnit', 'selectedCategory', 'hsnCode', 'itemCode']);
+    const base = itemType === 'service' ? serviceSchema : validationSchema;
+    return isMrpEnabled ? base.shape({mrp: base.fields.mrp.required('MRP is required')}) : base;
+  }, [itemType, isMrpEnabled, batching]);
 
   const defaultTaxOption = useMemo(
     () => ({
@@ -170,7 +238,14 @@ const AddItem = () => {
   const [selectedHsnCode, setSelectedHsnCode] = useState(null);
   const [hsnCodeRefreshKey, setHsnCodeRefreshKey] = useState(0);
   const [alertVisible, setAlertVisible] = useState(false);
-  const [isFetchingProduct, setIsFetchingProduct] = useState(false);
+  const [sheetsReady, setSheetsReady] = useState(false);
+  useEffect(() => {
+    const task = InteractionManager.runAfterInteractions(() =>
+      setSheetsReady(true),
+    );
+    return () => task.cancel();
+  }, []);
+  const [isFetchingProduct, setIsFetchingProduct] = useState(isEditMode);
   const [openingStockErrors, setOpeningStockErrors] = useState({});
   const [openingStockTouched, setOpeningStockTouched] = useState({
     openingStock: false,
@@ -203,11 +278,11 @@ const AddItem = () => {
   const mapCategoryFromItem = useCallback(
     categoryValue => {
       if (!categoryValue) return null;
-      if (typeof categoryValue === 'object' && categoryValue._id) {
+      if (typeof categoryValue === 'object' && (categoryValue._id || categoryValue.id)) {
         return categoryValue;
       }
       if (typeof categoryValue === 'string') {
-        return categories.find(c => c._id === categoryValue) || null;
+        return categories.find(c => c._id === categoryValue) || {_id: categoryValue, name: 'Selected category'};
       }
       return null;
     },
@@ -287,7 +362,7 @@ const AddItem = () => {
 
   // Initial Form Values (Add vs Edit)
   const initialValues = useMemo(() => {
-    const unitMapped = mapUnitFromItem(itemToEdit?.unit);
+    const unitMapped = mapUnitFromItem(itemToEdit?.unit || draftUnit);
     const categoryMapped = itemToEdit?.category
       ? mapCategoryFromItem(itemToEdit.category)
       : null;
@@ -339,29 +414,55 @@ const AddItem = () => {
     );
 
     return {
-      itemName: itemToEdit?.name || '',
+      itemName: itemToEdit?.name || draftName,
       itemCode: itemToEdit?.sku || '',
+      batchNo: String(
+        itemToEdit?.openingBatch?.batchNo ?? itemToEdit?.batchNo ?? '',
+      ),
+      barcodes:
+        itemToEdit?.barcodes || (scannedBarcode ? [scannedBarcode] : []),
+      mfgDate: (
+        itemToEdit?.openingBatch?.mfgDate ||
+        itemToEdit?.mfgDate ||
+        ''
+      ).slice(0, 10),
+      expiryDate: (
+        itemToEdit?.openingBatch?.expiryDate ||
+        itemToEdit?.expiryDate ||
+        ''
+      ).slice(0, 10),
       hsnCode: itemToEdit?.hsn || '',
       salesPrice: itemToEdit?.sellingPrice
         ? String(itemToEdit.sellingPrice)
         : itemToEdit?.price
         ? String(itemToEdit.price)
+        : !itemToEdit && draftPrice > 0
+        ? String(draftPrice)
         : '',
       purchasePrice: itemToEdit?.costPrice ? String(itemToEdit.costPrice) : '',
       mrp: itemToEdit?.mrp ? String(itemToEdit.mrp) : '',
       selectedUnit: unitMapped,
       selectedCategory: categoryMapped,
       selectedTaxOption: taxOption,
+      isPurchaseTaxInclusive: itemToEdit?.isPurchaseTaxInclusive === true,
       selectedTaxRate: taxRate,
+      selectedPurchaseTaxRate: itemToEdit?.purchaseGstRate != null
+        ? {rate: Number(itemToEdit.purchaseGstRate), label: itemToEdit.purchaseGstRate + '% GST'}
+        : taxRate,
       discountPrice: discountPriceDisplay,
       selectedDiscountType,
       discountType: savedDiscountType,
       discountPercentage: savedDiscountPercentage,
       purchaseDiscountType: savedPurchaseDiscountType,
+      purchaseDiscount: itemToEdit?.purchaseDiscount ?? itemToEdit?.purchaseDiscountPrice ?? 0,
       purchaseDiscountPercentage: savedPurchaseDiscountPercentage,
     };
   }, [
     itemToEdit,
+    scannedBarcode,
+    draftName,
+    draftPrice,
+    draftUnit,
     mapUnitFromItem,
     mapCategoryFromItem,
     defaultTaxOption,
@@ -371,7 +472,7 @@ const AddItem = () => {
   const handleAddNewHsnCode = useCallback(() => {
     hsnBottomSheet.close();
     addHsnSheet.expand();
-  }, []);
+  }, [hsnBottomSheet, addHsnSheet]);
 
   const handleCreateHsnCode = useCallback(
     newHsnRes => {
@@ -400,21 +501,15 @@ const AddItem = () => {
 
         setSelectedHsnCode(newHsn);
         setFieldValue('hsnCode', newHsn.code);
+        setFieldValue('selectedPurchaseTaxRate', newHsn.gstRate == null ? null : {rate: Number(newHsn.gstRate), label: newHsn.gstRate + '% GST'});
 
         if (newHsn.gstRate && Number(newHsn.gstRate) > 0) {
           setFieldValue('selectedTaxRate', {
             rate: Number(newHsn.gstRate),
             label: `${newHsn.gstRate}% GST`,
           });
-          setFieldValue('selectedTaxOption', {
-            id: 'without_tax',
-            label: 'Exclude Tax',
-            description: 'Price excludes taxes (tax will be added on top)',
-            icon: 'minus-circle-outline',
-          });
         } else {
           setFieldValue('selectedTaxRate', null);
-          setFieldValue('selectedTaxOption', defaultTaxOption);
         }
 
         // Clear any stale touched/error so the field renders cleanly right away
@@ -432,45 +527,48 @@ const AddItem = () => {
         text2: `${newHsn.code} selected for this item`,
       });
     },
-    [defaultTaxOption],
+    [addHsnSheet],
   );
 
-  const handleUpdateCategory = useCallback(updatedCategory => {
-    if (!updatedCategory || !updatedCategory._id) {
-      console.warn(
-        'handleUpdateCategory: unexpected payload shape',
-        updatedCategory,
-      );
-      Toast.show({
-        type: 'error',
-        text1: 'Something went wrong',
-        text2: 'Could not update category.',
-      });
-      return;
-    }
-
-    setCategories(prev =>
-      prev.map(cat =>
-        cat._id === updatedCategory._id ? updatedCategory : cat,
-      ),
-    );
-
-    // If the category being edited is the one currently selected on the form,
-    // keep the form in sync with the new name/details.
-    if (formikRef.current) {
-      const currentSelected = formikRef.current.values?.selectedCategory;
-      if (currentSelected?._id === updatedCategory._id) {
-        formikRef.current.setFieldValue('selectedCategory', updatedCategory);
+  const handleUpdateCategory = useCallback(
+    updatedCategory => {
+      if (!updatedCategory || !updatedCategory._id) {
+        console.warn(
+          'handleUpdateCategory: unexpected payload shape',
+          updatedCategory,
+        );
+        Toast.show({
+          type: 'error',
+          text1: 'Something went wrong',
+          text2: 'Could not update category.',
+        });
+        return;
       }
-    }
 
-    setCategoryRefreshKey(prev => prev + 1);
-    categorySheet.expand();
-    addCategorySheet.close();
-    setCategoryToEdit(null);
+      setCategories(prev =>
+        prev.map(cat =>
+          cat._id === updatedCategory._id ? updatedCategory : cat,
+        ),
+      );
 
-    Toast.show({ type: 'success', text1: 'Category updated successfully!' });
-  }, []);
+      // If the category being edited is the one currently selected on the form,
+      // keep the form in sync with the new name/details.
+      if (formikRef.current) {
+        const currentSelected = formikRef.current.values?.selectedCategory;
+        if (currentSelected?._id === updatedCategory._id) {
+          formikRef.current.setFieldValue('selectedCategory', updatedCategory);
+        }
+      }
+
+      setCategoryRefreshKey(prev => prev + 1);
+      categorySheet.expand();
+      addCategorySheet.close();
+      setCategoryToEdit(null);
+
+      Toast.show({ type: 'success', text1: 'Category updated successfully!' });
+    },
+    [categorySheet, addCategorySheet],
+  );
 
   const handleSelect = ({ field, value, helpers, closeFn, extra }) => {
     const { setFieldValue, setFieldTouched, setFieldError } = helpers;
@@ -508,13 +606,60 @@ const AddItem = () => {
     });
   }, []);
 
+  const handleGenerateBarcode = async () => {
+    if (!isBatchTrackingEnabled || barcodeRequestRef.current || isTransitioning)
+      return;
+    barcodeRequestRef.current = true;
+    setIsGeneratingBarcode(true);
+    setBarcodeError('');
+    try {
+      const response = await api.get('/batch/generate-barcode');
+      const barcode = response?.data?.barcode;
+      if (
+        !response?.success ||
+        typeof barcode !== 'string' ||
+        !barcode.trim()
+      ) {
+        throw new Error(
+          response?.message || 'No barcode was returned. Please try again.',
+        );
+      }
+      const existing = formikRef.current?.values.barcodes || [];
+      formikRef.current?.setFieldValue('barcodes', [
+        barcode.trim(),
+        ...existing.slice(1),
+      ]);
+    } catch (error) {
+      setBarcodeError(
+        error.response?.data?.message ||
+          error.message ||
+          'Could not generate barcode. Please try again.',
+      );
+    } finally {
+      barcodeRequestRef.current = false;
+      setIsGeneratingBarcode(false);
+    }
+  };
+
   const handleSubmitForm = async (
     values,
     { resetForm, setSubmitting, setErrors },
   ) => {
+    if (barcodeRequestRef.current) {
+      setSubmitting(false);
+      return;
+    }
     try {
       setIsTransitioning(true);
       setServerError(null);
+      if (batching) {
+        setBatchSubmitted(true);
+        const invalid = batchErrors(batchRows, isMrpEnabled).findIndex(row => Object.keys(row).length);
+        if (invalid >= 0) {
+          Toast.show({type:'error', text1:'Check batch ' + (invalid + 1), text2:'Correct the highlighted fields.'});
+          return;
+        }
+      }
 
       const salesPrice = Number(values.salesPrice) || 0;
       const purchasePrice = Number(values.purchasePrice) || 0;
@@ -540,7 +685,7 @@ const AddItem = () => {
 
       const purchaseDiscountType = values.purchaseDiscountType ?? 'amount';
       const purchaseDiscountPercentage =
-        Number(values.purchaseDiscountPercentage) || 0;
+        purchaseDiscountType === 'percentage' ? Number(values.purchaseDiscountPercentage) || 0 : 0;
 
       const payload = {
         name: values.itemName,
@@ -548,6 +693,21 @@ const AddItem = () => {
         category:
           values.selectedCategory?._id || values.selectedCategory?.id || '',
         sku: values.itemCode,
+        barcodes: [
+          ...new Set(
+            (values.barcodes || [])
+              .map(code => String(code).trim())
+              .filter(Boolean),
+          ),
+        ],
+        ...((isBatchTrackingEnabled || isBatchNumberEnabled) &&
+            (isEditMode || values.batchNo.trim() || values.mfgDate || values.expiryDate)
+          ? {
+              ...((isEditMode || values.batchNo.trim()) ? {batchNo: values.batchNo.trim()} : {}),
+              mfgDate: values.mfgDate || null,
+              expiryDate: values.expiryDate || null,
+            }
+          : {}),
         hsn: values.hsnCode,
         sellingPrice: salesPrice,
         costPrice: purchasePrice,
@@ -560,7 +720,10 @@ const AddItem = () => {
         purchaseDiscountPercentage,
 
         gstRate: Number(values.selectedTaxRate?.rate) || 0,
+        purchaseGstRate: Number(values.selectedPurchaseTaxRate?.rate) || 0,
+        purchaseDiscount: purchaseDiscountType === 'amount' ? Number(values.purchaseDiscount) || 0 : Number((purchasePrice * purchaseDiscountPercentage / 100).toFixed(2)),
         isTaxInclusive: values.selectedTaxOption?.id === 'with_tax',
+        isPurchaseTaxInclusive: values.isPurchaseTaxInclusive,
       };
       const stockErrors = validateOpeningStockValues(
         openingStockValues.openingStock,
@@ -568,7 +731,7 @@ const AddItem = () => {
         isEditMode,
       );
 
-      if (Object.keys(stockErrors).length > 0) {
+      if (!batching && itemType !== 'service' && Object.keys(stockErrors).length > 0) {
         setOpeningStockErrors(stockErrors);
         setOpeningStockTouched({ openingStock: true, value: true });
         setIsTransitioning(false);
@@ -624,9 +787,25 @@ const AddItem = () => {
         payload.value = 0;
       }
 
+      const productPayload = typedProduct(
+        batching ? withProductBatches(payload, batchRows, isMrpEnabled) : payload, itemType,
+      );
+
       if (isEditMode) {
         const id = itemToEdit.id || itemToEdit._id;
-        await api.put(`/product/id/${id}`, payload);
+        if (canBatch && !batching && !hasOpeningStock && !hasOpeningValue) {
+          delete productPayload.openingStock;
+          delete productPayload.value;
+        }
+        if (batching) {
+          productPayload.barcodes = payload.barcodes;
+          // An unrelated edit must not post stock again.
+          if (batchRows === savedBatches.current) delete productPayload.batches;
+        }
+        const response = await api.put(`/product/id/${id}`, productPayload);
+        if (!response?.success)
+          throw new Error(response?.message || 'Could not update item');
+        if (batching) savedBatches.current = batchRows;
 
         Toast.show({
           type: 'success',
@@ -634,10 +813,21 @@ const AddItem = () => {
           text2: 'Item updated successfully!',
         });
 
+        if (route.params?.onDraftItemUpdated) {
+          route.params.onDraftItemUpdated({...productPayload, ...response.data, _id: id});
+          navigation.pop();
+          return;
+        }
+
         resetForm({
           values: {
+            ...values,
             itemName: payload.name,
             itemCode: payload.sku,
+            barcodes: payload.barcodes,
+            batchNo: payload.batchNo ?? values.batchNo,
+            mfgDate: values.mfgDate,
+            expiryDate: values.expiryDate,
             hsnCode: payload.hsn,
             salesPrice: String(payload.sellingPrice),
             purchasePrice: String(payload.costPrice),
@@ -645,6 +835,9 @@ const AddItem = () => {
             selectedCategory: values.selectedCategory,
             selectedTaxOption: values.selectedTaxOption,
             selectedTaxRate: values.selectedTaxRate,
+            selectedPurchaseTaxRate: values.selectedPurchaseTaxRate,
+            isPurchaseTaxInclusive: values.isPurchaseTaxInclusive,
+            purchaseDiscount: values.purchaseDiscount,
             discountPrice: inputDiscount > 0 ? String(inputDiscount) : '',
             selectedDiscountType: values.selectedDiscountType,
             discountType: discountTypeId,
@@ -654,8 +847,9 @@ const AddItem = () => {
           },
         });
       } else {
-        const response = await api.post('/product', payload);
-        const newItem = response.data;
+        const response = await createItem(api, productPayload);
+        if (!response?.success) throw new Error(response?.message || 'Could not add item');
+        const newItem = {type: itemType, ...response.data};
 
         Toast.show({
           type: 'success',
@@ -669,17 +863,20 @@ const AddItem = () => {
         ) {
           route.params.onItemCreated(newItem);
           navigation.pop();
+          return;
         }
 
-        resetForm();
-        setOpeningStockValues({ openingStock: '', value: '' });
+        const { routes, index } = navigation.getState();
+        const previous = routes[index - 1];
+        const tabs = previous?.state;
+        if (previous?.name === 'Itemlist' || tabs?.routes?.[tabs.index]?.name === 'Item') {
+          navigation.goBack();
+        } else {
+          navigation.replace('Itemlist');
+        }
       }
     } catch (error) {
-      const message =
-        error?.response?.data?.message ||
-        error?.response?.data?.error ||
-        error?.message ||
-        'An error occurred while saving the item.';
+      const { message, fields } = itemSaveError(error);
       const isDuplicate =
         message.toLowerCase().includes('already exists') ||
         message.toLowerCase().includes('duplicate') ||
@@ -691,22 +888,9 @@ const AddItem = () => {
       if (isDuplicate) {
         setErrors({
           itemName: 'An item with this name already exists',
-          salesPrice: ' ',
-          selectedUnit: ' ',
-          selectedTaxOption: ' ',
         });
       } else {
-        setErrors({
-          itemName: ' ',
-          salesPrice: ' ',
-          selectedUnit: ' ',
-          selectedCategory: ' ',
-          selectedTaxOption: ' ',
-          selectedTaxRate: ' ',
-          discountPrice: ' ',
-          purchasePrice: ' ',
-          hsnCode: ' ',
-        });
+        setErrors(fields);
       }
 
       Toast.show({ type: 'error', text1: 'Failed', text2: message });
@@ -729,20 +913,82 @@ const AddItem = () => {
     openingStock: '',
     value: '',
   });
+  const [unitPrice, setUnitPrice] = useState(null);
+  const [asOfDate, setAsOfDate] = useState(new Date());
+  const [showAsOfPicker, setShowAsOfPicker] = useState(false);
+  const [showLowStock, setShowLowStock] = useState(false);
+  const [lowStockQty, setLowStockQty] = useState('');
+
+  const { openingStock: stockQty, value: stockValue } = openingStockValues;
+  const shownUnitPrice =
+    unitPrice ??
+    (Number(stockQty) > 0 && stockValue !== ''
+      ? String(Number((Number(stockValue) / Number(stockQty)).toFixed(2)))
+      : '');
+
+  useEffect(() => {
+    if (stockQty === '' && stockValue === '') setUnitPrice(null);
+  }, [stockQty, stockValue]);
+
+  const updateStock = (qty, price) => {
+    const value =
+      price === ''
+        ? ''
+        : qty === ''
+        ? price
+        : String(Number((Number(qty) * Number(price)).toFixed(2)));
+    const next = { openingStock: qty, value };
+    setShowStock(true);
+    setUnitPrice(price);
+    setOpeningStockValues(next);
+    setOpeningStockErrors(validateOpeningStockValues(qty, value, isEditMode));
+  };
 
   // ─── Fetch fresh product data in edit mode to prefill opening stock ──────────
   useEffect(() => {
     if (!isEditMode || !productId) return;
 
     let active = true;
-    const initialMrp = formikRef.current?.values?.mrp;
+    const initial = formikRef.current?.values;
     const fetchProduct = async () => {
       try {
         setIsFetchingProduct(true);
-        const response = await api.get(`/product/id/${productId}`);
+        const response = await loadItemForEdit(
+          productId,
+          route.params?.editRequest,
+        );
         if (!active) return;
         const data = response?.data?.data || response?.data;
+        if (data?.type) setItemType(itemTypeOf(data));
+        if (initial && formikRef.current) {
+          // Apply all untouched fields together, with a single validation pass.
+          formikRef.current.setValues(current =>
+            productPrefill(
+              data,
+              initial,
+              current,
+              isMrpEnabled,
+              barcodeRequestRef.current,
+            ),
+          );
+        }
 
+        if ((isBatchTrackingEnabled || isBatchNumberEnabled) && data?.type !== 'service') {
+          const result = await api.get('/batch/product/' + encodeURIComponent(productId), {
+            params: { all: true },
+          });
+          if (!active) return;
+          if (!result?.success || !Array.isArray(result.data)) throw new Error('Could not load batches');
+          const rows = openingBatchRows(data, result.data);
+          if (result.data.length && !rows.length) {
+            // Do not turn live receipt stock into new opening stock.
+            setOpeningStockValues({openingStock: '', value: ''});
+          }
+          savedBatches.current = rows;
+          setBatchRows(rows);
+          setBatchLoadFailed(false);
+          if (rows.length || result.data.length) return;
+        }
         const fyStock = data?.financialYearStock;
         if (fyStock) {
           setOpeningStockValues({
@@ -750,15 +996,8 @@ const AddItem = () => {
             value: fyStock.value > 0 ? String(fyStock.value) : '',
           });
         }
-
-        if (isMrpEnabled && formikRef.current && formikRef.current.values.mrp === initialMrp) {
-          const mrpValue = data?.mrp;
-          formikRef.current.setFieldValue(
-            'mrp',
-            mrpValue && Number(mrpValue) > 0 ? String(mrpValue) : '',
-          );
-        }
       } catch (err) {
+        if (active && (isBatchTrackingEnabled || isBatchNumberEnabled)) setBatchLoadFailed(true);
         console.warn('Failed to fetch product for opening stock prefill:', err);
       } finally {
         if (active) setIsFetchingProduct(false);
@@ -766,8 +1005,10 @@ const AddItem = () => {
     };
 
     fetchProduct();
-    return () => { active = false; };
-  }, [isEditMode, productId, isMrpEnabled]);
+    return () => {
+      active = false;
+    };
+  }, [isEditMode, productId, isMrpEnabled, route.params?.editRequest, isBatchNumberEnabled, isBatchTrackingEnabled, batchRetry]);
   // ─────────────────────────────────────────────────────────────────────────────
 
   const openStockAdjustmentScreen = useCallback(() => {
@@ -819,13 +1060,12 @@ const AddItem = () => {
 
   return (
     <View style={styles.container}>
-      <SafeAreaView
-        style={[styles.container, { backgroundColor: theme.colors.background }]}
-      >
+      <SafeAreaView style={[styles.container, { backgroundColor: '#F3F6FC' }]}>
         <Navbar
           title={isEditMode ? 'Edit Item' : 'Add New Item'}
+          showSettings
           rightComponent={
-            isEditMode &&
+            isEditMode && itemType !== 'service' &&
             isStockEnabled && (
               <View>
                 {hasPermission(permissions.CAN_MANAGE_STOCKS) && (
@@ -847,10 +1087,10 @@ const AddItem = () => {
         <Formik
           innerRef={formikRef}
           initialValues={initialValues}
-          validationSchema={validationSchema}
+          validationSchema={formSchema}
           onSubmit={handleSubmitForm}
           validateOnBlur
-          validateOnChange
+          validateOnChange={false}
         >
           {({
             values,
@@ -860,19 +1100,47 @@ const AddItem = () => {
             setFieldTouched,
             setFieldError,
             handleChange,
+            handleBlur,
             handleSubmit,
-            isValid,
+            isSubmitting,
           }) => {
+            const submitDisabled =
+              isSubmitting || isTransitioning || isGeneratingBarcode || isFetchingProduct || (canBatch && batchLoadFailed) ||
+              !hasPermission(permissions.CAN_MANAGE_PRODUCTS) ||
+              !requiredItemFieldsReady(values, isMrpEnabled, batching ? batchRows : []);
+            const barcodeOpen = showBarcode ?? !!values.barcodes?.[0];
+            const hasStockSection =
+              itemType !== 'service' &&
+              (isStockEnabled || showBarcodeFields || isBatchNumberEnabled);
+            const hasStockData = !!(
+              values.batchNo ||
+              values.mfgDate ||
+              values.expiryDate ||
+              stockQty !== '' ||
+              stockValue !== '' ||
+              lowStockQty ||
+              errors.batchNo ||
+              errors.expiryDate ||
+              openingStockErrors.openingStock ||
+              openingStockErrors.value
+            );
+            const stockOpen = showStock || hasStockData || (!isEditMode && !canBatch && isStockEnabled);
+            const purchaseDiscountOpen =
+              showPurchaseDiscount ??
+              Number(values.purchaseDiscountType === 'amount' ? values.purchaseDiscount : values.purchaseDiscountPercentage) > 0;
             const handleHsnCodeSelect = hsnCode => {
               if (!hsnCode) {
                 setSelectedHsnCode(null);
                 setFieldValue('hsnCode', '');
+                setFieldValue('selectedPurchaseTaxRate', null);
                 setFieldValue('selectedTaxRate', null);
-                setFieldValue('selectedTaxOption', defaultTaxOption);
                 hsnBottomSheet.close();
                 return;
               }
 
+              setFieldValue('selectedPurchaseTaxRate', hsnCode.gstRate == null ? null : {
+                rate: Number(hsnCode.gstRate), label: hsnCode.gstRate + '% GST',
+              });
               setSelectedHsnCode(hsnCode);
               setFieldValue('hsnCode', hsnCode.code);
 
@@ -881,727 +1149,894 @@ const AddItem = () => {
                   rate: Number(hsnCode.gstRate),
                   label: `${hsnCode.gstRate}% GST`,
                 });
-                setFieldValue('selectedTaxOption', {
-                  id: 'without_tax',
-                  label: 'Exclude Tax',
-                  description:
-                    'Price excludes taxes (tax will be added on top)',
-                  icon: 'minus-circle-outline',
-                });
               } else {
                 setFieldValue('selectedTaxRate', null);
-                setFieldValue('selectedTaxOption', defaultTaxOption);
               }
 
               hsnBottomSheet.close();
             };
 
             return (
-              <>
-                <KeyboardAwareScrollView
-                  style={{ flex: 1 }}
-                  contentContainerStyle={styles.scrollContent}
-                  enableOnAndroid={true}
-                  enableAutomaticScroll={true}
-                  extraScrollHeight={Platform.OS === 'android' ? 140 : 90}
-                  keyboardShouldPersistTaps="always"
-                  keyboardDismissMode="on-drag"
-                  keyboardOpeningTime={0}
+              <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+                <ThemeProvider
+                  theme={{
+                    ...theme,
+                    roundness: 4,
+                    colors: {
+                      ...theme.colors,
+                      background: '#FFFFFF',
+                      outline: '#93B4E8',
+                      onSurfaceVariant: '#334155',
+                      onSurface: '#0F172A',
+                      primary: '#2563EB',
+                    },
+                  }}
                 >
-                  <View style={styles.content}>
-                    {/* Header Section */}
-                    <View style={styles.headerSection}>
-                      <Icon
-                        source="package-variant"
-                        size={24}
-                        color={theme.colors.primary}
-                      />
-                      <Text
-                        style={[
-                          styles.headerTitle,
-                          { color: theme.colors.onSurface },
+                  <ScrollView
+                    style={{ flex: 1 }}
+                    contentContainerStyle={styles.scrollContent}
+                    keyboardShouldPersistTaps="always"
+                    keyboardDismissMode="none"
+                  >
+                    <View style={styles.card}>
+                      {/* Item Name Input */}
+                      <Segmented
+                        large
+                        disabled={isFetchingProduct || isTransitioning}
+                        value={itemType}
+                        onChange={type => {
+                          setItemType(type);
+                          if (type === 'service') {
+                            setFieldError('expiryDate', undefined);
+                            setOpeningStockErrors({});
+                          }
+                        }}
+                        options={[
+                          { label: 'Product', value: 'product' },
+                          { label: 'Service', value: 'service' },
                         ]}
-                      >
-                        Product Details
-                      </Text>
-                    </View>
-
-                    <Divider
-                      style={[
-                        styles.divider,
-                        { backgroundColor: theme.colors.outline },
-                      ]}
-                    />
-
-                    {/* Item Name Input */}
-                    <TextInput
-                      label="Item Name *"
-                      mode="outlined"
-                      value={values.itemName}
-                      onChangeText={handleChange('itemName')}
-                      onBlur={() => setFieldTouched('itemName', true)}
-                      style={styles.input}
-                      theme={{ roundness: 12 }}
-                      contentStyle={styles.inputContent}
-                      placeholder="Enter item name"
-                      autoCapitalize="words"
-                      maxLength={30}
-                      error={touched.itemName && !!errors.itemName}
-                    />
-                    {touched.itemName && errors.itemName && (
-                      <Text
-                        style={{
-                          color: theme.colors.error,
-                          fontSize: 12,
-                          marginTop: -4,
-                          marginBottom: 8,
-                        }}
-                      >
-                        {errors.itemName}
-                      </Text>
-                    )}
-
-                    {/* Unit Selection */}
-                    <View style={styles.inputContainer}>
-                      <TextInput
-                        label="Unit of Measurement *"
-                        value={getUnitText(values.selectedUnit)}
-                        mode="outlined"
-                        editable={false}
-                        style={[
-                          styles.input,
-                          isTransitioning && styles.inputDisabled,
-                        ]}
-                        theme={{ roundness: 12 }}
-                        contentStyle={styles.inputContent}
-                        right={<TextInput.Icon icon="chevron-down" />}
-                        placeholder="Select unit"
-                        error={touched.selectedUnit && !!errors.selectedUnit}
                       />
-                      <TouchableOpacity
-                        style={StyleSheet.absoluteFill}
-                        onPress={() => {
-                          unitSheet.expand();
-                          Keyboard.dismiss();
-                        }}
-                        activeOpacity={0.7}
-                        disabled={isTransitioning}
-                        accessibilityLabel="Select unit of measurement"
-                        accessibilityHint="Opens a list of available units"
+                      <View style={styles.topRow}>
+                        <TourTarget
+                          hint="Give the product a name you can find during billing."
+                          style={styles.flex}
+                        >
+                          <TextInput
+                            label={requiredLabel('Item Name')}
+                            mode="outlined"
+                            value={values.itemName}
+                            onChangeText={handleChange('itemName')}
+                            onBlur={() => setFieldTouched('itemName', true)}
+                            autoCapitalize="words"
+                            maxLength={30}
+                            error={touched.itemName && !!errors.itemName}
+                            style={styles.input}
+                            theme={{ roundness: 12 }}
+                          />
+                        </TourTarget>
+                        <TourTarget
+                          hint="Choose the unit used to count or sell this product."
+                          style={styles.unitBox}
+                        >
+                          <TextInput
+                            label={requiredLabel('Unit')}
+                            mode="outlined"
+                            editable={false}
+                            value={values.selectedUnit?.symbol || ''}
+                            right={<TextInput.Icon icon="menu-down" />}
+                            error={
+                              touched.selectedUnit && !!errors.selectedUnit
+                            }
+                            style={styles.input}
+                            theme={{ roundness: 12 }}
+                          />
+                          <TouchableOpacity
+                            style={StyleSheet.absoluteFill}
+                            disabled={isTransitioning}
+                            onPress={() => {
+                              Keyboard.dismiss();
+                              unitSheet.expand();
+                            }}
+                            accessibilityLabel="Select unit of measurement"
+                          />
+                        </TourTarget>
+                      </View>
+                      <FieldError msg={touched.itemName && errors.itemName} />
+                      <FieldError
+                        msg={touched.selectedUnit && errors.selectedUnit}
                       />
-                    </View>
-                    {touched.selectedUnit && errors.selectedUnit && (
-                      <Text
-                        style={{
-                          color: theme.colors.error,
-                          fontSize: 12,
-                          marginTop: -4,
-                          marginBottom: 8,
-                        }}
-                      >
-                        {errors.selectedUnit}
-                      </Text>
-                    )}
 
-                    {/* Category Selection */}
-                    <View style={styles.inputContainer}>
-                      <TextInput
-                        label="Item Category"
-                        value={getCategoryText(values.selectedCategory)}
-                        mode="outlined"
-                        editable={false}
-                        style={[
-                          styles.input,
-                          isTransitioning && styles.inputDisabled,
-                        ]}
-                        theme={{ roundness: 12 }}
-                        contentStyle={styles.inputContent}
-                        right={<TextInput.Icon icon="chevron-down" />}
-                        placeholder="Select category"
-                        error={
-                          touched.selectedCategory && !!errors.selectedCategory
-                        }
-                      />
-                      <TouchableOpacity
-                        style={StyleSheet.absoluteFill}
-                        onPress={() => {
-                          categorySheet.expand();
-                          Keyboard.dismiss();
-                        }}
-                        activeOpacity={0.7}
-                        disabled={isTransitioning}
-                        accessibilityLabel="Select item category"
-                        accessibilityHint="Opens a list of available categories"
-                      />
-                    </View>
-                    {touched.selectedCategory && errors.selectedCategory && (
-                      <Text
-                        style={{
-                          color: theme.colors.error,
-                          fontSize: 12,
-                          marginTop: -4,
-                          marginBottom: 8,
-                        }}
-                      >
-                        {errors.selectedCategory}
-                      </Text>
-                    )}
-
-                    {/* HSN/SAC Code Input */}
-                    {storedata?.gstNumber && (
-                      <View style={styles.inputContainer}>
+                      {(!barcodeOpen || (!showCategory && !values.selectedCategory)) && (
+                        <View style={styles.toggleRow}>
+                          {!showCategory && !values.selectedCategory && (
+                            <Button compact mode="text" onPress={() => {
+                              Keyboard.dismiss();
+                              setShowCategory(true);
+                              categorySheet.expand();
+                            }}>+ Category</Button>
+                          )}
+                          {!barcodeOpen && (
+                            <Button compact mode="text" onPress={() => {
+                              LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                              setShowBarcode(true);
+                            }}>+ Barcode</Button>
+                          )}
+                        </View>
+                      )}
+                      {(showCategory || !!values.selectedCategory) && (
+                      <View style={styles.barcodeRow}>
+                        <View style={styles.flex}>
                         <TextInput
-                          label="HSN/SAC Code"
-                          value={values.hsnCode}
-                          onChangeText={handleChange('hsnCode')}
+                          label="Category"
                           mode="outlined"
-                          style={[
-                            styles.input,
-                            isTransitioning && styles.inputDisabled,
-                          ]}
+                          editable={false}
+                          value={getCategoryText(values.selectedCategory)}
+                          right={<TextInput.Icon icon="menu-down" />}
+                          error={touched.selectedCategory && !!errors.selectedCategory}
+                          style={styles.input}
                           theme={{ roundness: 12 }}
-                          contentStyle={styles.inputContent}
-                          right={<TextInput.Icon icon="chevron-down" />}
-                          placeholder="Select HSN"
                         />
                         <TouchableOpacity
                           style={StyleSheet.absoluteFill}
-                          onPress={() => {
-                            hsnBottomSheet.expand();
-                          }}
-                          activeOpacity={0.7}
                           disabled={isTransitioning}
-                          accessibilityLabel="Select HSN Code"
-                          accessibilityHint="Opens a list of available HSN Codes"
-                        />
-                      </View>
-                    )}
-
-                    {/* Sales Price Section */}
-                    <View style={styles.salesPriceSection}>
-                      <View style={styles.headerSection}>
-                        <Icon
-                          source="currency-inr"
-                          size={24}
-                          color={theme.colors.primary}
-                        />
-                        <Text
-                          style={[
-                            styles.headerTitle,
-                            { color: theme.colors.onSurface },
-                          ]}
-                        >
-                          Price
-                        </Text>
-                      </View>
-
-                      <Divider
-                        style={[
-                          styles.divider,
-                          { backgroundColor: theme.colors.outline },
-                        ]}
-                      />
-
-                      {/* Purchase Price Input */}
-                      <TextInput
-                        label="Purchase Price (optional)"
-                        mode="outlined"
-                        value={values.purchasePrice}
-                        onChangeText={handleChange('purchasePrice')}
-                        onBlur={() => setFieldTouched('purchasePrice', true)}
-                        style={[styles.input]}
-                        theme={{ roundness: 12 }}
-                        contentStyle={styles.salesPriceInputContent}
-                        placeholder="Enter purchase price"
-                        keyboardType="numeric"
-                        maxLength={15}
-                        error={touched.purchasePrice && !!errors.purchasePrice}
-                      />
-                      {touched.purchasePrice && errors.purchasePrice && (
-                        <Text
-                          style={{
-                            color: theme.colors.error,
-                            fontSize: 12,
-                            marginTop: -4,
-                            marginBottom: 8,
+                          onPress={() => {
+                            Keyboard.dismiss();
+                            categorySheet.expand();
                           }}
-                        >
-                          {errors.purchasePrice}
-                        </Text>
+                          accessibilityLabel="Select item category"
+                        />
+                        </View>
+                        <IconButton icon="close" size={18} accessibilityLabel="Remove category"
+                          onPress={() => {
+                            setFieldValue('selectedCategory', null);
+                            setShowCategory(false);
+                          }} />
+                      </View>
+                      )}
+                      <FieldError
+                        msg={touched.selectedCategory && errors.selectedCategory}
+                      />
+
+                      {barcodeOpen && (
+                        <>
+
+                          <TourTarget
+                            hint="Enter or scan the product barcode."
+                            style={styles.barcodeRow}
+                          >
+                            <View style={styles.flex}>
+                            <TextInput
+                              label="Barcode"
+                              contentStyle={{ paddingRight: 30 }}
+                              mode="outlined"
+                              value={values.barcodes?.[0] || ''}
+                              onChangeText={value => {
+                                setShowBarcode(true);
+                                setBarcodeError('');
+                                setFieldValue('barcodes', [
+                                  value,
+                                  ...(values.barcodes || []).slice(1),
+                                ]);
+                              }}
+                              editable={
+                                !isGeneratingBarcode &&
+                                !isTransitioning &&
+                                !isFetchingProduct
+                              }
+                              autoCapitalize="none"
+                              autoCorrect={false}
+                              style={styles.input}
+                              theme={{ roundness: 12 }}
+                            />
+                            <IconButton
+                              icon="close"
+                              size={18}
+                              disabled={isGeneratingBarcode || isFetchingProduct || isTransitioning}
+                              style={{ position: 'absolute', top: 7, right: 2, margin: 0, width: 34, height: 34 }}
+                              hitSlop={10}
+                              accessibilityLabel="Close barcode"
+                              onPress={() => {
+                                LayoutAnimation.configureNext(
+                                  LayoutAnimation.Presets.easeInEaseOut,
+                                );
+                                setBarcodeError('');
+                                const remaining = (values.barcodes || []).slice(1);
+                                setFieldValue('barcodes', remaining);
+                                setShowBarcode(remaining.length > 0);
+                              }}
+                            />
+                            </View>
+                            <IconButton
+                                icon="barcode-scan"
+                                mode="contained-tonal"
+                                size={20}
+                                style={{ margin: 0 }}
+                                accessibilityLabel="Scan barcode"
+                                disabled={
+                                  isTransitioning ||
+                                  isFetchingProduct ||
+                                  isGeneratingBarcode
+                                }
+                                onPress={() => {
+                                  Keyboard.dismiss();
+                                  setScannerVisible(true);
+                                }}
+                              />
+                            {isBatchTrackingEnabled && (<Button
+                              mode="contained-tonal"
+                              icon="auto-fix"
+                              loading={isGeneratingBarcode}
+                              disabled={
+                                isGeneratingBarcode ||
+                                isTransitioning ||
+                                isFetchingProduct ||
+                                !hasPermission(permissions.CAN_MANAGE_PRODUCTS)
+                              }
+                              onPress={handleGenerateBarcode}
+                            >
+                              Generate
+                            </Button>)}
+                          </TourTarget>
+                          <FieldError msg={barcodeError} />
+                          <BarcodePreview value={values.barcodes?.[0]} />
+                        </>
                       )}
 
-                      {/* Sales Price Input with inline Tax Option Button */}
-                      <View style={styles.salesPriceInputContainer}>
+                      {!!storedata?.gstNumber && (
+                        <View>
+                          <TextInput
+                            label="HSN/SAC"
+                            mode="outlined"
+                            editable={false}
+                            value={values.hsnCode}
+                            right={<TextInput.Icon icon="magnify" />}
+                            style={styles.input}
+                            theme={{ roundness: 12 }}
+                          />
+                          <TouchableOpacity
+                            style={StyleSheet.absoluteFill}
+                            disabled={isTransitioning}
+                            onPress={() => hsnBottomSheet.expand()}
+                            accessibilityLabel="Search HSN code"
+                          />
+                        </View>
+                      )}
+                    </View>
+                    {canBatch && batchLoadFailed && (
+                      <Button onPress={() => setBatchRetry(n => n + 1)}>Could not load opening batches. Retry</Button>
+                    )}
+                    <PricingCard>
+                    {batching ? (
+                        <ProductBatches quantityLabel={isEditMode ? 'Opening Stock Qty' : 'Quantity'} Segmented={Segmented} pricingStyles={styles} requiredLabel={requiredLabel} dropdownGroup={dropdownGroup}
+                          rows={batchRows} setRows={setBatchRows}
+                          submitted={batchSubmitted} requireMrp={isMrpEnabled} />
+                    ) : (
+                    <>
+                      {/* Sales Price Section */}
+                      <TourTarget hint="Set the selling price and tax treatment below.">
+                        <Text style={styles.sectionTitle}>Pricing</Text>
+                      </TourTarget>
+
+                      <View>
                         <TextInput
-                          label="Sales Price *"
+                          label={requiredLabel('Sales Price')}
                           mode="outlined"
+                          keyboardType="numeric"
+                          maxLength={15}
                           value={values.salesPrice}
                           onChangeText={handleChange('salesPrice')}
                           onBlur={() => setFieldTouched('salesPrice', true)}
+                          error={touched.salesPrice && !!errors.salesPrice}
                           style={styles.input}
                           theme={{ roundness: 12 }}
-                          contentStyle={styles.salesPriceInputContent}
-                          placeholder="Enter sales price"
+                          contentStyle={{ paddingRight: 190 }}
+                        />
+                        <View style={styles.inField}>
+                          <Segmented inline
+                            disabled={isTransitioning}
+                            value={values.selectedTaxOption?.id === 'with_tax'}
+                            options={[
+                              { label: 'With tax', value: true },
+                              { label: 'Without tax', value: false },
+                            ]}
+                            onChange={withTax =>
+                              setFieldValue(
+                                'selectedTaxOption',
+                                withTax
+                                  ? {
+                                      id: 'with_tax',
+                                      label: 'Include Tax',
+                                      icon: 'check-decagram',
+                                    }
+                                  : defaultTaxOption,
+                              )
+                            }
+                          />
+                        </View>
+                      </View>
+                      <FieldError
+                        msg={touched.salesPrice && errors.salesPrice}
+                      />
+
+                      {!!storedata?.gstNumber && (
+                        <View>
+                          <TextInput
+                            label="GST Rate"
+                            mode="outlined"
+                            editable={false}
+                            value={
+                              getTaxRateText(values.selectedTaxRate) || 'None'
+                            }
+                            right={<TextInput.Icon icon="menu-down" />}
+                            style={styles.input}
+                            theme={{ roundness: 12 }}
+                          />
+                          <TouchableOpacity
+                            style={StyleSheet.absoluteFill}
+                            disabled={isTransitioning}
+                            onPress={() => taxRateSheet.present()}
+                            accessibilityLabel="Select tax rate"
+                          />
+                        </View>
+                      )}
+                      <FieldError
+                        msg={touched.selectedTaxRate && errors.selectedTaxRate}
+                      />
+
+                      <View>
+                        <TextInput
+                          label="Discount on Sale Price"
+                          mode="outlined"
+                          keyboardType="numeric"
+                          maxLength={10}
+                          value={values.discountPrice}
+                          onChangeText={handleChange('discountPrice')}
+                          onBlur={() => setFieldTouched('discountPrice', true)}
+                          error={
+                            touched.discountPrice && !!errors.discountPrice
+                          }
+                          style={styles.input}
+                          theme={{ roundness: 12 }}
+                          contentStyle={{ paddingRight: 90 }}
+                        />
+                        <View style={styles.inField}>
+                          <Segmented inline
+                            disabled={isTransitioning}
+                            value={values.selectedDiscountType?.id}
+                            options={[
+                              { label: '₹', value: 'amount' },
+                              { label: '%', value: 'percentage' },
+                            ]}
+                            onChange={id => {
+                              const input = Number(values.discountPrice) || 0;
+                              const sale = Number(values.salesPrice) || 0;
+                              const converted =
+                                id === 'percentage'
+                                  ? sale > 0
+                                    ? parseFloat(
+                                        ((input / sale) * 100).toFixed(2),
+                                      )
+                                    : 0
+                                  : parseFloat(
+                                      ((sale * input) / 100).toFixed(2),
+                                    );
+                              setFieldValue(
+                                'selectedDiscountType',
+                                id === 'amount'
+                                  ? defaultDiscountType
+                                  : {
+                                      id: 'percentage',
+                                      label: 'Percentage',
+                                      icon: 'percent',
+                                      symbol: '%',
+                                    },
+                              );
+                              setFieldValue('discountType', id);
+                              setFieldValue(
+                                'discountPrice',
+                                converted > 0 ? String(converted) : '',
+                              );
+                            }}
+                          />
+                        </View>
+                      </View>
+                      {!!values.salesPrice && !!values.discountPrice && (() => {
+                        const sale = Number(values.salesPrice) || 0;
+                        const input = Number(values.discountPrice) || 0;
+                        const off = Math.min(
+                          sale,
+                          values.selectedDiscountType?.id === 'percentage'
+                            ? (sale * input) / 100
+                            : input,
+                        );
+                        return (
+                          <View style={styles.discountSummary}>
+                            <View>
+                              <Text style={styles.discountLabel}>
+                                Selling price after discount
+                              </Text>
+                              <Text style={styles.discountSaved}>
+                                Discount: ₹{off.toFixed(2)}
+                              </Text>
+                            </View>
+                            <Text style={styles.discountFinal}>
+                              ₹{(sale - off).toFixed(2)}
+                            </Text>
+                          </View>
+                        );
+                      })()}
+                      <FieldError
+                        msg={touched.discountPrice && errors.discountPrice}
+                      />
+
+
+                      <Text variant="labelMedium" style={{marginTop: 8}}>
+                        Purchase Price <Text style={{color: theme.colors.onSurfaceVariant}}>(Optional)</Text>
+                      </Text>
+                      <View>
+                        <TextInput
+                          accessibilityLabel="Purchase Price (Optional)"
+                          placeholder="0.00"
+                          mode="outlined"
                           keyboardType="numeric"
                           maxLength={15}
-                          error={touched.salesPrice && !!errors.salesPrice}
+                          value={values.purchasePrice}
+                          onChangeText={handleChange('purchasePrice')}
+                          onBlur={() => setFieldTouched('purchasePrice', true)}
+                          error={
+                            touched.purchasePrice && !!errors.purchasePrice
+                          }
+                          style={styles.input}
+                          theme={{ roundness: 12 }}
+                          contentStyle={{ paddingRight: 190 }}
                         />
-                        {storedata?.gstNumber && (
-                          <TouchableOpacity
-                            style={[
-                              styles.taxOptionButton,
-                              {
-                                backgroundColor:
-                                  values.selectedTaxOption?.id === 'with_tax'
-                                    ? theme.colors.primary
-                                    : theme.colors.surfaceVariant,
-                                borderColor:
-                                  values.selectedTaxOption?.id === 'with_tax'
-                                    ? theme.colors.primary
-                                    : theme.colors.outline,
-                              },
-                            ]}
-                            onPress={() => {
-                              taxOptionSheet.present();
-                              Keyboard.dismiss();
-                            }}
+                        <View style={[styles.inField, styles.noFloatingLabel]}>
+                          <Segmented inline
                             disabled={isTransitioning}
-                            activeOpacity={0.7}
-                          >
-                            <Icon
-                              source={
-                                values.selectedTaxOption?.icon ||
-                                'minus-circle-outline'
-                              }
-                              size={14}
-                              color={
-                                values.selectedTaxOption?.id === 'with_tax'
-                                  ? theme.colors.onPrimary
-                                  : theme.colors.onSurfaceVariant
-                              }
-                            />
-                            <Text
-                              style={[
-                                styles.taxOptionButtonText,
-                                {
-                                  color:
-                                    values.selectedTaxOption?.id === 'with_tax'
-                                      ? theme.colors.onPrimary
-                                      : theme.colors.onSurfaceVariant,
-                                },
-                              ]}
-                              numberOfLines={1}
-                            >
-                              {values.selectedTaxOption?.label || 'Exclude Tax'}
-                            </Text>
-                            <Icon
-                              source="chevron-down"
-                              size={14}
-                              color={
-                                values.selectedTaxOption?.id === 'with_tax'
-                                  ? theme.colors.onPrimary
-                                  : theme.colors.onSurfaceVariant
-                              }
-                            />
-                          </TouchableOpacity>
-                        )}
+                            value={values.isPurchaseTaxInclusive}
+                            options={[
+                              { label: 'With tax', value: true },
+                              { label: 'Without tax', value: false },
+                            ]}
+                            onChange={v =>
+                              setFieldValue('isPurchaseTaxInclusive', v)
+                            }
+                          />
+                        </View>
                       </View>
-                      {touched.salesPrice && errors.salesPrice && (
-                        <Text
-                          style={{
-                            color: theme.colors.error,
-                            fontSize: 12,
-                            marginTop: -4,
-                            marginBottom: 8,
+                      {!!storedata?.gstNumber && (
+                        <View>
+                          <TextInput
+                            label="Purchase GST Rate"
+                            mode="outlined"
+                            editable={false}
+                            value={
+                              getTaxRateText(values.selectedPurchaseTaxRate) || 'None'
+                            }
+                            right={<TextInput.Icon icon="menu-down" />}
+                            style={styles.input}
+                            theme={{ roundness: 12 }}
+                          />
+                          <TouchableOpacity
+                            style={StyleSheet.absoluteFill}
+                            disabled={isTransitioning}
+                            onPress={() => purchaseRateSheet.present()}
+                            accessibilityLabel="Select purchase tax rate"
+                          />
+                        </View>
+                      )}
+                      {!purchaseDiscountOpen ? (
+                        <Button
+                          compact
+                          mode="text"
+                          style={{ alignSelf: 'flex-end' }}
+                          onPress={() => {
+                            LayoutAnimation.configureNext(
+                              LayoutAnimation.Presets.easeInEaseOut,
+                            );
+                            setShowPurchaseDiscount(true);
                           }}
                         >
-                          {errors.salesPrice}
-                        </Text>
+                          + Discount on purchase price
+                        </Button>
+                      ) : (
+                                                <View style={{ marginTop: 8 }}>
+                          <TextInput
+                            label="Discount on Purchase Price"
+                            mode="outlined"
+                            keyboardType="numeric"
+                            maxLength={10}
+                            value={String((values.purchaseDiscountType === 'amount'
+                              ? values.purchaseDiscount
+                              : values.purchaseDiscountPercentage) || '')}
+                            onChangeText={text => {
+                              setShowPurchaseDiscount(true);
+                              setFieldValue(
+                                values.purchaseDiscountType === 'amount'
+                                  ? 'purchaseDiscount'
+                                  : 'purchaseDiscountPercentage',
+                                text,
+                              );
+                            }}
+                            style={styles.input}
+                            theme={{ roundness: 12 }}
+                            contentStyle={{ paddingRight: 90 }}
+                          />
+                          <View style={styles.inField}>
+                            <Segmented inline
+                              disabled={isTransitioning}
+                              value={values.purchaseDiscountType}
+                              options={[
+                                { label: '₹', value: 'amount' },
+                                { label: '%', value: 'percentage' },
+                              ]}
+                              onChange={id => {
+                                const price = Number(values.purchasePrice) || 0;
+                                const input = Number(id === 'percentage'
+                                  ? values.purchaseDiscount
+                                  : values.purchaseDiscountPercentage) || 0;
+                                const converted = id === 'percentage'
+                                  ? price > 0 ? parseFloat(((input / price) * 100).toFixed(2)) : 0
+                                  : parseFloat(((price * input) / 100).toFixed(2));
+                                setShowPurchaseDiscount(true);
+                                setFieldValue('purchaseDiscountType', id);
+                                setFieldValue(
+                                  id === 'percentage'
+                                    ? 'purchaseDiscountPercentage'
+                                    : 'purchaseDiscount',
+                                  converted,
+                                );
+                              }}
+                            />
+                          </View>
+                          <IconButton
+                            icon="close"
+                            size={12}
+                            mode="contained"
+                            containerColor="#FFFFFF"
+                            style={{ position: 'absolute', top: 0, right: 0, margin: 0, width: 20, height: 20 }}
+                            hitSlop={10}
+                            accessibilityLabel="Close purchase discount"
+                            onPress={() => {
+                              LayoutAnimation.configureNext(
+                                LayoutAnimation.Presets.easeInEaseOut,
+                              );
+                              setShowPurchaseDiscount(false);
+                              setFieldValue('purchaseDiscount', 0);
+                              setFieldValue('purchaseDiscountPercentage', 0);
+                            }}
+                          />
+                        </View>
                       )}
 
                       {isMrpEnabled && (
                         <>
-                          <TextInput
-                            label="MRP (optional)"
-                            mode="outlined"
-                            value={values.mrp}
-                            onChangeText={handleChange('mrp')}
-                            onBlur={() => setFieldTouched('mrp', true)}
-                            style={styles.input}
-                            theme={{ roundness: 12 }}
-                            contentStyle={styles.salesPriceInputContent}
-                            placeholder="Enter MRP"
-                            keyboardType="numeric"
-                            maxLength={15}
-                            error={touched.mrp && !!errors.mrp}
-                          />
-                          {touched.mrp && errors.mrp && (
-                            <Text
-                              style={{
-                                color: theme.colors.error,
-                                fontSize: 12,
-                                marginTop: -4,
-                                marginBottom: 8,
-                              }}
-                            >
-                              {errors.mrp}
-                            </Text>
-                          )}
-                        </>
-                      )}
-
-                      {/* Discount Price Input with inline Discount Type Button */}
-                      <View style={styles.discountPriceInputContainer}>
-                        <TextInput
-                          label="Discount on Sales"
-                          mode="outlined"
-                          value={values.discountPrice}
-                          onChangeText={handleChange('discountPrice')}
-                          onBlur={() => setFieldTouched('discountPrice', true)}
-                          style={styles.input}
-                          theme={{ roundness: 12 }}
-                          contentStyle={styles.discountPriceInputContent}
-                          placeholder="Enter discount on sales"
-                          maxLength={10}
-                          error={
-                            touched.discountPrice && !!errors.discountPrice
-                          }
-                        />
-
-                        {/* Inline Discount Type Button */}
-                        <TouchableOpacity
-                          style={[
-                            styles.discountTypeButton,
-                            {
-                              backgroundColor:
-                                values.selectedDiscountType?.id === 'amount'
-                                  ? theme.colors.primary
-                                  : theme.colors.surfaceVariant,
-                              borderColor:
-                                values.selectedDiscountType?.id === 'amount'
-                                  ? theme.colors.primary
-                                  : theme.colors.outline,
-                            },
-                          ]}
-                          onPress={() => {
-                            discountTypeSheet.present();
-                            Keyboard.dismiss();
-                          }}
-                          disabled={isTransitioning}
-                          activeOpacity={0.7}
-                        >
-                          <Icon
-                            source={
-                              values.selectedDiscountType?.icon || 'percent'
-                            }
-                            size={14}
-                            color={
-                              values.selectedDiscountType?.id === 'amount'
-                                ? theme.colors.onPrimary
-                                : theme.colors.onSurfaceVariant
-                            }
-                          />
-                          <Text
-                            style={[
-                              styles.discountTypeButtonText,
-                              {
-                                color:
-                                  values.selectedDiscountType?.id === 'amount'
-                                    ? theme.colors.onPrimary
-                                    : theme.colors.onSurfaceVariant,
-                              },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {values.selectedDiscountType?.label || 'Percentage'}
-                          </Text>
-                          <Icon
-                            source="chevron-down"
-                            size={14}
-                            color={
-                              values.selectedDiscountType?.id === 'amount'
-                                ? theme.colors.onPrimary
-                                : theme.colors.onSurfaceVariant
-                            }
-                          />
-                        </TouchableOpacity>
-                      </View>
-                      {values.salesPrice && values.discountPrice && (
-                        <View style={{ marginBottom: 10 }}>
-                          <Text
-                            style={{
-                              fontSize: 14,
-                              color: theme.colors.onSurfaceVariant,
-                              fontWeight: '500',
-                            }}
-                          >
-                            {(() => {
-                              const sale = Number(values.salesPrice) || 0;
-                              const discount =
-                                Number(values.discountPrice) || 0;
-                              let finalPrice = sale;
-
-                              if (
-                                values.selectedDiscountType?.id === 'percentage'
-                              ) {
-                                finalPrice = sale - (sale * discount) / 100;
-                              } else {
-                                finalPrice = sale - discount;
-                              }
-
-                              if (finalPrice < 0) finalPrice = 0;
-
-                              return `Sales Price (After Discount): ₹${finalPrice.toFixed(
-                                2,
-                              )}`;
-                            })()}
-                          </Text>
-                        </View>
-                      )}
-                      {touched.discountPrice && errors.discountPrice && (
-                        <Text
-                          style={{
-                            color: theme.colors.error,
-                            fontSize: 12,
-                            marginBottom: 8,
-                          }}
-                        >
-                          {errors.discountPrice}
-                        </Text>
-                      )}
-                    </View>
-
-                    {/* Tax Rate Section - Conditionally Rendered */}
-                    {storedata?.gstNumber && (
-                      <>
-                        <View style={styles.inputContainer}>
-                          <TextInput
-                            label="Tax Rate"
-                            value={getTaxRateText(values.selectedTaxRate)}
-                            mode="outlined"
-                            editable={false}
-                            style={[
-                              styles.input,
-                              isTransitioning && styles.inputDisabled,
-                            ]}
-                            theme={{ roundness: 12 }}
-                            contentStyle={styles.inputContent}
-                            right={<TextInput.Icon icon="chevron-down" />}
-                            placeholder="Select tax rate"
-                            error={
-                              touched.selectedTaxRate &&
-                              !!errors.selectedTaxRate
-                            }
-                          />
-                          <TouchableOpacity
-                            style={StyleSheet.absoluteFill}
-                            onPress={() => taxRateSheet.present()}
-                            activeOpacity={0.7}
-                            disabled={isTransitioning}
-                            accessibilityLabel="Select tax rate"
-                            accessibilityHint="Opens a list of available GST tax rates"
-                          />
-                        </View>
-                        {touched.selectedTaxRate && errors.selectedTaxRate && (
-                          <Text
-                            style={{
-                              color: theme.colors.error,
-                              fontSize: 12,
-                              marginTop: -4,
-                              marginBottom: 8,
-                            }}
-                          >
-                            {errors.selectedTaxRate}
-                          </Text>
-                        )}
-                      </>
-                    )}
-                  </View>
-
-                  {/* Opening Stock Section */}
-                  {isStockEnabled && (
-                    <View style={styles.openingStockSection}>
-                      {isFetchingProduct ? (
-                        // Show a small spinner while fetching financial year stock
-                        <ActivityIndicator
-                          size="small"
-                          style={{ marginVertical: 8, alignSelf: 'flex-start' }}
-                          color={theme.colors.primary}
-                        />
-                      ) : !showOpeningStockInline ? (
-                        <TouchableOpacity
-                          onPress={openAddOpeningStockInline}
-                          style={{
-                            alignSelf: 'flex-start',
-                            backgroundColor: theme.colors.background,
-                            borderColor: theme.colors.primary + 20,
-                            borderWidth: 1,
-                            borderRadius: 12,
-                            padding: 4,
-                            marginVertical: 4,
-                            paddingHorizontal: 16,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              fontSize: 12,
-                              color: theme.colors.primary,
-                            }}
-                          >
-                            {openingStockValues.openingStock
-                              ? 'Edit Opening Stock'
-                              : 'Add Opening Stock'}
-                          </Text>
-                        </TouchableOpacity>
-                      ) : (
-                        <View style={{ width: '100%' }}>
-                          <TextInput
-                            label="Opening Stock (optional)"
-                            mode="outlined"
-                            value={String(
-                              openingStockValues.openingStock,
-                            ).trim()}
-                            onChangeText={text => {
-                              setOpeningStockValues(prev => {
-                                const next = { ...prev, openingStock: text };
-                                setOpeningStockErrors(
-                                  validateOpeningStockValues(
-                                    next.openingStock,
-                                    next.value,
-                                    isEditMode,
-                                  ),
-                                );
-                                return next;
-                              });
-                            }}
-                            onBlur={() =>
-                              setOpeningStockTouched(prev => ({
-                                ...prev,
-                                openingStock: true,
-                              }))
-                            }
-                            style={styles.input}
-                            placeholder="Enter opening stock quantity (optional)"
-                            keyboardType="numeric"
-                            theme={{ roundness: 12 }}
-                            error={
-                              openingStockTouched.openingStock &&
-                              !!openingStockErrors.openingStock
-                            }
-                          />
-                          {openingStockTouched.openingStock &&
-                            openingStockErrors.openingStock && (
-                              <Text
-                                style={{
-                                  color: theme.colors.error,
-                                  fontSize: 12,
-                                  marginTop: -4,
-                                  marginBottom: 8,
-                                }}
-                              >
-                                {openingStockErrors.openingStock}
-                              </Text>
-                            )}
-
-                          <TextInput
-                            label="Opening Stock Value (optional)"
-                            mode="outlined"
-                            value={String(openingStockValues.value).trim()}
-                            onChangeText={text => {
-                              setOpeningStockValues(prev => {
-                                const next = { ...prev, value: text };
-                                setOpeningStockErrors(
-                                  validateOpeningStockValues(
-                                    next.openingStock,
-                                    next.value,
-                                    isEditMode,
-                                  ),
-                                );
-                                return next;
-                              });
-                            }}
-                            onBlur={() =>
-                              setOpeningStockTouched(prev => ({
-                                ...prev,
-                                value: true,
-                              }))
-                            }
-                            style={styles.input}
-                            placeholder="Enter total opening stock value (in Total)"
-                            keyboardType="numeric"
-                            theme={{ roundness: 12 }}
-                            error={
-                              openingStockTouched.value &&
-                              !!openingStockErrors.value
-                            }
-                          />
-                          {openingStockTouched.value &&
-                            openingStockErrors.value && (
-                              <Text
-                                style={{
-                                  color: theme.colors.error,
-                                  fontSize: 12,
-                                  marginTop: -4,
-                                  marginBottom: 8,
-                                }}
-                              >
-                                {openingStockErrors.value}
-                              </Text>
-                            )}
-
                           <View
                             style={{
                               flexDirection: 'row',
                               alignItems: 'center',
-                              backgroundColor: theme.colors.primary + '10',
-                              borderRadius: 8,
-                              paddingVertical: 6,
-                              paddingHorizontal: 10,
-                              marginTop: 4,
-                              marginBottom: 8,
+                              gap: 8,
                             }}
                           >
-                            <Icon
-                              source="information-outline"
-                              size={14}
-                              color={theme.colors.primary}
-                            />
-                            <Text
-                              style={{
-                                fontSize: 12,
-                                color: theme.colors.primary,
-                                marginLeft: 6,
-                                fontStyle: 'italic',
-                              }}
-                            >
-                              Opening stock value = Opening stock qty × Purchase
-                              rate
-                            </Text>
-                          </View>
-
-                          <View style={{ flexDirection: 'row', marginTop: 8 }}>
-                            <Button
+                            <TextInput
+                              label={requiredLabel('MRP')}
                               mode="outlined"
-                              onPress={() => setShowOpeningStockInline(false)}
-                              style={{ flex: 1 }}
-                            >
-                              Close
-                            </Button>
+                              keyboardType="numeric"
+                              maxLength={15}
+                              value={values.mrp}
+                              onChangeText={handleChange('mrp')}
+                              onBlur={() => setFieldTouched('mrp', true)}
+                              error={touched.mrp && !!errors.mrp}
+                              style={[styles.input, styles.flex]}
+                              theme={{ roundness: 12 }}
+                            />
                           </View>
-                        </View>
+                          <FieldError msg={touched.mrp && errors.mrp} />
+                        </>
                       )}
+                      {canBatch && !isFetchingProduct && !batchLoadFailed && (
+                        <Button mode="outlined" icon="plus" compact
+                          style={{alignSelf:'flex-start', marginTop:8}}
+                          onPress={() => {
+                            Keyboard.dismiss();
+                            setBatchSubmitted(false);
+                            setBatchRows([{...initialBatch(values, isEditMode ? '' : stockQty), key:1}]);
+                          }}>
+                          Batchwise opening Stock
+                        </Button>
+                      )}
+                      {isEditMode && hasStockSection && !stockOpen && (
+                        <Button
+                          compact
+                          mode="text"
+                          style={{ alignSelf: 'flex-end' }}
+                          onPress={() => {
+                            LayoutAnimation.configureNext(
+                              LayoutAnimation.Presets.easeInEaseOut,
+                            );
+                            setShowStock(true);
+                          }}
+                        >
+                          + Stock and batch
+                        </Button>
+                      )}
+                    </>
+                    )}
+                    </PricingCard>
+                    {/* Opening Stock Section */}
+                    {!batching && hasStockSection && stockOpen && (
+                      <View style={styles.card}>
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                          }}
+                        >
+                          <Text style={styles.sectionTitle}>{isEditMode ? 'Stock and batch' : 'Opening Stock'}</Text>
+                          {isEditMode && !hasStockData && (
+                            <IconButton
+                              icon="close"
+                              size={16}
+                              style={{ margin: 0, height: 22 }}
+                              accessibilityLabel="Close stock and batch"
+                              onPress={() => {
+                                LayoutAnimation.configureNext(
+                                  LayoutAnimation.Presets.easeInEaseOut,
+                                );
+                                setShowStock(false);
+                              }}
+                            />
+                          )}
+                        </View>
+                        {isStockEnabled &&
+                          (isFetchingProduct ? (
+                            <ActivityIndicator size="small" />
+                          ) : (
+                            <>
+                              <View style={styles.barcodeRow}>
+                                <TextInput
+                                  label={isEditMode ? 'Opening stock' : 'Quantity'}
+                                  mode="outlined"
+                                  keyboardType="numeric"
+                                  value={String(stockQty)}
+                                  onChangeText={text =>
+                                    updateStock(text.trim(), shownUnitPrice)
+                                  }
+                                  error={!!openingStockErrors.openingStock}
+                                  style={[styles.input, styles.flex]}
+                                  theme={{ roundness: 12 }}
+                                />
+                                <TextInput
+                                  label="At price / unit"
+                                  mode="outlined"
+                                  keyboardType="numeric"
+                                  value={shownUnitPrice}
+                                  onChangeText={text =>
+                                    updateStock(String(stockQty), text.trim())
+                                  }
+                                  error={!!openingStockErrors.value}
+                                  style={[styles.input, styles.flex]}
+                                  theme={{ roundness: 12 }}
+                                />
+                              </View>
+                              <FieldError
+                                msg={openingStockErrors.openingStock}
+                              />
+                              <FieldError msg={openingStockErrors.value} />
 
-                      {!showOpeningStockInline &&
-                        openingStockValues.openingStock &&
-                        openingStockValues.value && (
-                          <Text style={styles.openingStockSummary}>
-                            Opening Stock: {openingStockValues.openingStock},
-                            Value: ₹{openingStockValues.value}
-                          </Text>
+                              <View style={styles.barcodeRow}>
+                                <View style={styles.flex}>
+                                  <TextInput
+                                    label="As of date"
+                                    mode="outlined"
+                                    editable={false}
+                                    value={asOfDate.toLocaleDateString('en-GB')}
+                                    style={styles.input}
+                                    theme={{ roundness: 12 }}
+                                  />
+                                  <TouchableOpacity
+                                    style={StyleSheet.absoluteFill}
+                                    onPress={() => {
+                                      Keyboard.dismiss();
+                                      setShowAsOfPicker(true);
+                                    }}
+                                  />
+                                </View>
+                              </View>
+                              <DateTimePickerModal
+                                isVisible={showAsOfPicker}
+                                mode="date"
+                                date={asOfDate}
+                                onCancel={() => setShowAsOfPicker(false)}
+                                onConfirm={date => {
+                                  setShowAsOfPicker(false);
+                                  setAsOfDate(date);
+                                }}
+                              />
+
+                              <Button
+                                compact
+                                mode="text"
+                                style={{ alignSelf: 'flex-end' }}
+                                onPress={() => setShowLowStock(v => !v)}
+                              >
+                                + Add low stock alert
+                              </Button>
+                              {showLowStock && (
+                                <TextInput
+                                  label="Alert when stock is below"
+                                  mode="outlined"
+                                  keyboardType="numeric"
+                                  value={lowStockQty}
+                                  onChangeText={setLowStockQty}
+                                  style={styles.input}
+                                  theme={{ roundness: 12 }}
+                                />
+                              )}
+                            </>
+                          ))}
+
+                        {(showBarcodeFields || isBatchNumberEnabled) && (
+                          <TourTarget
+                            hint="Set dates for this batch so you can track expiry."
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'flex-start',
+                              gap: 6,
+                            }}
+                          >
+                            {(isBatchTrackingEnabled ||
+                              isBatchNumberEnabled) && (
+                              <TextInput
+                                label={isEditMode ? 'Batch No.' : 'Batch No. (optional)'}
+                                placeholder={isEditMode ? 'Auto on save' : 'Leave blank if not needed'}
+                                right={<TextInput.Icon icon="auto-fix" accessibilityLabel="Generate batch number"
+                                  onPress={() => setFieldValue('batchNo', generateBatchNumber())} />}
+                                mode="outlined"
+                                value={values.batchNo}
+                                onChangeText={text => {
+                                  setShowStock(true);
+                                  setFieldValue('batchNo', text);
+                                }}
+                                onBlur={handleBlur('batchNo')}
+                                editable={
+                                  !isTransitioning && !isFetchingProduct
+                                }
+                                autoCapitalize="none"
+                                autoCorrect={false}
+                                error={!!errors.batchNo}
+                                style={[styles.input, { flex: 1 }]}
+                                theme={{ roundness: 12 }}
+                              />
+                            )}
+                            {['mfgDate', 'expiryDate'].map(field => (
+                              <View
+                                key={field}
+                                style={[
+                                  styles.itemDateField,
+                                  {
+                                    flex: 0,
+                                    width: 86,
+                                    minWidth: 0,
+                                    height: 46,
+                                    marginTop: 6,
+                                    borderColor:
+                                      field === 'expiryDate' &&
+                                      errors.expiryDate
+                                        ? theme.colors.error
+                                        : '#94A3B8',
+                                  },
+                                ]}
+                              >
+                                <TouchableOpacity
+                                  style={{
+                                    flex: 1,
+                                    height: '100%',
+                                    justifyContent: 'center',
+                                    paddingLeft: 8,
+                                  }}
+                                  disabled={
+                                    isTransitioning || isFetchingProduct
+                                  }
+                                  onPress={() => {
+                                    Keyboard.dismiss();
+                                    setItemDatePicker(field);
+                                  }}
+                                  accessibilityLabel={
+                                    field === 'mfgDate'
+                                      ? 'Select MFG date'
+                                      : 'Select expiry date'
+                                  }
+                                >
+                                  <Text
+                                    style={{ fontSize: 10, color: '#64748B' }}
+                                  >
+                                    {field === 'mfgDate'
+                                      ? 'MFG date'
+                                      : 'Expiry date'}
+                                  </Text>
+                                  <Text
+                                    numberOfLines={1}
+                                    style={{
+                                      fontSize: 12,
+                                      color: values[field]
+                                        ? '#0F172A'
+                                        : '#94A3B8',
+                                    }}
+                                  >
+                                    {values[field]
+                                      ? values[field]
+                                          .split('-')
+                                          .reverse()
+                                          .join('/')
+                                          .replace(/\/\d{2}(\d{2})$/, '/$1')
+                                      : 'Select'}
+                                  </Text>
+                                </TouchableOpacity>
+                                {!!values[field] && (
+                                  <IconButton
+                                    icon="close"
+                                    size={14}
+                                    style={{ margin: 0, width: 24 }}
+                                    disabled={
+                                      isTransitioning || isFetchingProduct
+                                    }
+                                    onPress={() => {
+                                      setShowStock(true);
+                                      setFieldValue(field, '');
+                                    }}
+                                    accessibilityLabel={
+                                      field === 'mfgDate'
+                                        ? 'Clear MFG date'
+                                        : 'Clear expiry date'
+                                    }
+                                  />
+                                )}
+                              </View>
+                            ))}
+                          </TourTarget>
                         )}
-                    </View>
-                  )}
-                </KeyboardAwareScrollView>
+                        <FieldError msg={errors.batchNo} />
+                        <FieldError msg={errors.expiryDate} />
+
+                        <DateTimePickerModal
+                          isVisible={!!itemDatePicker}
+                          mode="date"
+                          date={
+                            values[itemDatePicker]
+                              ? new Date(`${values[itemDatePicker]}T12:00:00`)
+                              : new Date()
+                          }
+                          minimumDate={
+                            itemDatePicker === 'expiryDate' && values.mfgDate
+                              ? new Date(`${values.mfgDate}T00:00:00`)
+                              : undefined
+                          }
+                          maximumDate={
+                            itemDatePicker === 'mfgDate' && values.expiryDate
+                              ? new Date(`${values.expiryDate}T23:59:59`)
+                              : undefined
+                          }
+                          onCancel={() => setItemDatePicker(null)}
+                          onConfirm={date => {
+                            const field = itemDatePicker;
+                            setItemDatePicker(null);
+                            if (field)
+                              setFieldValue(
+                                field,
+                                `${date.getFullYear()}-${String(
+                                  date.getMonth() + 1,
+                                ).padStart(2, '0')}-${String(
+                                  date.getDate(),
+                                ).padStart(2, '0')}`,
+                              );
+                          }}
+                        />
+                      </View>
+                    )}
+                  </ScrollView>
+                </ThemeProvider>
 
                 <View
                   style={{
@@ -1638,21 +2073,22 @@ const AddItem = () => {
                   <Button
                     mode="contained"
                     onPress={handleSubmit}
-                    disabled={
-                      isTransitioning ||
-                      !isValid ||
-                      !hasPermission(permissions.CAN_MANAGE_PRODUCTS)
-                    }
-                    style={[styles.submitButton, { flex: 1 }]}
+                    disabled={submitDisabled}
+                    style={[
+                      styles.submitButton,
+                      { flex: 1 },
+                      submitDisabled && {
+                        backgroundColor: theme.dark ? '#444950' : '#E1E4E9',
+                        elevation: 0,
+                        shadowOpacity: 0,
+                      },
+                    ]}
                     contentStyle={styles.submitButtonContent}
                     labelStyle={[
                       styles.submitButtonLabel,
-                      {
-                        color:
-                          isTransitioning || !isValid
-                            ? theme.colors.onBackground
-                            : theme.colors.onPrimary,
-                      },
+                      { color: submitDisabled
+                          ? (theme.dark ? '#E2E5EA' : '#555D68')
+                          : theme.colors.onPrimary },
                     ]}
                   >
                     {isTransitioning ? (
@@ -1668,226 +2104,273 @@ const AddItem = () => {
                   </Button>
                 </View>
 
-                {/* Bottom Sheets */}
-                <UnitSelectorBottomSheet
-                  ref={unitSheet.bottomSheetRef}
-                  units={units}
-                  selectedUnit={values.selectedUnit}
-                  onUnitSelect={unit =>
-                    handleSelect({
-                      field: 'selectedUnit',
-                      value: unit,
-                      helpers: {
-                        setFieldValue,
-                        setFieldTouched,
-                        setFieldError,
-                      },
-                      closeFn: unitSheet.close,
-                    })
-                  }
-                />
-                <CategorySelectorBottomSheet
-                  ref={categorySheet.bottomSheetRef}
-                  selectedCategory={values.selectedCategory}
-                  onCategorySelect={cat =>
-                    handleSelect({
-                      field: 'selectedCategory',
-                      value: cat,
-                      helpers: {
-                        setFieldValue,
-                        setFieldTouched,
-                        setFieldError,
-                      },
-                      closeFn: categorySheet.close,
-                    })
-                  }
-                  onAddNewCategory={async (category = null) => {
-                    categorySheet.close();
-                    setTimeout(() => {
-                      if (category) {
-                        setCategoryToEdit(category);
-                        addCategorySheet.expand(category);
-                      } else {
-                        setCategoryToEdit(null);
-                        addCategorySheet.expand();
+                {sheetsReady && (
+                  <>
+                    <UnitSelectorBottomSheet
+                      lazyMount
+                      unmountOnClose
+                      exclusiveGroup={dropdownGroup}
+                      ref={unitSheet.bottomSheetRef}
+                      units={units}
+                      selectedUnit={values.selectedUnit}
+                      onUnitSelect={unit =>
+                        handleSelect({
+                          field: 'selectedUnit',
+                          value: unit,
+                          helpers: {
+                            setFieldValue,
+                            setFieldTouched,
+                            setFieldError,
+                          },
+                          closeFn: unitSheet.close,
+                        })
                       }
-                    }, 300);
-                  }}
-                  refreshKey={categoryRefreshKey}
-                />
-                <AddCategoryBottomSheet
-                  ref={addCategorySheet.bottomSheetRef}
-                  onCreateCategory={async res => {
-                    // Normalize — guard against a double-wrapped response shape
-                    const newCategory = res?._id ? res : res?.data;
+                    />
+                    <CategorySelectorBottomSheet
+                      lazyMount
+                      unmountOnClose
+                      exclusiveGroup={dropdownGroup}
+                      ref={categorySheet.bottomSheetRef}
+                      selectedCategory={values.selectedCategory}
+                      onCategorySelect={cat =>
+                        handleSelect({
+                          field: 'selectedCategory',
+                          value: cat,
+                          helpers: {
+                            setFieldValue,
+                            setFieldTouched,
+                            setFieldError,
+                          },
+                          closeFn: categorySheet.close,
+                        })
+                      }
+                      onAddNewCategory={async (category = null) => {
+                        categorySheet.close();
+                        setCategoryToEdit(category);
+                        addCategorySheet.expand();
+                      }}
+                      refreshKey={categoryRefreshKey}
+                    />
+                    <AddCategoryBottomSheet
+                      lazyMount
+                      unmountOnClose
+                      exclusiveGroup={dropdownGroup}
+                      ref={addCategorySheet.bottomSheetRef}
+                      onCreateCategory={async res => {
+                        // Normalize — guard against a double-wrapped response shape
+                        const newCategory = res?._id ? res : res?.data;
 
-                    if (!newCategory || !newCategory._id) {
-                      console.warn(
-                        'onCreateCategory: unexpected payload shape',
-                        res,
-                      );
-                      Toast.show({
-                        type: 'error',
-                        text1: 'Something went wrong',
-                        text2: 'Could not create category.',
-                      });
-                      return;
-                    }
-
-                    setCategoryRefreshKey(prev => prev + 1);
-
-                    handleSelect({
-                      field: 'selectedCategory',
-                      value: newCategory,
-                      helpers: {
-                        setFieldValue,
-                        setFieldTouched,
-                        setFieldError,
-                      },
-                      closeFn: addCategorySheet.close,
-                    });
-
-                    setCategories(prev => [...prev, newCategory]);
-                    setSelectedCategory(newCategory);
-
-                    Toast.show({
-                      type: 'success',
-                      text1: 'Success',
-                      text2: 'Category created and selected successfully!',
-                    });
-                  }}
-                  onUpdateCategory={handleUpdateCategory}
-                  category={categoryToEdit}
-                />
-                <HsnCodeSelectorBottomSheet
-                  ref={hsnBottomSheet.bottomSheetRef}
-                  selectedHsnCode={selectedHsnCode}
-                  onHsnCodeSelect={handleHsnCodeSelect}
-                  onAddNewHsnCode={handleAddNewHsnCode}
-                  refreshKey={hsnCodeRefreshKey}
-                />
-                <AddHsnCodeBottomSheet
-                  ref={addHsnSheet.bottomSheetRef}
-                  onCreateHsnCode={handleCreateHsnCode}
-                />
-                <TaxRateSelectorBottomSheet
-                  ref={taxRateSheet.bottomSheetRef}
-                  selectedTaxRate={values.selectedTaxRate}
-                  onTaxRateSelect={rate =>
-                    handleSelect({
-                      field: 'selectedTaxRate',
-                      value: rate,
-                      helpers: {
-                        setFieldValue,
-                        setFieldTouched,
-                        setFieldError,
-                      },
-                      closeFn: taxRateSheet.close,
-                    })
-                  }
-                />
-                <TaxSelectorBottomSheet
-                  ref={taxOptionSheet.bottomSheetRef}
-                  selectedTaxOption={values.selectedTaxOption}
-                  onTaxOptionSelect={option =>
-                    handleSelect({
-                      field: 'selectedTaxOption',
-                      value: option,
-                      helpers: {
-                        setFieldValue,
-                        setFieldTouched,
-                        setFieldError,
-                      },
-                      closeFn: taxOptionSheet.close,
-                      extra: (
-                        { setFieldValue, setFieldTouched, setFieldError },
-                        val,
-                      ) => {
-                        if (val.id === 'without_tax') {
-                          setFieldTouched('selectedTaxRate', false);
-                          setFieldError('selectedTaxRate', undefined);
+                        if (!newCategory || !newCategory._id) {
+                          console.warn(
+                            'onCreateCategory: unexpected payload shape',
+                            res,
+                          );
+                          Toast.show({
+                            type: 'error',
+                            text1: 'Something went wrong',
+                            text2: 'Could not create category.',
+                          });
+                          return;
                         }
-                      },
-                    })
-                  }
-                />
-                <DiscountTypeSelectorBottomSheet
-                  ref={discountTypeSheet.bottomSheetRef}
-                  selectedDiscountType={values.selectedDiscountType}
-                  onDiscountTypeSelect={type => {
-                    const currentInput = Number(values.discountPrice) || 0;
-                    const salesPrice = Number(values.salesPrice) || 0;
-                    let convertedInput = currentInput;
 
-                    if (
-                      type.id === 'percentage' &&
-                      values.selectedDiscountType?.id === 'amount'
-                    ) {
-                      convertedInput =
-                        salesPrice > 0
-                          ? parseFloat(
-                              ((currentInput / salesPrice) * 100).toFixed(2),
-                            )
-                          : 0;
-                    } else if (
-                      type.id === 'amount' &&
-                      values.selectedDiscountType?.id === 'percentage'
-                    ) {
-                      convertedInput = parseFloat(
-                        ((salesPrice * currentInput) / 100).toFixed(2),
-                      );
-                    }
+                        setCategoryRefreshKey(prev => prev + 1);
 
-                    setFieldValue('selectedDiscountType', type);
-                    setFieldValue('discountType', type.id);
-                    setFieldValue(
-                      'discountPrice',
-                      convertedInput > 0 ? String(convertedInput) : '',
-                    );
-                    setTimeout(() => {
-                      setFieldTouched('selectedDiscountType', true);
-                      setFieldError('selectedDiscountType', undefined);
-                    }, 0);
-                    discountTypeSheet.close();
-                  }}
-                />
-                <AdjustStockBottomSheet
-                  ref={adjustSheetRef}
-                  productId={productId}
-                  costPrice={Number(itemToEdit?.costPrice || 0)}
-                  selectedReason={selectedReason}
-                  initialActionType={actionType}
-                  onActionTypeChange={setActionType}
-                  onOpenReason={() => {
-                    adjustSheetRef.current?.close();
-                    setTimeout(() => {
-                      reasonSheetRef.current?.present();
-                    }, 250);
-                  }}
-                  onStockAdjusted={() => {
-                    Toast.show({
-                      type: 'success',
-                      text1: 'Success',
-                      text2: 'Opening stock updated successfully.',
-                    });
-                  }}
-                />
-                <SelectStockReasonBottomSheet
-                  ref={reasonSheetRef}
-                  actionType={actionType}
-                  selectedReason={selectedReason}
-                  onSelect={reasonItem => {
-                    setSelectedReason(reasonItem);
-                    reasonSheetRef.current?.close();
-                    setTimeout(() => {
-                      adjustSheetRef.current?.present();
-                    }, 250);
-                  }}
-                />
-              </>
+                        handleSelect({
+                          field: 'selectedCategory',
+                          value: newCategory,
+                          helpers: {
+                            setFieldValue,
+                            setFieldTouched,
+                            setFieldError,
+                          },
+                          closeFn: addCategorySheet.close,
+                        });
+
+                        setCategories(prev => [...prev, newCategory]);
+                        setSelectedCategory(newCategory);
+
+                        Toast.show({
+                          type: 'success',
+                          text1: 'Success',
+                          text2: 'Category created and selected successfully!',
+                        });
+                      }}
+                      onUpdateCategory={handleUpdateCategory}
+                      category={categoryToEdit}
+                    />
+                    <HsnCodeSelectorBottomSheet
+                      lazyMount
+                      unmountOnClose
+                      exclusiveGroup={dropdownGroup}
+                      ref={hsnBottomSheet.bottomSheetRef}
+                      selectedHsnCode={selectedHsnCode}
+                      onHsnCodeSelect={handleHsnCodeSelect}
+                      onAddNewHsnCode={handleAddNewHsnCode}
+                      refreshKey={hsnCodeRefreshKey}
+                    />
+                    <AddHsnCodeBottomSheet
+                      lazyMount
+                      unmountOnClose
+                      exclusiveGroup={dropdownGroup}
+                      ref={addHsnSheet.bottomSheetRef}
+                      onCreateHsnCode={handleCreateHsnCode}
+                    />
+                    <TaxRateSelectorBottomSheet
+                      lazyMount
+                      unmountOnClose
+                      exclusiveGroup={dropdownGroup}
+                      ref={taxRateSheet.bottomSheetRef}
+                      selectedTaxRate={values.selectedTaxRate}
+                      onTaxRateSelect={rate =>
+                        handleSelect({
+                          field: 'selectedTaxRate',
+                          value: rate,
+                          helpers: {
+                            setFieldValue,
+                            setFieldTouched,
+                            setFieldError,
+                          },
+                          closeFn: taxRateSheet.close,
+                        })
+                      }
+                    />
+                    <TaxRateSelectorBottomSheet
+                      lazyMount
+                      unmountOnClose
+                      exclusiveGroup={dropdownGroup}
+                      ref={purchaseRateSheet.bottomSheetRef}
+                      selectedTaxRate={values.selectedPurchaseTaxRate}
+                      onTaxRateSelect={rate =>
+                        handleSelect({
+                          field: 'selectedPurchaseTaxRate',
+                          value: rate,
+                          helpers: {
+                            setFieldValue,
+                            setFieldTouched,
+                            setFieldError,
+                          },
+                          closeFn: purchaseRateSheet.close,
+                        })
+                      }
+                    />
+                    <TaxSelectorBottomSheet
+                      lazyMount
+                      unmountOnClose
+                      exclusiveGroup={dropdownGroup}
+                      ref={taxOptionSheet.bottomSheetRef}
+                      selectedTaxOption={values.selectedTaxOption}
+                      onTaxOptionSelect={option =>
+                        handleSelect({
+                          field: 'selectedTaxOption',
+                          value: option,
+                          helpers: {
+                            setFieldValue,
+                            setFieldTouched,
+                            setFieldError,
+                          },
+                          closeFn: taxOptionSheet.close,
+                          extra: (
+                            { setFieldValue, setFieldTouched, setFieldError },
+                            val,
+                          ) => {
+                            if (val.id === 'without_tax') {
+                              setFieldTouched('selectedTaxRate', false);
+                              setFieldError('selectedTaxRate', undefined);
+                            }
+                          },
+                        })
+                      }
+                    />
+                    <DiscountTypeSelectorBottomSheet
+                      lazyMount
+                      unmountOnClose
+                      exclusiveGroup={dropdownGroup}
+                      ref={discountTypeSheet.bottomSheetRef}
+                      selectedDiscountType={values.selectedDiscountType}
+                      onDiscountTypeSelect={type => {
+                        const currentInput = Number(values.discountPrice) || 0;
+                        const salesPrice = Number(values.salesPrice) || 0;
+                        let convertedInput = currentInput;
+
+                        if (
+                          type.id === 'percentage' &&
+                          values.selectedDiscountType?.id === 'amount'
+                        ) {
+                          convertedInput =
+                            salesPrice > 0
+                              ? parseFloat(
+                                  ((currentInput / salesPrice) * 100).toFixed(
+                                    2,
+                                  ),
+                                )
+                              : 0;
+                        } else if (
+                          type.id === 'amount' &&
+                          values.selectedDiscountType?.id === 'percentage'
+                        ) {
+                          convertedInput = parseFloat(
+                            ((salesPrice * currentInput) / 100).toFixed(2),
+                          );
+                        }
+
+                        setFieldValue('selectedDiscountType', type);
+                        setFieldValue('discountType', type.id);
+                        setFieldValue(
+                          'discountPrice',
+                          convertedInput > 0 ? String(convertedInput) : '',
+                        );
+                        setTimeout(() => {
+                          setFieldTouched('selectedDiscountType', true);
+                          setFieldError('selectedDiscountType', undefined);
+                        }, 0);
+                        discountTypeSheet.close();
+                      }}
+                    />
+                    <AdjustStockBottomSheet
+                      lazyMount
+                      ref={adjustSheetRef}
+                      productId={productId}
+                      costPrice={Number(itemToEdit?.costPrice || 0)}
+                      selectedReason={selectedReason}
+                      initialActionType={actionType}
+                      onActionTypeChange={value => { setActionType(value); setSelectedReason(null); }}
+                      onOpenReason={() => reasonSheetRef.current?.present()}
+                      onStockAdjusted={() => {
+                        Toast.show({
+                          type: 'success',
+                          text1: 'Success',
+                          text2: 'Opening stock updated successfully.',
+                        });
+                      }}
+                    />
+                    <SelectStockReasonBottomSheet
+                      lazyMount
+                      ref={reasonSheetRef}
+                      actionType={actionType}
+                      selectedReason={selectedReason}
+                      onSelect={setSelectedReason}
+                    />
+                  </>
+                )}
+              </KeyboardAvoidingView>
             );
           }}
         </Formik>
+        <BarcodeScannerModal
+          visible={scannerVisible && !isFetchingProduct && !isTransitioning}
+          onClose={() => setScannerVisible(false)}
+          onScanned={code => {
+            const value = normalizeBarcode(code);
+            const existing = formikRef.current?.values.barcodes || [];
+            formikRef.current?.setFieldValue('barcodes', [
+              value,
+              ...existing.slice(1),
+            ]);
+            setBarcodeError('');
+            setShowBarcode(true);
+            setScannerVisible(false);
+          }}
+        />
         <CustomAlert
           visible={alertVisible}
           onDismiss={() => setAlertVisible(false)}
@@ -1919,6 +2402,85 @@ const AddItem = () => {
 };
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  discountSummary: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#ECFDF5',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginTop: 4,
+  },
+  discountLabel: { fontSize: 13, fontWeight: '600', color: '#0F172A' },
+  discountSaved: { fontSize: 12, color: '#047857' },
+  discountFinal: { fontSize: 18, fontWeight: '700', color: '#047857' },
+  topRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  unitBox: { width: 112 },
+  toggleRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: 8,
+  },
+  unitWrap: { position: 'absolute', right: 8, top: 10 },
+  noFloatingLabel: {top: 4},
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    gap: 8,
+    marginBottom: 8,
+  },
+  band: {
+    height: 8,
+    marginHorizontal: -20,
+    marginVertical: 12,
+    backgroundColor: '#e3e8f2',
+  },
+  sectionTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginBottom: 12,
+  },
+  card: {
+    backgroundColor: '#FFFFFF',
+    marginHorizontal: 12,
+    marginTop: 12,
+    padding: 14,
+    borderRadius: 20,
+    elevation: 2,
+    shadowColor: '#1E3A8A',
+    shadowOpacity: 0.07,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+  },
+  barcodeSection: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+    gap: 10,
+    marginVertical: 8,
+  },
+  barcodeHeading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  barcodeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  barcodeInput: { flex: 1, minWidth: 0 },
+  generateBarcodeButton: { borderRadius: 10, marginTop: 6 },
+  generateBarcodeContent: { height: 46 },
+  itemDateRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  itemDateField: {
+    flex: 1,
+    minWidth: 138,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 10,
+  },
+  itemDateTap: { flex: 1, paddingLeft: 10, paddingVertical: 10, gap: 4 },
+  itemDateLabel: { fontSize: 11 },
+  itemDateIcon: { margin: 0, width: 32, height: 44 },
   container: {
     flex: 1,
   },
@@ -1928,16 +2490,19 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: 20,
+    paddingTop: 8,
   },
   headerSection: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginVertical: 8,
+    marginBottom: 20,
+    padding: 16,
+    borderRadius: 18,
+    gap: 12,
   },
   headerTitle: {
     fontSize: 18,
     fontWeight: '600',
-    marginLeft: 8,
   },
   divider: {
     marginBottom: 8,
@@ -1948,7 +2513,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   input: {
-    marginBottom: 8,
+    marginBottom: 14,
     backgroundColor: 'transparent',
   },
   inputDisabled: {
@@ -2001,10 +2566,31 @@ const styles = StyleSheet.create({
     fontSize: 16,
     paddingRight: 130,
   },
+  gstToggle: {
+    position: 'absolute',
+    right: 10,
+    top: 12,
+    height: 32,
+    width: 112,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+    borderRadius: 16,
+    borderWidth: 1,
+    zIndex: 10,
+    elevation: 0,
+  },
+  gstToggleText: {
+    fontSize: 11,
+    fontWeight: '600',
+    marginLeft: 4,
+    includeFontPadding: false,
+  },
   taxOptionButton: {
     position: 'absolute',
     right: 8,
-    top: '50%',
+    top: 12,
     transform: [{ translateY: -18 }],
     flexDirection: 'row',
     alignItems: 'center',
@@ -2095,7 +2681,8 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   openingStockButtonContent: {
-    height: 48,
+    height: 41,
+    backgroundColor: '#F2F7FF',
   },
   openingStockSummary: {
     marginTop: 10,
@@ -2112,10 +2699,73 @@ const styles = StyleSheet.create({
     height: 50,
     justifyContent: 'center',
   },
-  errorText: {
-    color: '#b00020',
-    fontSize: 12,
-    marginBottom: 8,
+  // Compact overrides: these replace the earlier styles of the same name
+  ...{
+    input: {
+      height: 42,
+      fontSize: 14,
+      fontWeight: '500',
+      marginBottom: 4,
+      backgroundColor: '#FFFFFF',
+    },
+    card: {
+      backgroundColor: '#FFFFFF',
+      marginHorizontal: 8,
+      marginTop: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderRadius: 14,
+      elevation: 1,
+    },
+    sectionTitle: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: '#0F172A',
+      marginBottom: 2,
+    },
+    segment: {
+      flexDirection: 'row',
+      borderRadius: 18,
+      padding: 2,
+      marginBottom: 2,
+    },
+    segmentItem: {
+      flexGrow: 1,
+      alignItems: 'center',
+      paddingVertical: 4,
+      paddingHorizontal: 9,
+      borderRadius: 16,
+    },
+    inField: { position: 'absolute', right: 6, top: 12 },
+    chipRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'flex-end',
+      marginTop: -8,
+      marginBottom: -2,
+    },
+    toggleRow: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      alignItems: 'center',
+      gap: 6,
+      marginTop: -6,
+    },
+    openingStockSection: { marginBottom: 4 },
+    openingStockSummary: {
+      marginTop: 0,
+      marginBottom: 4,
+      color: '#6b6b6b',
+      fontSize: 12,
+    },
+    scrollContent: { flexGrow: 1, paddingBottom: 12 },
+    submitButton: { borderRadius: 12, marginVertical: 4, marginHorizontal: 12 },
+    errorText: {
+      color: '#b00020',
+      fontSize: 11,
+      marginTop: -4,
+      marginBottom: 4,
+    },
   },
 });
 

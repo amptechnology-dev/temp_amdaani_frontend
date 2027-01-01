@@ -1,3 +1,6 @@
+import { TourTarget } from '../../components/TourTarget';
+import { VoiceSearchInput } from '../../components/VoiceSearch';
+import GraphLoader from '../../components/GraphLoader';
 import React, {
   useState,
   useMemo,
@@ -280,7 +283,7 @@ const fetchStockData = async (financialYear, txType, itemName) => {
 
 // ─── component ────────────────────────────────────────────────────────────────
 
-const StockReport = () => {
+const StockReport = ({tabs}) => {
   const theme = useTheme();
   const { width } = useWindowDimensions();
   const compact = width < 380;
@@ -303,6 +306,12 @@ const StockReport = () => {
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const searchDebounceRef = useRef(null);
+  const suggestionRequestRef = useRef(0);
+
+  useEffect(() => () => {
+    clearTimeout(searchDebounceRef.current);
+    suggestionRequestRef.current += 1;
+  }, []);
 
   const fyRef = useRef(financialYear);
   const typeRef = useRef(activeType);
@@ -430,31 +439,31 @@ const StockReport = () => {
   // ── suggestions ──────────────────────────────────────────────────────────
 
   const fetchSuggestions = async query => {
-    if (!query || query.length < 1) {
-      setSuggestions([]);
-      setShowSuggestions(false);
-      return;
-    }
+    const request = ++suggestionRequestRef.current;
+    const search = query.trim();
     try {
       setSuggestionsLoading(true);
-      const res = await api.get('/product/suggestions', {
-        params: { search: query },
-      });
+      const res = search
+        ? await api.get('/product/suggestions', { params: { search } })
+        : await api.get('/product?page=1&limit=30');
+      if (request !== suggestionRequestRef.current) return;
       const list = Array.isArray(res?.data)
         ? res.data
-        : res?.data?.data || res?.data?.suggestions || [];
+        : res?.data?.docs || res?.data?.data || res?.data?.suggestions || [];
 
       setSuggestions(list);
       setShowSuggestions(list.length > 0);
     } catch (e) {
+      if (request !== suggestionRequestRef.current) return;
       console.error('Suggestion fetch error:', e?.message);
       setSuggestions([]);
     } finally {
-      setSuggestionsLoading(false);
+      if (request === suggestionRequestRef.current) setSuggestionsLoading(false);
     }
   };
 
   const handleSearchChange = text => {
+    suggestionRequestRef.current += 1;
     setProductSearch(text);
     setSelectedProduct(null);
     if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
@@ -462,6 +471,9 @@ const StockReport = () => {
   };
 
   const handleSelectSuggestion = item => {
+    clearTimeout(searchDebounceRef.current);
+    suggestionRequestRef.current += 1;
+    setSuggestionsLoading(false);
     const name = item.name || item.itemDescription || item.productName || '';
     setProductSearch(name);
     setSelectedProduct(item);
@@ -470,6 +482,9 @@ const StockReport = () => {
   };
 
   const clearAll = () => {
+    clearTimeout(searchDebounceRef.current);
+    suggestionRequestRef.current += 1;
+    setSuggestionsLoading(false);
     const current = currentFinancialYear();
     setFinancialYear(
       fyOptions.includes(current) ? current : fyOptions[0] || current,
@@ -951,7 +966,7 @@ const StockReport = () => {
       return (
         <Card mode="outlined" style={styles.card}>
           <Card.Content style={styles.cardContent}>
-            <View style={styles.cardHeader}>
+            <TourTarget hint="Identify the item before reviewing its movements." style={styles.cardHeader}>
               <Text variant="titleMedium" style={{ flex: 1 }} numberOfLines={2}>
                 {index + 1}. {safe(r.itemDescription)}
               </Text>
@@ -966,7 +981,7 @@ const StockReport = () => {
                   {fmt(r.currentStockValue)}
                 </Text>
               </View>
-            </View>
+            </TourTarget>
 
             <View style={styles.tagRow}>
               <View
@@ -1289,10 +1304,11 @@ const StockReport = () => {
         }
       />
 
+      {tabs}
       {/* ── Controls ── */}
       <View style={[styles.header, compact && { paddingHorizontal: 12 }]}>
         {/* Financial Year Selector */}
-        <View style={[styles.row, compact && { gap: 6 }]}>
+        <TourTarget hint="Choose a period to compare opening stock and movements." style={[styles.row, compact && { gap: 6 }]}>
           <Menu
             visible={menuVisible}
             onDismiss={() => setMenuVisible(false)}
@@ -1344,20 +1360,25 @@ const StockReport = () => {
             style={styles.iconBtn}
             disabled={loading || !financialYear || fyLoading}
           />
-        </View>
+        </TourTarget>
 
         {/* Product Search with Suggestions */}
-        <View style={{ zIndex: 999 }}>
-          <TextInput
+        <TourTarget hint="Search for one product to see its stock history." style={{ zIndex: 999 }}>
+          <VoiceSearchInput
+            searchBar
             mode="outlined"
             label="Search Product Name"
-            placeholder="e.g., Paracetamol, Pen, Medicine..."
+            placeholder="Search by product name"
             value={productSearch}
             onChangeText={handleSearchChange}
             onFocus={() => {
-              if (suggestions.length > 0) setShowSuggestions(true);
+              clearTimeout(searchDebounceRef.current);
+              fetchSuggestions(productSearch);
             }}
             onBlur={() => {
+              clearTimeout(searchDebounceRef.current);
+              suggestionRequestRef.current += 1;
+              setSuggestionsLoading(false);
               setTimeout(() => setShowSuggestions(false), 200);
             }}
             left={<TextInput.Icon icon="magnify" />}
@@ -1368,10 +1389,7 @@ const StockReport = () => {
                 <TextInput.Icon
                   icon="close"
                   onPress={() => {
-                    setProductSearch('');
-                    setSelectedProduct(null);
-                    setSuggestions([]);
-                    setShowSuggestions(false);
+                    handleSearchChange('');
                   }}
                 />
               ) : null
@@ -1455,7 +1473,7 @@ const StockReport = () => {
               </ScrollView>
             </View>
           )}
-        </View>
+        </TourTarget>
 
         {/* Transaction Type chips */}
         <View>
@@ -1532,8 +1550,7 @@ const StockReport = () => {
       {/* ── Body ── */}
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator />
-          <Text style={styles.mt8}>Loading…</Text>
+          <GraphLoader label="Loading report…" />
         </View>
       ) : records.length === 0 ? (
         <View style={styles.center}>
@@ -1541,7 +1558,7 @@ const StockReport = () => {
         </View>
       ) : (
         <>
-          <View style={styles.summaryWrap}>
+          <TourTarget hint="Check the stock totals for the current selection." style={styles.summaryWrap}>
             <Card mode="elevated" style={styles.summaryCard}>
               <Card.Content style={styles.summaryContent}>
                 <View style={styles.summaryTopRow}>
@@ -1594,7 +1611,7 @@ const StockReport = () => {
                 </View>
               </Card.Content>
             </Card>
-          </View>
+          </TourTarget>
 
           <FlatList
             data={records}

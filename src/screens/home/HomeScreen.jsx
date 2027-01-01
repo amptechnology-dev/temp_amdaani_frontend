@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import * as React from 'react';
 import { View, StyleSheet, Platform, Dimensions } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
@@ -33,7 +34,7 @@ export default function HomeScreen() {
   };
 
   const renderTabBar = props => (
-    <TabBar
+    <TourTarget hint="Switch between recent transactions and customers here."><TabBar
       {...props}
       indicatorStyle={{
         height: 32,
@@ -71,7 +72,7 @@ export default function HomeScreen() {
       tabStyle={{ height: 48, marginHorizontal: 8 }}
       pressColor={theme.colors.primaryContainer}
       pressOpacity={0.8}
-    />
+    /></TourTarget>
   );
 
   return (

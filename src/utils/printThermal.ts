@@ -246,7 +246,8 @@ export async function printThermalInvoice(
           ? ((perItemDiscount / baseRate) * 100).toFixed(2)
           : null;
 
-      const wrappedName = wrapTextForPrinter(item.name || '', 1, colWidths[0]);
+      const batchNo = item.batchNo || item.batch?.batchNo;
+      const wrappedName = wrapTextForPrinter((item.name || '') + (batchNo ? ' Batch: ' + batchNo : ''), 1, colWidths[0]);
 
       for (let i = 0; i < wrappedName.length; i++) {
         if (i === 0) {

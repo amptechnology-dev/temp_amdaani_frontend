@@ -18,7 +18,9 @@ import {
   BottomSheetFooter,
 } from '@gorhom/bottom-sheet';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import KeyboardSheetScroll from './KeyboardSheetScroll';
 import BottomSheet from '@gorhom/bottom-sheet';
+import { SearchVisibilityContext } from '../../context/SearchVisibilityContext';
 
 const BaseBottomSheet = forwardRef(
   (
@@ -40,6 +42,9 @@ const BaseBottomSheet = forwardRef(
       // -1 is gorhom's actual "closed" index; sheets now start closed by
       // default and only open when explicitly told to.
       initialSnapIndex = -1,
+      lazyMount = true,
+      unmountOnClose = false,
+      exclusiveGroup,
 
       // Header Props
       title,
@@ -58,6 +63,7 @@ const BaseBottomSheet = forwardRef(
       data = [],
       renderItem,
       keyExtractor,
+      listHeaderComponent,
 
       // SectionList Props
       sections = [],
@@ -74,6 +80,8 @@ const BaseBottomSheet = forwardRef(
       backdropbehavior = 'close',
       keyboardBehavior = 'interactive',
       keyboardBlurBehavior = 'none',
+      keepKeyboardOnScroll = false,
+      nativeFormScroll = false,
       dismissKeyboardOnOutsideTap = false,
 
       enableHandlePanningGesture = true,
@@ -106,36 +114,68 @@ const BaseBottomSheet = forwardRef(
     const closeRequestedRef = React.useRef(false);
 
     // Closed sheets must never intercept touches on the screen beneath them.
-    const [currentIndex, setCurrentIndex] = useState(initialSnapIndex);
+    const largestSnapIndex = Math.max(0, snapPoints.length - 1);
+    const openingIndex = initialSnapIndex < 0 ? -1 : largestSnapIndex;
+    const [currentIndex, setCurrentIndex] = useState(openingIndex);
+    const [mounted, setMounted] = useState(!lazyMount || initialSnapIndex >= 0);
+    const [mountIndex, setMountIndex] = useState(openingIndex);
+    const pendingOpen = React.useRef(null);
+    const [sheetGeneration, setSheetGeneration] = useState(0);
     const [footerHeight, setFooterHeight] = useState(0);
 
     const safeClose = useCallback(() => {
       closeRequestedRef.current = true;
+      pendingOpen.current = null;
       // forceClose still animates, but prevents keyboard restoration/layout
       // updates from interrupting the transition back to the closed position.
       bottomSheetRef.current?.forceClose?.();
+      if (unmountOnClose) {
+        setCurrentIndex(-1);
+        setMounted(false);
+      }
+      if (exclusiveGroup?.current?.owner === bottomSheetRef) exclusiveGroup.current = null;
       Keyboard.dismiss();
-    }, []);
+    }, [unmountOnClose, exclusiveGroup]);
+
+    const openSheet = useCallback((method, value) => {
+      if (exclusiveGroup?.current?.owner !== bottomSheetRef) exclusiveGroup?.current?.close();
+      if (exclusiveGroup) exclusiveGroup.current = { owner: bottomSheetRef, close: safeClose };
+      const remount = !bottomSheetRef.current || (unmountOnClose && closeRequestedRef.current);
+      closeRequestedRef.current = false;
+      if (remount) {
+        setSheetGeneration(value => value + 1);
+        setMountIndex(method === 'snapToIndex' ? value : largestSnapIndex);
+        pendingOpen.current = { method, value };
+        setMounted(true);
+      } else {
+        bottomSheetRef.current[method]?.(value);
+      }
+    }, [exclusiveGroup, safeClose, unmountOnClose, largestSnapIndex]);
+
+    useEffect(() => {
+      if (!mounted || !pendingOpen.current) return;
+      const { method, value } = pendingOpen.current;
+      pendingOpen.current = null;
+      bottomSheetRef.current?.[method]?.(value);
+    }, [mounted, sheetGeneration]);
 
     // Expose methods through ref
     useImperativeHandle(ref, () => ({
       present: () => {
-        closeRequestedRef.current = false;
-        bottomSheetRef.current?.snapToIndex(0);
+        openSheet('expand');
       },
       dismiss: () => safeClose(),
       close: () => safeClose(),
       expand: () => {
-        closeRequestedRef.current = false;
-        bottomSheetRef.current?.expand?.();
+        openSheet('expand');
       },
-      collapse: () => bottomSheetRef.current?.collapse?.(),
+      collapse: () => openSheet('snapToIndex', 0),
       snapToIndex: index => {
-        if (index >= 0) closeRequestedRef.current = false;
-        bottomSheetRef.current?.snapToIndex?.(index);
+        if (index >= 0) openSheet('snapToIndex', index);
+        else safeClose();
       },
       snapToPosition: position =>
-        bottomSheetRef.current?.snapToPosition?.(position),
+        openSheet('snapToPosition', position),
       forceClose: safeClose,
     }));
 
@@ -190,14 +230,17 @@ const BaseBottomSheet = forwardRef(
           {backdropbehavior === 'close' && (
             <Pressable
               style={StyleSheet.absoluteFillObject}
-              onPress={safeClose}
+              onPress={() => {
+                if (keepKeyboardOnScroll && Keyboard.isVisible()) Keyboard.dismiss();
+                else safeClose();
+              }}
               accessibilityRole="button"
               accessibilityLabel="Close sheet"
             />
           )}
         </BottomSheetBackdrop>
       ),
-      [backdropbehavior, safeClose],
+      [backdropbehavior, safeClose, keepKeyboardOnScroll],
     );
 
     // Custom handle component
@@ -316,10 +359,27 @@ const BaseBottomSheet = forwardRef(
         // keyboardBehavior="interactive" to lift the sheet above the keyboard.
         // Never wrap this in KeyboardAvoidingView — @gorhom handles it internally.
         case 'scroll':
+          if (keepKeyboardOnScroll) {
+            return (
+              <>
+                {renderHeader()}
+                <KeyboardSheetScroll
+                  nativeFormScroll={nativeFormScroll}
+                  active={currentIndex >= 0}
+                  style={baseStyle}
+                  bottomInset={insets.bottom}
+                  footerHeight={showFooter || footerComponent ? footerHeight : 0}
+                >
+                  {children}
+                </KeyboardSheetScroll>
+              </>
+            );
+          }
           return (
             <>
               {renderHeader()}
               <BottomSheetScrollView
+                nestedScrollEnabled
                 style={baseStyle}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
@@ -340,9 +400,13 @@ const BaseBottomSheet = forwardRef(
             <>
               {renderHeader()}
               <BottomSheetFlatList
+                style={{ flex: 1 }}
+                nestedScrollEnabled
+                keyboardDismissMode="on-drag"
                 data={data}
                 renderItem={renderItem}
                 keyExtractor={keyExtractor}
+                ListHeaderComponent={listHeaderComponent}
                 ListFooterComponent={showFooter ? footerComponent : null}
                 contentContainerStyle={[
                   { paddingBottom: 24 },
@@ -391,10 +455,14 @@ const BaseBottomSheet = forwardRef(
       }
     }, [
       contentType,
+      nativeFormScroll,
+      keepKeyboardOnScroll,
+      currentIndex,
       children,
       data,
       renderItem,
       keyExtractor,
+      listHeaderComponent,
       sections,
       renderSectionHeader,
       theme,
@@ -413,7 +481,13 @@ const BaseBottomSheet = forwardRef(
         // guard below) in sync. This must happen for every change, not
         // just on close, so the wrapper opens up touch handling again
         // immediately when a sheet starts expanding.
+        if (index >= 0 && closeRequestedRef.current) return;
         setCurrentIndex(index);
+        if (index === -1 && unmountOnClose) {
+          closeRequestedRef.current = true;
+          setMounted(false);
+          if (exclusiveGroup?.current?.owner === bottomSheetRef) exclusiveGroup.current = null;
+        }
         onChange?.(index);
         if (Platform.OS === 'ios' && index >= 0) {
           try {
@@ -424,7 +498,7 @@ const BaseBottomSheet = forwardRef(
           }
         }
       },
-      [onChange],
+      [onChange, unmountOnClose, exclusiveGroup],
     );
 
     // FIX: pointerEvents is forced from JS state (currentIndex), NOT from
@@ -437,19 +511,22 @@ const BaseBottomSheet = forwardRef(
     // is position:absolute + inset:0, it takes no layout space, so having
     // several of these as siblings (one per sheet) doesn't disturb the
     // screen's normal flex layout the way a plain `flex:1` wrapper would.
+    if (!mounted) return null;
     return (
+      <SearchVisibilityContext.Provider value={currentIndex >= 0}>
       <View
         pointerEvents={currentIndex <= -1 ? 'none' : 'box-none'}
         style={StyleSheet.absoluteFillObject}
       >
         <BottomSheet
+          key={sheetGeneration}
           ref={bottomSheetRef}
-          index={initialSnapIndex}
+          index={mountIndex}
           snapPoints={memoizedSnapPoints}
           enablePanDownToClose={enablePanDownToClose}
           enableDynamicSizing={enableDynamicSizing}
           enableDismissOnClose={enableDismissOnClose}
-          enableBlurKeyboardOnGesture={true}
+          enableBlurKeyboardOnGesture={!keepKeyboardOnScroll}
           keyboardBehavior={keyboardBehavior}
           keyboardBlurBehavior={keyboardBlurBehavior}
           // Was hardcoded to "adjustResize", which silently ignored the
@@ -483,6 +560,7 @@ const BaseBottomSheet = forwardRef(
           ) : renderContent()}
         </BottomSheet>
       </View>
+      </SearchVisibilityContext.Provider>
     );
   },
 );

@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 // InvoiceTransactions.jsx (complete, replace your current file)
 import React, { useMemo, useState, useEffect } from 'react';
 import { View, FlatList, StyleSheet, RefreshControl } from 'react-native';
@@ -188,7 +189,7 @@ const InvoiceTransactions = () => {
         ]}
       >
         <Card.Content style={styles.cardContent}>
-          <View style={styles.headerRow}>
+          <TourTarget hint="Check a payment amount and status." style={styles.headerRow}>
             <View style={styles.amountContainer}>
               <Icon source="currency-inr" size={16} color={theme.colors.primary} />
               <Text variant="titleMedium" style={styles.amountText}>
@@ -227,11 +228,11 @@ const InvoiceTransactions = () => {
                 />
               )}
             </View>
-          </View>
+          </TourTarget>
 
           <Divider style={[styles.divider, { backgroundColor: theme.colors.outlineVariant }]} />
 
-          <View style={styles.detailsRow}>
+          <TourTarget hint="Review the payment method and transaction reference." style={styles.detailsRow}>
             <View style={styles.detailItem}>
               <Text variant="labelSmall" style={[styles.detailLabel, { color: theme.colors.outline }]}>
                 Payment Method
@@ -249,7 +250,7 @@ const InvoiceTransactions = () => {
                 {item.transactionId || item._id?.slice(-8) || 'N/A'}
               </Text>
             </View>
-          </View>
+          </TourTarget>
 
           <View style={styles.dateRow}>
             <Icon source="calendar" size={14} color={theme.colors.outline} />
@@ -296,7 +297,7 @@ const InvoiceTransactions = () => {
           <IconButton icon="refresh" size={20} onPress={refresh} />
         </View>
 
-        <View style={styles.summaryRow}>
+        <TourTarget hint="Compare the payment count and amount with successful transactions." style={styles.summaryRow}>
           <View style={styles.summaryItem}>
             <Text variant="titleMedium" style={styles.summaryValue}>{transactions.length}</Text>
             <Text variant="bodySmall" style={[styles.summaryLabel, { color: theme.colors.outline }]}>Transactions</Text>
@@ -315,7 +316,7 @@ const InvoiceTransactions = () => {
             <Text variant="titleMedium" style={[styles.summaryValue, { color: theme.colors.success }]}>{transactionsSummary.successfulCount}</Text>
             <Text variant="bodySmall" style={[styles.summaryLabel, { color: theme.colors.outline }]}>Successful</Text>
           </View>
-        </View>
+        </TourTarget>
       </Card.Content>
     </Card>
   );

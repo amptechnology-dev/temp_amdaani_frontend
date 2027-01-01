@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { View, StyleSheet, FlatList, RefreshControl } from 'react-native';
 import {
@@ -13,6 +14,7 @@ import {
   FAB,
   Chip,
   Icon,
+  Button,
 } from 'react-native-paper';
 import {
   format,
@@ -34,6 +36,7 @@ const DATE_FILTERS = [
   { label: 'Today', value: 'today' },
   { label: 'Week', value: 'this_week' },
   { label: 'Month', value: 'this_month' },
+  { label: 'All', value: 'all' },
 ];
 
 const StockTransactionScreen = () => {
@@ -47,45 +50,20 @@ const StockTransactionScreen = () => {
   const [costPriceState, setCostPriceState] = useState(
     Number(route.params?.costPrice || 0),
   );
-  const [isFetchingProduct, setIsFetchingProduct] = useState(true);
+
 
   const bottom = useSafeAreaInsets().bottom;
 
   const { hasPermission } = useAuth();
-
-  if (!hasPermission(permissions.CAN_MANAGE_STOCKS)) {
-    return <NoPermission />;
-  }
 
   const adjustSheetRef = useRef(null);
   const reasonSheetRef = useRef(null);
 
   const [selectedReason, setSelectedReason] = useState(null);
   const [actionType, setActionType] = useState('add');
-
-  useEffect(() => {
-    if (!id) return;
-
-    const fetchFreshProduct = async () => {
-      try {
-        setIsFetchingProduct(true);
-        const response = await api.get(`/product/id/${id}`);
-        const data = response?.data?.data || response?.data;
-
-        if (data) {
-          setCurrentStockState(Number(data.currentStock || 0));
-          setCostPriceState(Number(data.costPrice || 0));
-        }
-      } catch (err) {
-        console.warn('Failed to fetch fresh product data:', err);
-        // silently keep whatever came from route params as fallback
-      } finally {
-        setIsFetchingProduct(false);
-      }
-    };
-
-    fetchFreshProduct();
-  }, [id]);
+  const [openSignal, setOpenSignal] = useState(0);
+  const [fetchError, setFetchError] = useState('');
+  const requestRef = useRef(null);
 
   useEffect(() => {
     if (!isStockEnabled) {
@@ -124,49 +102,54 @@ const StockTransactionScreen = () => {
       case 'last_month':
         return startOfMonth(subMonths(new Date(), 1));
       default:
-        return subMonths(new Date(), 1);
+        return null;
     }
   };
-
-  useEffect(() => {
-    // guard: don't call fetch at all unless permission present
-    if (!hasPermission(permissions.CAN_MANAGE_STOCKS)) {
-      console.log('Skipping initial fetch — no permission');
-      setLoading(false); // optional: stop loading indicator
-      return;
-    }
-
-    fetchTransactions();
-  }, [fetchTransactions, hasPermission]);
 
   const fetchTransactions = useCallback(async () => {
     if (!hasPermission(permissions.CAN_MANAGE_STOCKS)) {
       console.log('fetchTransactions skipped — no permission');
       return;
     }
+    requestRef.current?.abort();
+    const controller = new AbortController();
+    requestRef.current = controller;
     try {
       setLoading(true);
+      setFetchError('');
       const params = {};
       const startDate = getStartDateFromFilter(activeDateFilter);
 
       if (startDate) {
-        params.startDate = startDate.toISOString().split('T')[0];
+        params.startDate = format(startDate, 'yyyy-MM-dd');
       }
 
-      const res = await api.get(`/product/stock-transaction/${id}`, { params });
-      console.log('API Response:', res);
-      if (res?.success) {
-        setTransactions(res?.data?.docs || []);
-      } else {
-        setTransactions([]);
+      let page = 1;
+      let more = true;
+      const records = [];
+      while (more) {
+        const res = await api.get(`/product/stock-transaction/${id}`, { params: { ...params, page, limit: 100 }, signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (!res?.success || !Array.isArray(res.data?.docs)) throw new Error(res?.message || 'Unable to load stock transactions');
+        records.push(...res.data.docs);
+        more = Boolean(res.data.hasNextPage && res.data.docs.length);
+        page += 1;
+      }
+      setTransactions(records);
+      const response = await api.get(`/product/id/${id}`, { signal: controller.signal });
+      if (!controller.signal.aborted && response?.success && response.data) {
+        setCurrentStockState(Number(response.data.currentStock || 0));
+        setCostPriceState(Number(response.data.costPrice || 0));
       }
     } catch (error) {
-      console.error('Fetch Error:', error?.message);
-      setTransactions([]);
+      if (!controller.signal.aborted) {
+        setFetchError(error?.message || 'Unable to load stock transactions');
+        setTransactions([]);
+      }
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
-  }, [id, activeDateFilter]);
+  }, [id, activeDateFilter, hasPermission]);
 
   const onRefresh = async () => {
     if (!hasPermission(permissions.CAN_MANAGE_STOCKS)) {
@@ -185,6 +168,7 @@ const StockTransactionScreen = () => {
 
   useEffect(() => {
     fetchTransactions();
+    return () => requestRef.current?.abort();
   }, [fetchTransactions]);
 
   const getTransactionTypeConfig = (type, direction) => {
@@ -215,7 +199,7 @@ const StockTransactionScreen = () => {
     if (type === 'ADJUSTMENT') {
       return {
         ...baseConfig,
-        color: direction === 'wwwwww' ? '#ef4444' : '#10b981',
+        color: direction === 'OUT' ? '#ef4444' : '#10b981',
         label: direction === 'OUT' ? 'Stock Out' : 'Stock In',
       };
     }
@@ -239,7 +223,7 @@ const StockTransactionScreen = () => {
         mode="contained"
       >
         <Card.Content style={styles.compactContent}>
-          <View style={styles.compactRow}>
+          <TourTarget hint="Review the product and its stock value." style={styles.compactRow}>
             {/* Product Info */}
             <View style={styles.compactProductSection}>
               <Icon
@@ -275,7 +259,7 @@ const StockTransactionScreen = () => {
                 Stock × Unit Cost = Stock Value
               </Text>
             </View>
-          </View>
+          </TourTarget>
         </Card.Content>
       </Card>
     );
@@ -294,7 +278,7 @@ const StockTransactionScreen = () => {
         <Card.Content style={styles.cardContent}>
           {/* Compact Header */}
           <View style={styles.header}>
-            <View style={styles.typeSection}>
+            <TourTarget hint="Identify the type of stock change." style={styles.typeSection}>
               <View
                 style={[
                   styles.iconContainer,
@@ -325,9 +309,9 @@ const StockTransactionScreen = () => {
                   </Text>
                 </View>
               </View>
-            </View>
+            </TourTarget>
 
-            <View style={styles.amountSection}>
+            <TourTarget hint="Check the amount for this movement." style={styles.amountSection}>
               <Text
                 variant="titleMedium"
                 style={[
@@ -341,7 +325,7 @@ const StockTransactionScreen = () => {
               <Text variant="labelMedium" style={styles.totalAmount}>
                 ₹{item.totalAmount}
               </Text>
-            </View>
+            </TourTarget>
           </View>
 
           {/* Compact Details */}
@@ -397,6 +381,7 @@ const StockTransactionScreen = () => {
 
   const renderEmptyState = () => {
     if (loading) return null;
+    if (fetchError) return <TourTarget hint="Stock changes matching your filters appear here." style={styles.emptyContainer}><Text accessibilityRole="alert">{fetchError}</Text><Button onPress={onRefresh}>Retry</Button></TourTarget>;
 
     return (
       <View style={styles.emptyContainer}>
@@ -422,6 +407,8 @@ const StockTransactionScreen = () => {
     );
   };
 
+  if (!hasPermission(permissions.CAN_MANAGE_STOCKS)) return <NoPermission />;
+
   return (
     <SafeAreaView
       style={[styles.container, { backgroundColor: theme.colors.background }]}
@@ -430,9 +417,11 @@ const StockTransactionScreen = () => {
 
       {/* Compact Overview Card */}
       {renderOverviewCard()}
+      <Button icon="refresh" onPress={onRefresh} disabled={loading}>Refresh</Button>
+      {!loading && !fetchError && <Text style={{ marginHorizontal: 16 }}>{transactions.length} movements · In: +{transactions.filter(tx => tx.direction === 'IN').reduce((sum, tx) => sum + Math.abs(Number(tx.quantity) || 0), 0)} · Out: -{transactions.filter(tx => tx.direction === 'OUT').reduce((sum, tx) => sum + Math.abs(Number(tx.quantity) || 0), 0)}</Text>}
 
       {/* Compact Date Filters */}
-      <View style={styles.filtersContainer}>
+      <TourTarget hint="Filter stock movements by date." style={styles.filtersContainer}>
         <FlatList
           data={DATE_FILTERS}
           keyExtractor={item => item.value}
@@ -451,7 +440,7 @@ const StockTransactionScreen = () => {
             </Chip>
           )}
         />
-      </View>
+      </TourTarget>
 
       {/* Transactions List */}
       {loading ? (
@@ -490,7 +479,13 @@ const StockTransactionScreen = () => {
           { backgroundColor: theme.colors.primary, marginBottom: bottom + 20 },
         ]}
         color="white"
-        onPress={() => adjustSheetRef.current?.present()}
+        label="Adjust Stock"
+        onPress={() => {
+          setSelectedReason(null);
+          setActionType('add');
+          setOpenSignal(value => value + 1);
+          adjustSheetRef.current?.present();
+        }}
         size="medium"
       />
 
@@ -498,41 +493,17 @@ const StockTransactionScreen = () => {
         ref={adjustSheetRef}
         productId={id}
         costPrice={costPriceState}
+        openSignal={openSignal}
         selectedReason={selectedReason}
-        onActionTypeChange={setActionType}
-        onOpenReason={() => {
-          adjustSheetRef.current?.close();
-          setTimeout(() => {
-            reasonSheetRef.current?.present();
-          }, 250);
-        }}
-        onStockAdjusted={async (res, body) => {
-          fetchTransactions();
-          try {
-            const response = await api.get(`/product/id/${id}`);
-            const data = response?.data?.data || response?.data;
-            if (data) {
-              setCurrentStockState(Number(data.currentStock || 0));
-            }
-          } catch (err) {
-            console.warn('Failed to re-sync stock after adjustment:', err);
-            if (body?.quantity !== undefined) {
-              setCurrentStockState(prevStock => prevStock + body.quantity);
-            }
-          }
-        }}
+        onActionTypeChange={value => { setActionType(value); setSelectedReason(null); }}
+        onOpenReason={() => reasonSheetRef.current?.present()}
+        onStockAdjusted={fetchTransactions}
       />
       <SelectStockReasonBottomSheet
         ref={reasonSheetRef}
         actionType={actionType}
         selectedReason={selectedReason}
-        onSelect={item => {
-          setSelectedReason(item);
-          reasonSheetRef.current?.close();
-          setTimeout(() => {
-            adjustSheetRef.current?.present();
-          }, 250);
-        }}
+        onSelect={setSelectedReason}
       />
     </SafeAreaView>
   );

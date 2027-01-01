@@ -7,6 +7,10 @@ const CustomAlert = ({
     onDismiss,
     title,
     message,
+    children,
+    icon,
+    inline = false,
+    stacked = false,
     type = "info",
     actions = []
 }) => {
@@ -43,7 +47,7 @@ const CustomAlert = ({
                 })
             ]).start();
         }
-    }, [visible]);
+    }, [visible, opacityAnim, scaleAnim]);
 
     const getIcon = () => {
         switch (type) {
@@ -65,14 +69,16 @@ const CustomAlert = ({
 
     const iconColor = getColor();
     const isDark = theme.dark;
+    const Host = inline ? React.Fragment : Portal;
+    const vertical = stacked || actions.length > 2;
 
     return (
-        <Portal>
+        <Host>
             {visible && (
                 <Animated.View style={[styles.overlay, { opacity: opacityAnim }]}>
                     <Pressable
                         style={StyleSheet.absoluteFill}
-                    // onPress={onDismiss} // Disabled backdrop dismiss
+                        onPress={inline ? onDismiss : undefined}
                     />
                     <Animated.View
                         style={{
@@ -99,7 +105,7 @@ const CustomAlert = ({
                                     { backgroundColor: `${iconColor}12` }
                                 ]}>
                                     <Icon
-                                        source={getIcon()}
+                                        source={icon || getIcon()}
                                         size={32}
                                         color={iconColor}
                                     />
@@ -136,6 +142,8 @@ const CustomAlert = ({
                                 </Text>
                             )}
 
+                            {children}
+
                             {/* Divider */}
                             <View style={[
                                 styles.divider,
@@ -149,7 +157,7 @@ const CustomAlert = ({
                             {/* Actions */}
                             <View style={[
                                 styles.actions,
-                                actions.length > 2 && styles.actionsColumn
+                                vertical && styles.actionsColumn
                             ]}>
                                 {actions.length > 0 ? (
                                     actions.map((action, idx) => {
@@ -157,16 +165,18 @@ const CustomAlert = ({
                                         return (
                                             <Button
                                                 key={idx}
+                                                compact={inline}
                                                 mode={isContained ? "contained" : "outlined"}
                                                 onPress={action.onPress}
                                                 style={[
                                                     styles.actionButton,
-                                                    actions.length > 2 && styles.actionButtonFull
+                                                    inline && !vertical && { flex: isContained ? 1.3 : 1 },
+                                                    vertical && styles.actionButtonFull
                                                 ]}
                                                 buttonColor={isContained ? (action.color || iconColor) : "transparent"}
                                                 textColor={isContained ? "#ffffff" : (action.color || iconColor)}
                                                 contentStyle={styles.buttonContent}
-                                                labelStyle={styles.buttonLabel}
+                                                labelStyle={[styles.buttonLabel, inline && { marginHorizontal: 4 }]}
                                             >
                                                 {action.label}
                                             </Button>
@@ -190,7 +200,7 @@ const CustomAlert = ({
                     </Animated.View>
                 </Animated.View>
             )}
-        </Portal>
+        </Host>
     );
 };
 

@@ -1,3 +1,8 @@
+import { commandDates } from '../../utils/commandDates';
+import { openInvoice } from '../../hooks/useInvoiceDocument';
+import { TourTarget } from '../../components/TourTarget';
+import { VoiceSearchInput } from '../../components/VoiceSearch';
+import GraphLoader from '../../components/GraphLoader';
 import React, {
   useState,
   useMemo,
@@ -44,6 +49,15 @@ import {
   useFocusEffect,
   useNavigation,
 } from '@react-navigation/native';
+import {
+  ReportScreen,
+  ReportFilters,
+  DateRangeFilter,
+  PresetChips,
+  GenerateButton,
+  SummaryCard,
+  ReportBody,
+} from '../../components/ReportLayout';
 
 const SalesReport = () => {
   const theme = useTheme();
@@ -518,6 +532,14 @@ const SalesReport = () => {
   // ─── Dashboard flags ──────────────────────────────────────────────────────
   useEffect(() => {
     const today = new Date();
+    const dates = commandDates({ from: route.params?.from, to: route.params?.to });
+    if (dates) {
+      const { start, end } = dates;
+      setStartDate(start);
+      setEndDate(end);
+      setActiveRange(null);
+      return;
+    }
     if (dashboardFlag) {
       setActiveRange(null);
       const currentMonth = today.getMonth() + 1;
@@ -543,6 +565,8 @@ const SalesReport = () => {
       setEndDate(today);
     }
   }, [
+    route.params?.from,
+    route.params?.to,
     dashboardFlag,
     dashboardWeeklyFlag,
     dashboardMonthlyFlag,
@@ -1053,10 +1077,10 @@ const SalesReport = () => {
           }}
           mode="outlined"
           onPress={() =>
-            navigation.navigate('InvoiceDetail', { invoiceId: item._id })
+            openInvoice(navigation, item)
           }
         >
-          <View style={styles.cardHeader}>
+          <TourTarget hint="Identify the sales invoice and customer." style={styles.cardHeader}>
             <View style={{ flex: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 {!item?.customerName && (
@@ -1097,7 +1121,7 @@ const SalesReport = () => {
               {'#'}
               {item.invoiceNumber || item._id}
             </Text>
-          </View>
+          </TourTarget>
 
           <View style={styles.cardMeta}>
             <View
@@ -1125,7 +1149,7 @@ const SalesReport = () => {
             </View>
           </View>
 
-          <View style={styles.cardDetails}>
+          <TourTarget hint="Check the amounts for this sale." style={styles.cardDetails}>
             <View style={styles.detailCol}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <Icon
@@ -1182,7 +1206,7 @@ const SalesReport = () => {
                 {item.paymentStatus || '-'}
               </Text>
             </View>
-          </View>
+          </TourTarget>
         </Card>
       );
     },
@@ -1190,36 +1214,16 @@ const SalesReport = () => {
   );
 
   return (
-    <SafeAreaView
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
+    <ReportScreen
+      title="Sales Report"
+      onExportPDF={exportPDF}
+      onExportExcel={exportExcel}
+      exportDisabled={!invoices.length || loading}
     >
-      <Navbar
-        showBackButton
-        title={'Sales Report'}
-        rightComponent={
-          <>
-            <IconButton
-              icon="file-pdf-box"
-              iconColor="red"
-              onPress={exportPDF}
-              disabled={!invoices.length || loading}
-              accessibilityLabel="Export PDF"
-            />
-            <IconButton
-              icon="file-excel"
-              iconColor="green"
-              onPress={exportExcel}
-              disabled={!invoices.length || loading}
-              accessibilityLabel="Export Excel"
-            />
-          </>
-        }
-      />
-
-      {/* ── Filters ── */}
-      <View style={[styles.header, compact && { paddingHorizontal: 12 }]}>
+      <ReportFilters>
         <View style={{ position: 'relative', zIndex: 10 }}>
-          <TextInput
+          <VoiceSearchInput
+            searchBar
             mode="outlined"
             placeholder="Search invoice no, customer name or mobile"
             value={searchText}
@@ -1287,51 +1291,30 @@ const SalesReport = () => {
           )}
         </View>
 
-        {/* Date range row */}
-        <View style={[styles.row, compact && { gap: 6 }]}>
-          <Button
-            mode="outlined"
-            onPress={() => {
-              setActiveRange(null);
-              setPickerMode('start');
-            }}
-            style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
-            icon="calendar-start"
-            contentStyle={{ flexDirection: 'row-reverse' }}
-          >
-            {startDate ? formatDate(startDate) : 'Start Date'}
-          </Button>
-          <Button
-            mode="outlined"
-            onPress={() => {
-              setActiveRange(null);
-              setPickerMode('end');
-            }}
-            style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
-            icon="calendar-end"
-            contentStyle={{ flexDirection: 'row-reverse' }}
-          >
-            {endDate ? formatDate(endDate) : 'End Date'}
-          </Button>
-          <IconButton
-            icon="calendar-remove"
-            mode="contained-tonal"
-            size={20}
-            onPress={() => {
-              setActiveRange(null);
-              setStartDate(null);
-              setEndDate(null);
-              setPaymentMethod(null);
-              setPaymentStatusFilter(null);
-              setSaleStatus(null);
-              setActiveDropdown(null);
-              clearSearch();
-            }}
-            style={styles.iconBtn}
-            disabled={loading || (!startDate && !endDate)}
-            accessibilityLabel="Clear date range"
-          />
-        </View>
+        <DateRangeFilter
+          startDate={startDate}
+          endDate={endDate}
+          formatDate={formatDate}
+          onPressStart={() => {
+            setActiveRange(null);
+            setPickerMode('start');
+          }}
+          onPressEnd={() => {
+            setActiveRange(null);
+            setPickerMode('end');
+          }}
+          onClear={() => {
+            setActiveRange(null);
+            setStartDate(null);
+            setEndDate(null);
+            setPaymentMethod(null);
+            setPaymentStatusFilter(null);
+            setSaleStatus(null);
+            setActiveDropdown(null);
+            clearSearch();
+          }}
+          clearDisabled={loading || (!startDate && !endDate)}
+        />
 
         {/* Quick day/week range */}
         <SegmentedButtons
@@ -1362,36 +1345,13 @@ const SalesReport = () => {
           ]}
         />
 
-        {/* Quick range row */}
-        <View style={[styles.row, compact && { gap: 4 }]}>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyThisYear}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            This Year
-          </Button>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyThisMonth}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            This Month
-          </Button>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyPreviousMonth}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            Prev Month
-          </Button>
-        </View>
+        <PresetChips
+          presets={[
+            { label: 'This Year', onPress: applyThisYear },
+            { label: 'This Month', onPress: applyThisMonth },
+            { label: 'Prev Month', onPress: applyPreviousMonth },
+          ]}
+        />
 
         {/* Dropdown filters — Payment Mode / Payment Status / Sale Status */}
         <View style={[styles.row, compact && { gap: 4 }]}>
@@ -1411,40 +1371,23 @@ const SalesReport = () => {
           ))}
         </View>
 
-        {/* Generate row */}
-        <View style={[styles.row, compact && { gap: 6 }]}>
-          <Button
-            mode="contained"
-            onPress={fetchInvoices}
-            disabled={
-              !startDate &&
-              !endDate &&
-              !paymentMethod &&
-              !paymentStatusFilter &&
-              !saleStatus &&
-              !invoiceSearch
-            }
-            style={{ flex: 1 }}
-            labelStyle={[
-              styles.submitButtonLabel,
-              {
-                color:
-                  !startDate || !endDate
-                    ? theme.colors.onBackground
-                    : theme.colors.onSurface,
-              },
-            ]}
-            icon={loading ? 'progress-clock' : 'refresh'}
-          >
-            {loading ? 'Loading...' : 'Generate'}
-          </Button>
-        </View>
-      </View>
+        <GenerateButton
+          loading={loading}
+          onPress={fetchInvoices}
+          disabled={
+            !startDate &&
+            !endDate &&
+            !paymentMethod &&
+            !paymentStatusFilter &&
+            !saleStatus &&
+            !invoiceSearch
+          }
+        />
+      </ReportFilters>
 
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator />
-          <Text style={styles.mt8}>Loading...</Text>
+          <GraphLoader label="Loading report…" />
         </View>
       ) : invoices.length === 0 ? (
         <View style={styles.center}>
@@ -1454,55 +1397,13 @@ const SalesReport = () => {
         </View>
       ) : (
         <>
-          <View style={[styles.summaryWrap]}>
-            <Card mode="elevated" style={styles.summaryCard}>
-              <Card.Content style={styles.summaryContent}>
-                <View style={styles.summaryHeader}>
-                  <Text variant="labelSmall" style={styles.summaryLabel}>
-                    Range
-                  </Text>
-                  <Text
-                    variant="titleSmall"
-                    numberOfLines={1}
-                    style={styles.summaryValue}
-                  >
-                    {formattedRange}
-                  </Text>
-                </View>
-
-                <View
-                  style={[styles.hr, { backgroundColor: theme.colors.outline }]}
-                />
-
-                <View style={styles.summaryRow}>
-                  <View style={styles.summaryCol}>
-                    <Text variant="labelSmall" style={styles.summaryLabel}>
-                      Total
-                    </Text>
-                    <Text variant="titleMedium" style={styles.summaryValue}>
-                      ₹{totals.grandTotal.toFixed(2)}
-                    </Text>
-                  </View>
-
-                  <View
-                    style={[
-                      styles.vDivider,
-                      { backgroundColor: theme.colors.outline },
-                    ]}
-                  />
-
-                  <View style={styles.summaryCol}>
-                    <Text variant="labelSmall" style={styles.summaryLabel}>
-                      Count
-                    </Text>
-                    <Text variant="titleMedium" style={styles.summaryValue}>
-                      {totals.count}
-                    </Text>
-                  </View>
-                </View>
-              </Card.Content>
-            </Card>
-          </View>
+          <SummaryCard
+            period={formattedRange}
+            stats={[
+              { label: 'Total', value: `₹${totals.grandTotal.toFixed(2)}` },
+              { label: 'Count', value: String(totals.count) },
+            ]}
+          />
 
           <FlatList
             data={invoices}
@@ -1604,7 +1505,7 @@ const SalesReport = () => {
           </Dialog.Actions>
         </Dialog>
       </Portal>
-    </SafeAreaView>
+    </ReportScreen>
   );
 };
 

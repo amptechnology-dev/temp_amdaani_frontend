@@ -1,3 +1,7 @@
+import {blankPurchaseLine} from '../../utils/purchaseFields';
+import { isService } from '../../utils/itemType';
+import { TourTarget } from '../../components/TourTarget';
+import { VoiceSearchInput } from '../../components/VoiceSearch';
 import React, {
   useState,
   useEffect,
@@ -11,6 +15,7 @@ import {
   FlatList,
   TouchableOpacity,
   Dimensions,
+  Platform,
 } from 'react-native';
 import {
   Button,
@@ -36,15 +41,19 @@ import Fuse from 'fuse.js';
 import { ProductListSkeleton } from '../../components/Skeletons';
 import CartBottomSheet from '../../components/BottomSheet/CartBottomSheet';
 import { useAuth, permissions } from '../../context/AuthContext';
+import PurchaseRateInfo from '../../components/PurchaseRateInfo';
+import { useRefreshStoreSettings } from '../../hooks/useRefreshStoreSettings';
 import PurchaseCartItemBottomSheet from '../../components/BottomSheet/PurchaseCartItemBottomSheet';
 
 const { height: screenHeight } = Dimensions.get('window');
 
 const AddPurchaseItems = () => {
+  useRefreshStoreSettings();
   const theme = useTheme();
   const navigation = useNavigation();
   const route = useRoute();
-  const { hasPermission, isStockEnabled } = useAuth();
+  const { hasPermission, isStockEnabled, isBatchTrackingEnabled, authState } = useAuth();
+  const startBlank = !route.params?.isEditMode && (isBatchTrackingEnabled || authState?.user?.store?.settings?.batchNumberTracking);
   const isPurchase = route?.params?.purchase;
   const isFetchingMoreRef = useRef(false);
 
@@ -242,9 +251,7 @@ const AddPurchaseItems = () => {
     fetchProducts();
   }, []);
 
-  const existing = route.params.existingCart;
 
-  console.log('exinsing cart', existing);
 
   // ─── Initialize cart from route params ───────────────────────────────────
   useEffect(() => {
@@ -319,6 +326,10 @@ const AddPurchaseItems = () => {
       );
 
       if (!prod) return item;
+      if (isPurchase && item.costPrice === '') {
+        newQtyMap[prod._id] = item.qty ?? 0;
+        return item;
+      }
 
       const qty = item.qty ?? 0;
 
@@ -470,7 +481,7 @@ const AddPurchaseItems = () => {
   // ─── 4. selectItem ────────────────────────────────────────────────────────
   const selectItem = useCallback(
     (product, skipSheet = false, qtyOverride = null) => {
-      console.log('selecting item', product);
+    
       const existingItem = cart.find(
         c => c._id === product._id || c.name === product.name,
       );
@@ -484,10 +495,11 @@ const AddPurchaseItems = () => {
       const currentQty = qtyOverride ?? (dropdownQuantities[product._id] || 0);
       const finalQty = currentQty > 0 ? currentQty : 1;
 
-      const rawPrice = getPurchaseRate(product);
-      const { subtotal } = calculateItemTotals(product, finalQty, rawPrice);
+      const blank = isPurchase && startBlank && !isService(product);
+      const rawPrice = blank ? 0 : getPurchaseRate(product);
+      const { subtotal } = blank ? {subtotal: 0} : calculateItemTotals(product, finalQty, rawPrice);
       const lineId = `${product._id}-${Date.now()}`;
-      const newItem = {
+      const line = {
         ...product,
         sellingPrice: Number(product.sellingPrice ?? 0),
         qty: finalQty,
@@ -499,6 +511,7 @@ const AddPurchaseItems = () => {
         _lineId: `${product._id}-${Date.now()}`,
       };
 
+      const newItem = blank ? blankPurchaseLine(line) : line;
       previousQtyMap.current[lineId] = 0;
 
       setCart(prev => [...prev, newItem]);
@@ -514,6 +527,7 @@ const AddPurchaseItems = () => {
       dropdownQuantities,
       setQtyForProduct,
       isPurchase,
+      startBlank,
       presentItemSheet,
       getPurchaseRate,
       calculateItemTotals,
@@ -871,7 +885,7 @@ const AddPurchaseItems = () => {
                   numberOfLines={2}
                   ellipsizeMode="tail"
                 >
-                  {highlightMatch(product, 'name', searchQuery)}
+                  {highlightMatch(product, 'name', searchQuery)}{isService(product) ? ' · Service' : ''}
                 </Text>
               </View>
 
@@ -925,7 +939,8 @@ const AddPurchaseItems = () => {
               </View>
 
               {/* Stock Indicator */}
-              {isStockEnabled && product.currentStock !== undefined && (
+              <PurchaseRateInfo product={product} context={isPurchase ? 'purchase' : 'sale'} />
+              {isStockEnabled && !isService(product) && product.currentStock !== undefined && (
                 <View
                   style={[
                     styles.stockBadge,
@@ -1012,18 +1027,19 @@ const AddPurchaseItems = () => {
                 }}
                 disabled={(displayQty || 0) <= 0}
               >
-                <IconButton
-                  icon="minus"
-                  size={20}
-                  iconColor={
-                    (displayQty || 0) <= 0
-                      ? theme.colors.disabled
-                      : inCart
-                      ? theme.colors.surface
-                      : theme.colors.primary
-                  }
-                  style={styles.iconButton}
-                />
+                <View style={styles.iconButton}>
+                  <Icon
+                    source="minus"
+                    size={20}
+                    color={
+                      (displayQty || 0) <= 0
+                        ? theme.colors.disabled
+                        : inCart
+                        ? theme.colors.surface
+                        : theme.colors.primary
+                    }
+                  />
+                </View>
               </TouchableOpacity>
 
               {editingQtyKey === (cartItem?._lineId ?? product._id) ? (
@@ -1136,14 +1152,13 @@ const AddPurchaseItems = () => {
                   }
                 }}
               >
-                <IconButton
-                  icon="plus"
-                  size={20}
-                  iconColor={
-                    inCart ? theme.colors.surface : theme.colors.primary
-                  }
-                  style={styles.iconButton}
-                />
+                <View style={styles.iconButton}>
+                  <Icon
+                    source="plus"
+                    size={20}
+                    color={inCart ? theme.colors.surface : theme.colors.primary}
+                  />
+                </View>
               </TouchableOpacity>
             </View>
           </View>
@@ -1169,7 +1184,6 @@ const AddPurchaseItems = () => {
     ],
   );
 
-  console.log('reson', cart);
   // ─── Totals ───────────────────────────────────────────────────────────────
   const totals = useMemo(() => {
     const itemCount = cart.length;
@@ -1209,7 +1223,7 @@ const AddPurchaseItems = () => {
 
     const onItemsSelected = route?.params?.onItemsSelected;
 
-    console.log('final cart', cart);
+
 
     if (onItemsSelected) {
       // ✅ Attach frozen previousQty from ref map onto each item
@@ -1236,7 +1250,7 @@ const AddPurchaseItems = () => {
       >
         <Navbar title="Add Items" navigation={navigation} />
         <View style={styles.content}>
-          <View
+          <TourTarget hint="Search for a product on the supplier bill."
             style={{
               flexDirection: 'row',
               alignItems: 'center',
@@ -1244,7 +1258,8 @@ const AddPurchaseItems = () => {
               marginBottom: 8,
             }}
           >
-            <TextInput
+            <VoiceSearchInput
+              searchBar
               ref={searchInputRef}
               label="Search Items"
               placeholder="Search by name or SKU..."
@@ -1274,18 +1289,14 @@ const AddPurchaseItems = () => {
               }}
             />
 
-            {hasPermission(permissions.CAN_MANAGE_PRODUCTS) && (
-              <IconButton
-                icon="plus-circle"
+          </TourTarget>
+
+          {hasPermission(permissions.CAN_MANAGE_PRODUCTS) && (
+            <TourTarget hint="Create a product that is missing from your catalogue." style={styles.createItemSection}>
+              <Button
+                icon="plus-circle-outline"
                 mode="contained"
-                size={28}
-                style={{
-                  marginBottom: 0,
-                  marginLeft: 8,
-                  marginRight: 4,
-                  alignSelf: 'center',
-                  padding: 0,
-                }}
+                contentStyle={styles.createItemButton}
                 onPress={() => {
                   navigation.push('AddPurchaseItem', {
                     name: searchQuery,
@@ -1334,13 +1345,15 @@ const AddPurchaseItems = () => {
                     },
                   });
                 }}
-              />
-            )}
-          </View>
+              >
+                Create Item
+              </Button>
+            </TourTarget>
+          )}
 
           {/* Items List */}
           <View style={styles.cartSection}>
-            <View style={styles.cartHeader}>
+            <TourTarget hint="Review the items being purchased." style={styles.cartHeader}>
               <Text variant="labelLarge" style={styles.sectionTitle}>
                 Items List
               </Text>
@@ -1368,7 +1381,7 @@ const AddPurchaseItems = () => {
                   <Badge style={styles.cartBadge}>{cart.length}</Badge>
                 </TouchableOpacity>
               )}
-            </View>
+            </TourTarget>
 
             {loading ? (
               <ProductListSkeleton count={5} />
@@ -1413,11 +1426,11 @@ const AddPurchaseItems = () => {
                     />
                   ) : null
                 }
-                removeClippedSubviews={true}
-                initialNumToRender={12}
-                maxToRenderPerBatch={12}
+                removeClippedSubviews={Platform.OS === 'android'}
+                initialNumToRender={8}
+                maxToRenderPerBatch={6}
                 updateCellsBatchingPeriod={50}
-                windowSize={7}
+                windowSize={5}
               />
             )}
           </View>
@@ -1428,7 +1441,7 @@ const AddPurchaseItems = () => {
           style={[styles.footer, { backgroundColor: theme.colors.surface }]}
           elevation={6}
         >
-          <View style={styles.footerCompact}>
+          <TourTarget hint="Check the total before returning to the purchase." style={styles.footerCompact}>
             <View style={styles.footerSummary}>
               <Text variant="labelMedium" style={styles.summaryValue}>
                 {totals.totalQuantity} items
@@ -1470,7 +1483,7 @@ const AddPurchaseItems = () => {
                 Add ({totals.itemCount})
               </Button>
             </View>
-          </View>
+          </TourTarget>
         </Surface>
       </SafeAreaView>
 
@@ -1488,6 +1501,7 @@ const AddPurchaseItems = () => {
       <PurchaseCartItemBottomSheet
         ref={itemBottomSheetRef}
         purchase={isPurchase}
+        isEditMode={route.params?.isEditMode}
         item={selectedCartItem}
         onUpdate={onBottomSheetUpdate}
       />
@@ -1498,6 +1512,13 @@ const AddPurchaseItems = () => {
 export default AddPurchaseItems;
 
 const styles = StyleSheet.create({
+  createItemSection: {
+    paddingHorizontal: 8,
+    marginBottom: 12,
+  },
+  createItemButton: {
+    minHeight: 48,
+  },
   container: { flex: 1 },
   content: { flex: 1 },
   searchSection: {
@@ -1629,7 +1650,7 @@ const styles = StyleSheet.create({
   },
   qtyButton: { borderRadius: 20, overflow: 'hidden' },
   qtyButtonDisabled: { opacity: 0.5 },
-  iconButton: { margin: 0, width: 28, height: 28 },
+  iconButton: { margin: 0, width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
   quantityDisplay: { alignItems: 'center', marginHorizontal: 8, minWidth: 32 },
   quantityText: { fontSize: 16, fontWeight: '600' },
   quantityLabel: { fontSize: 10, marginTop: 1 },

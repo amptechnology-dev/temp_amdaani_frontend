@@ -1,3 +1,5 @@
+import { TourTarget } from '../../components/TourTarget';
+import { VoiceSearchbar } from '../../components/VoiceSearch';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
@@ -12,7 +14,6 @@ import {
   Text,
   Card,
   ActivityIndicator,
-  Searchbar,
   Chip,
   Avatar,
   IconButton,
@@ -27,17 +28,21 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Navbar from '../../components/Navbar';
 import { TextSkeleton, TransactionsSkeleton } from '../../components/Skeletons';
 import { useNavigation } from '@react-navigation/native';
+import ReversePaymentDialog from '../../components/ReversePaymentDialog';
+import Toast from 'react-native-toast-message';
 dayjs.extend(relativeTime);
 
 const AllTransactions = () => {
   const theme = useTheme();
   const layout = useWindowDimensions();
   const navigation = useNavigation();
+  const [paymentToReverse, setPaymentToReverse] = useState(null);
 
   const [index, setIndex] = useState(0);
   const [routes] = useState([
     { key: 'customers', title: 'Customers' },
     { key: 'vendors', title: 'Vendors' },
+    { key: 'expenses', title: 'Expenses' },
   ]);
 
   // Customer Payments State
@@ -54,7 +59,14 @@ const AllTransactions = () => {
   const [vendorFilter, setVendorFilter] = useState('month');
   const [vendorRefreshing, setVendorRefreshing] = useState(false);
 
-  // ✅ FIX: Calculate start date based on filter
+  // Expenses State
+  const [expenses, setExpenses] = useState([]);
+  const [expenseLoading, setExpenseLoading] = useState(true);
+  const [expenseSearchQuery, setExpenseSearchQuery] = useState('');
+  const [expenseFilter, setExpenseFilter] = useState('month');
+  const [expenseRefreshing, setExpenseRefreshing] = useState(false);
+
+  // Calculate start date based on filter
   const getStartDate = filter => {
     const now = dayjs();
     switch (filter) {
@@ -65,64 +77,97 @@ const AllTransactions = () => {
       case 'month':
         return now.subtract(30, 'day').format('YYYY-MM-DD');
       case 'all':
-        return now.subtract(10, 'year').format('YYYY-MM-DD'); // ✅ was 365 days, now truly "all"
+        return now.subtract(10, 'year').format('YYYY-MM-DD');
       default:
         return now.subtract(30, 'day').format('YYYY-MM-DD');
     }
   };
 
-  // ✅ FIX: Accept filter as param to avoid stale closure; reset loading on each call; send endDate
-  const fetchCustomerPayments = async (filter = customerFilter) => {
+  // Accept filter as param to avoid stale closure; reset loading on each call; send endDate
+  const fetchCustomerPayments = async (
+    filter = customerFilter,
+    preserveOnError = false,
+  ) => {
     try {
-      setCustomerLoading(true); // ✅ was missing — skeleton never showed on filter change
+      setCustomerLoading(true);
       const startDate = getStartDate(filter);
-      const endDate = dayjs().format('YYYY-MM-DD'); // ✅ backend requires endDate
+      const endDate = dayjs().format('YYYY-MM-DD');
       const res = await api.get('/invoice/transactions', {
         params: { startDate, endDate },
       });
       if (res.success) {
         setCustomerPayments(res.data || []);
       } else {
-        setCustomerPayments([]);
+        if (!preserveOnError) setCustomerPayments([]);
       }
     } catch (err) {
       console.error(
         'Error fetching customer payments:',
         err?.response?.data || err.message,
       );
-      setCustomerPayments([]);
+      if (!preserveOnError) setCustomerPayments([]);
     } finally {
       setCustomerLoading(false);
     }
   };
 
-  // ✅ FIX: Same pattern for vendor payments
-  const fetchVendorPayments = async (filter = vendorFilter) => {
+  const fetchVendorPayments = async (
+    filter = vendorFilter,
+    preserveOnError = false,
+  ) => {
     try {
-      setVendorLoading(true); // ✅ was missing
+      setVendorLoading(true);
       const startDate = getStartDate(filter);
-      const endDate = dayjs().format('YYYY-MM-DD'); // ✅ backend requires endDate
+      const endDate = dayjs().format('YYYY-MM-DD');
       const res = await api.get('/purchase/transactions', {
         params: { startDate, endDate },
       });
-      console.log('Vendor payments response:', res); // ✅ debug log
+      console.log('Vendor payments response:', res);
       if (res.success) {
         setVendorPayments(res.data || []);
       } else {
-        setVendorPayments([]);
+        if (!preserveOnError) setVendorPayments([]);
       }
     } catch (err) {
       console.error(
         'Error fetching vendor payments:',
         err?.response?.data || err.message,
       );
-      setVendorPayments([]);
+      if (!preserveOnError) setVendorPayments([]);
     } finally {
       setVendorLoading(false);
     }
   };
 
-  // ✅ FIX: Pass filter explicitly so useEffect always uses fresh value, not stale closure
+  // Fetch ALL expense pages once (response is paginated: data.docs / hasNextPage).
+  // Date filtering is done on the app side, so changing a chip needs no refetch.
+  const fetchExpenses = async () => {
+    try {
+      setExpenseLoading(true);
+      let page = 1;
+      let all = [];
+      let hasNext = true;
+      while (hasNext && page <= 50) {
+        const res = await api.get('/expense', {
+          params: { page, limit: 100 },
+        });
+        if (!res?.success) break;
+        const docs = res.data?.docs || [];
+        all = all.concat(docs);
+        hasNext = !!res.data?.hasNextPage;
+        page += 1;
+      }
+      setExpenses(all);
+    } catch (err) {
+      console.error(
+        'Error fetching expenses:',
+        err?.response?.data || err.message,
+      );
+    } finally {
+      setExpenseLoading(false);
+    }
+  };
+
   useEffect(() => {
     fetchCustomerPayments(customerFilter);
   }, [customerFilter]);
@@ -130,6 +175,10 @@ const AllTransactions = () => {
   useEffect(() => {
     fetchVendorPayments(vendorFilter);
   }, [vendorFilter]);
+
+  useEffect(() => {
+    fetchExpenses();
+  }, []);
 
   const onCustomerRefresh = async () => {
     setCustomerRefreshing(true);
@@ -141,6 +190,12 @@ const AllTransactions = () => {
     setVendorRefreshing(true);
     await fetchVendorPayments(vendorFilter);
     setVendorRefreshing(false);
+  };
+
+  const onExpenseRefresh = async () => {
+    setExpenseRefreshing(true);
+    await fetchExpenses();
+    setExpenseRefreshing(false);
   };
 
   // Process payments for customers
@@ -171,6 +226,48 @@ const AllTransactions = () => {
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   };
 
+  // Expense head can be an array of { _id, name }
+  const getExpenseHeadName = item => {
+    const head = item?.head;
+    if (Array.isArray(head)) {
+      return head
+        .map(h => h?.name)
+        .filter(Boolean)
+        .join(', ');
+    }
+    return head?.name || '';
+  };
+
+  // Process expenses: date filter + search + newest first
+  const processExpenses = (list, searchQuery, filter) => {
+    const start = dayjs(getStartDate(filter)).startOf('day');
+    const end = dayjs().endOf('day');
+    const searchText = searchQuery.trim().toLowerCase();
+
+    return list
+      .filter(item => {
+        const d = dayjs(item.date || item.createdAt);
+        if (d.isBefore(start) || d.isAfter(end)) return false;
+        if (!searchText) return true;
+        return [
+          getExpenseHeadName(item),
+          item.paidTo,
+          item.notes,
+          item.invoiceRef,
+          item.paymentMethod,
+        ].some(v =>
+          String(v || '')
+            .toLowerCase()
+            .includes(searchText),
+        );
+      })
+      .sort(
+        (a, b) =>
+          new Date(b.date || b.createdAt) - new Date(a.date || a.createdAt) ||
+          new Date(b.createdAt) - new Date(a.createdAt),
+      );
+  };
+
   const processedCustomerPayments = useMemo(
     () => processCustomerPayments(customerPayments, customerSearchQuery),
     [customerPayments, customerSearchQuery],
@@ -181,6 +278,11 @@ const AllTransactions = () => {
     [vendorPayments, vendorSearchQuery],
   );
 
+  const processedExpenses = useMemo(
+    () => processExpenses(expenses, expenseSearchQuery, expenseFilter),
+    [expenses, expenseSearchQuery, expenseFilter],
+  );
+
   // Get payment method icon
   const getPaymentMethodIcon = method => {
     switch (method?.toLowerCase()) {
@@ -189,9 +291,12 @@ const AllTransactions = () => {
       case 'upi':
         return 'cellphone';
       case 'bank transfer':
+      case 'bank_transfer':
         return 'bank';
       case 'cash':
         return 'cash';
+      case 'cheque':
+        return 'checkbook';
       default:
         return 'wallet';
     }
@@ -245,6 +350,13 @@ const AllTransactions = () => {
       .reduce((sum, item) => sum + (item.amount || 0), 0);
   }, [processedVendorPayments]);
 
+  const expenseTotal = useMemo(() => {
+    return processedExpenses.reduce(
+      (sum, item) => sum + (Number(item.amount) || 0),
+      0,
+    );
+  }, [processedExpenses]);
+
   // Calculate transaction counts
   const customerCount = useMemo(
     () =>
@@ -259,6 +371,8 @@ const AllTransactions = () => {
         .length,
     [processedVendorPayments],
   );
+
+  const expenseCount = processedExpenses.length;
 
   const styles = createStyles(theme);
 
@@ -299,7 +413,7 @@ const AllTransactions = () => {
                 >
                   {item.invoice?.invoiceNumber || 'N/A'}
                 </Text>
-                <View style={styles.amountContainer}>
+                <TourTarget hint="Review the amount for this entry." style={styles.amountContainer}>
                   <IconButton
                     icon="arrow-down"
                     size={14}
@@ -312,7 +426,22 @@ const AllTransactions = () => {
                   >
                     {formatAmount(item.amount)}
                   </Text>
-                </View>
+                  {item.status?.toLowerCase() === 'completed' && !!item._id && (
+                    <IconButton
+                      icon="delete-outline"
+                      size={20}
+                      iconColor={theme.colors.error}
+                      style={styles.reverseIcon}
+                      accessibilityLabel={`Reverse payment for ${
+                        item.invoice?.invoiceNumber || 'invoice'
+                      }`}
+                      onPress={event => {
+                        event.stopPropagation();
+                        setPaymentToReverse({ payment: item, type: 'invoice' });
+                      }}
+                    />
+                  )}
+                </TourTarget>
               </View>
 
               <View style={styles.metaRow}>
@@ -399,20 +528,38 @@ const AllTransactions = () => {
                     {item.purchase?.vendorName || 'N/A'}
                   </Text>
                 </View>
-                <View style={styles.amountContainer}>
+                <TourTarget hint="Check the supplier bill amount." style={styles.amountContainer}>
                   <IconButton
                     icon="arrow-up"
                     size={14}
-                    iconColor={theme.colors.error}
+                    iconColor={theme.colors.primary}
                     style={styles.arrowIcon}
                   />
                   <Text
                     variant="bodyLarge"
-                    style={[styles.amount, { color: theme.colors.error }]}
+                    style={[styles.amount, { color: theme.colors.primary }]}
                   >
                     {formatAmount(item.amount)}
                   </Text>
-                </View>
+                  {item.status?.toLowerCase() === 'completed' && !!item._id && (
+                    <IconButton
+                      icon="delete-outline"
+                      size={20}
+                      iconColor={theme.colors.error}
+                      style={styles.reverseIcon}
+                      accessibilityLabel={`Reverse payment for ${
+                        item.purchase?.invoiceNumber || 'purchase'
+                      }`}
+                      onPress={event => {
+                        event.stopPropagation();
+                        setPaymentToReverse({
+                          payment: item,
+                          type: 'purchase',
+                        });
+                      }}
+                    />
+                  )}
+                </TourTarget>
               </View>
 
               <View style={styles.metaRow}>
@@ -477,17 +624,143 @@ const AllTransactions = () => {
     );
   };
 
-  // Render Overview Header Card
-  const renderOverviewHeader = (isVendor = false) => {
-    const loading = isVendor ? vendorLoading : customerLoading;
-    const total = isVendor ? vendorTotal : customerTotal;
-    const count = isVendor ? vendorCount : customerCount;
-    const title = isVendor ? 'Amount Paid' : 'Amount Received';
-    const subtitle = isVendor
-      ? 'Total paid to vendors'
-      : 'Total received from customers';
-    const icon = isVendor ? 'arrow-up' : 'arrow-down';
-    const color = isVendor ? theme.colors.error : theme.colors.primary;
+  // Render Expense Card
+  const renderExpenseCard = item => {
+    const headName = getExpenseHeadName(item) || 'Expense';
+    const noteText = [
+      item.invoiceRef ? `#${item.invoiceRef}` : '',
+      item.notes || '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    return (
+      <Card mode="contained" style={styles.paymentCard}>
+        <Card.Content style={styles.cardContent}>
+          <View style={styles.cardRow}>
+            <Avatar.Icon
+              size={32}
+              icon={getPaymentMethodIcon(item.paymentMethod)}
+              style={[
+                styles.avatar,
+                { backgroundColor: theme.colors.errorContainer },
+              ]}
+              color={theme.colors.onErrorContainer}
+            />
+
+            <View style={styles.detailsContainer}>
+              <View style={styles.detailsRow}>
+                <View style={styles.vendorInfo}>
+                  <Text
+                    variant="bodyMedium"
+                    numberOfLines={1}
+                    style={[
+                      styles.invoiceNumber,
+                      { color: theme.colors.onSurface },
+                    ]}
+                  >
+                    {headName}
+                  </Text>
+                  {!!item.paidTo && (
+                    <Text
+                      variant="bodySmall"
+                      numberOfLines={1}
+                      style={{ color: theme.colors.onSurfaceVariant }}
+                    >
+                      {item.paidTo}
+                    </Text>
+                  )}
+                </View>
+                <View style={styles.amountContainer}>
+                  <IconButton
+                    icon="arrow-up"
+                    size={14}
+                    iconColor={theme.colors.error}
+                    style={styles.arrowIcon}
+                  />
+                  <Text
+                    variant="bodyLarge"
+                    style={[styles.amount, { color: theme.colors.error }]}
+                  >
+                    {formatAmount(item.amount)}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.metaRow}>
+                <View style={styles.metaLeft}>
+                  <Text
+                    variant="bodySmall"
+                    style={[
+                      styles.paymentMethod,
+                      { color: theme.colors.onSurfaceVariant },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {item.paymentMethod}
+                  </Text>
+                  <Text
+                    variant="bodySmall"
+                    style={[styles.timeText, { color: theme.colors.outline }]}
+                  >
+                    {dayjs(item.date || item.createdAt).format('DD MMM YYYY')}
+                  </Text>
+                </View>
+              </View>
+
+              {!!noteText && (
+                <Text
+                  variant="bodySmall"
+                  numberOfLines={1}
+                  style={[styles.expenseNote, { color: theme.colors.outline }]}
+                >
+                  {noteText}
+                </Text>
+              )}
+            </View>
+          </View>
+        </Card.Content>
+      </Card>
+    );
+  };
+
+  // Render Overview Header Card  (type: 'customer' | 'vendor' | 'expense')
+  const renderOverviewHeader = (type = 'customer') => {
+    const config = {
+      customer: {
+        loading: customerLoading,
+        total: customerTotal,
+        count: customerCount,
+        title: 'Amount Received',
+        subtitle: 'Total received from customers',
+        icon: 'arrow-down',
+        color: theme.colors.primary,
+        onColor: theme.colors.onPrimary,
+      },
+      vendor: {
+        loading: vendorLoading,
+        total: vendorTotal,
+        count: vendorCount,
+        title: 'Amount Paid',
+        subtitle: 'Total paid to vendors',
+        icon: 'arrow-up',
+        color: theme.colors.primary,
+        onColor: theme.colors.onPrimary,
+      },
+      expense: {
+        loading: expenseLoading,
+        total: expenseTotal,
+        count: expenseCount,
+        title: 'Total Expenses',
+        subtitle: 'Total spent on expenses',
+        icon: 'wallet-outline',
+        color: theme.colors.error,
+        onColor: theme.colors.onError,
+      },
+    }[type];
+
+    const { loading, total, count, title, subtitle, icon, color, onColor } =
+      config;
 
     return (
       <Card style={styles.overviewCard}>
@@ -497,7 +770,7 @@ const AllTransactions = () => {
               size={44}
               icon={icon}
               style={[styles.overviewIcon, { backgroundColor: color }]}
-              color={theme.colors.onPrimary}
+              color={onColor}
             />
           </View>
 
@@ -510,7 +783,7 @@ const AllTransactions = () => {
             </Text>
           </View>
 
-          <View style={styles.overviewStats}>
+          <TourTarget hint="Check totals for the selected transactions." style={styles.overviewStats}>
             {loading ? (
               <TextSkeleton width={70} />
             ) : (
@@ -526,7 +799,7 @@ const AllTransactions = () => {
                 </Text>
               </>
             )}
-          </View>
+          </TourTarget>
         </Card.Content>
       </Card>
     );
@@ -534,7 +807,7 @@ const AllTransactions = () => {
 
   // Render Filter Chips
   const renderFilterChips = (filter, setFilter, loading) => (
-    <View style={styles.chipContainer}>
+    <TourTarget hint="Narrow the current list with these filters." style={styles.chipContainer}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         {[
           { key: 'today', label: 'Today' },
@@ -556,47 +829,66 @@ const AllTransactions = () => {
           </Chip>
         ))}
       </ScrollView>
-    </View>
+    </TourTarget>
   );
 
   // Render Loading State
   const renderLoadingState = () => <TransactionsSkeleton count={5} />;
 
-  // Render Empty State
-  const renderEmptyState = (searchQuery, filter, isVendor = false) => (
-    <View style={styles.emptyContainer}>
-      <Avatar.Icon
-        icon={isVendor ? 'arrow-up-bold' : 'arrow-down-bold'}
-        size={64}
-        style={[
-          styles.emptyIcon,
-          { backgroundColor: theme.colors.surfaceVariant },
-        ]}
-        color={theme.colors.onSurfaceVariant}
-      />
-      <Text
-        variant="titleMedium"
-        style={[styles.emptyTitle, { color: theme.colors.onSurfaceVariant }]}
-      >
-        No {isVendor ? 'payments' : 'receipts'} found
-      </Text>
-      <Text
-        variant="bodyMedium"
-        style={[styles.emptyText, { color: theme.colors.outline }]}
-      >
-        {searchQuery
-          ? 'Try adjusting your search terms'
-          : `No ${
-              isVendor ? 'payments made' : 'payments received'
-            } in the ${filter} period`}
-      </Text>
-    </View>
-  );
+  // Render Empty State  (type: 'customer' | 'vendor' | 'expense')
+  const renderEmptyState = (searchQuery, filter, type = 'customer') => {
+    const iconName =
+      type === 'vendor'
+        ? 'arrow-up-bold'
+        : type === 'expense'
+        ? 'wallet-outline'
+        : 'arrow-down-bold';
+    const noun =
+      type === 'vendor'
+        ? 'payments'
+        : type === 'expense'
+        ? 'expenses'
+        : 'receipts';
+    const detail =
+      type === 'vendor'
+        ? 'payments made'
+        : type === 'expense'
+        ? 'expenses recorded'
+        : 'payments received';
 
-  // ✅ Customer Tab — defined inside component so it captures updated state
+    return (
+      <View style={styles.emptyContainer}>
+        <Avatar.Icon
+          icon={iconName}
+          size={64}
+          style={[
+            styles.emptyIcon,
+            { backgroundColor: theme.colors.surfaceVariant },
+          ]}
+          color={theme.colors.onSurfaceVariant}
+        />
+        <Text
+          variant="titleMedium"
+          style={[styles.emptyTitle, { color: theme.colors.onSurfaceVariant }]}
+        >
+          No {noun} found
+        </Text>
+        <Text
+          variant="bodyMedium"
+          style={[styles.emptyText, { color: theme.colors.outline }]}
+        >
+          {searchQuery
+            ? 'Try adjusting your search terms'
+            : `No ${detail} in the ${filter} period`}
+        </Text>
+      </View>
+    );
+  };
+
+  // Customer Tab — defined inside component so it captures updated state
   const CustomersRoute = () => (
     <View style={styles.tabContent}>
-      <Searchbar
+      <VoiceSearchbar
         placeholder="Search invoices..."
         value={customerSearchQuery}
         onChangeText={setCustomerSearchQuery}
@@ -620,7 +912,7 @@ const AllTransactions = () => {
 
       {renderFilterChips(customerFilter, setCustomerFilter, customerLoading)}
 
-      {renderOverviewHeader(false)}
+      {renderOverviewHeader('customer')}
 
       {customerLoading ? (
         renderLoadingState()
@@ -641,7 +933,7 @@ const AllTransactions = () => {
           ListEmptyComponent={renderEmptyState(
             customerSearchQuery,
             customerFilter,
-            false,
+            'customer',
           )}
           contentContainerStyle={[
             processedCustomerPayments.length === 0 && styles.emptyList,
@@ -652,10 +944,10 @@ const AllTransactions = () => {
     </View>
   );
 
-  // ✅ Vendors Tab
+  // Vendors Tab
   const VendorsRoute = () => (
     <View style={styles.tabContent}>
-      <Searchbar
+      <VoiceSearchbar
         placeholder="Search vendor / invoice..."
         value={vendorSearchQuery}
         onChangeText={setVendorSearchQuery}
@@ -679,7 +971,7 @@ const AllTransactions = () => {
 
       {renderFilterChips(vendorFilter, setVendorFilter, vendorLoading)}
 
-      {renderOverviewHeader(true)}
+      {renderOverviewHeader('vendor')}
 
       {vendorLoading ? (
         renderLoadingState()
@@ -700,7 +992,7 @@ const AllTransactions = () => {
           ListEmptyComponent={renderEmptyState(
             vendorSearchQuery,
             vendorFilter,
-            true,
+            'vendor',
           )}
           contentContainerStyle={[
             processedVendorPayments.length === 0 && styles.emptyList,
@@ -711,30 +1003,106 @@ const AllTransactions = () => {
     </View>
   );
 
-  // ✅ renderScene uses useMemo to prevent unnecessary re-creation
+  // Expenses Tab
+  const ExpensesRoute = () => (
+    <View style={styles.tabContent}>
+      <VoiceSearchbar
+        placeholder="Search head, paid to, notes, ref..."
+        value={expenseSearchQuery}
+        onChangeText={setExpenseSearchQuery}
+        style={styles.search}
+        mode="bar"
+        iconColor={theme.colors.onSurfaceVariant}
+        inputStyle={{ color: theme.colors.onSurface }}
+        placeholderTextColor={theme.colors.onSurfaceVariant}
+        right={props =>
+          expenseSearchQuery ? (
+            <IconButton
+              {...props}
+              icon="close"
+              onPress={() => setExpenseSearchQuery('')}
+              iconColor={theme.colors.onSurfaceVariant}
+            />
+          ) : null
+        }
+        editable={!expenseLoading}
+      />
+
+      {renderFilterChips(expenseFilter, setExpenseFilter, expenseLoading)}
+
+      {renderOverviewHeader('expense')}
+
+      {expenseLoading ? (
+        renderLoadingState()
+      ) : (
+        <FlatList
+          data={processedExpenses}
+          keyExtractor={item => item._id}
+          refreshControl={
+            <RefreshControl
+              refreshing={expenseRefreshing}
+              onRefresh={onExpenseRefresh}
+              colors={[theme.colors.primary]}
+              tintColor={theme.colors.primary}
+            />
+          }
+          showsVerticalScrollIndicator={false}
+          renderItem={({ item }) => renderExpenseCard(item)}
+          ListEmptyComponent={renderEmptyState(
+            expenseSearchQuery,
+            expenseFilter,
+            'expense',
+          )}
+          contentContainerStyle={[
+            processedExpenses.length === 0 && styles.emptyList,
+            styles.listContent,
+          ]}
+        />
+      )}
+    </View>
+  );
+
+  // renderScene uses useMemo to prevent unnecessary re-creation
   const renderScene = useMemo(
     () =>
       SceneMap({
         customers: CustomersRoute,
         vendors: VendorsRoute,
+        expenses: ExpensesRoute,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       customerPayments,
       vendorPayments,
+      expenses,
       customerLoading,
       vendorLoading,
+      expenseLoading,
       customerSearchQuery,
       vendorSearchQuery,
+      expenseSearchQuery,
       customerFilter,
       vendorFilter,
+      expenseFilter,
       customerRefreshing,
       vendorRefreshing,
+      expenseRefreshing,
     ],
   );
 
   const renderTabBar = props => {
     const { navigationState } = props;
+
+    const getTabMeta = key => {
+      switch (key) {
+        case 'vendors':
+          return { icon: 'arrow-up-bold', count: vendorCount };
+        case 'expenses':
+          return { icon: 'wallet-outline', count: expenseCount };
+        default:
+          return { icon: 'arrow-down-bold', count: customerCount };
+      }
+    };
 
     return (
       <View
@@ -743,7 +1111,7 @@ const AllTransactions = () => {
           { backgroundColor: theme.colors.background },
         ]}
       >
-        <View
+        <TourTarget hint="Switch between transaction types here."
           style={[
             styles.segmentedControl,
             { backgroundColor: theme.colors.background },
@@ -751,8 +1119,7 @@ const AllTransactions = () => {
         >
           {props.navigationState.routes.map((route, i) => {
             const isActive = i === navigationState.index;
-            const isVendorsTab = route.key === 'vendors';
-            const count = isVendorsTab ? vendorCount : customerCount;
+            const { icon, count } = getTabMeta(route.key);
 
             return (
               <TouchableOpacity
@@ -770,12 +1137,13 @@ const AllTransactions = () => {
               >
                 <View style={styles.segmentContent}>
                   <Icon
-                    source={isVendorsTab ? 'arrow-up-bold' : 'arrow-down-bold'}
-                    size={18}
+                    source={icon}
+                    size={16}
                     color={isActive ? '#fff' : theme.colors.onSurfaceVariant}
                   />
                   <Text
                     variant="labelLarge"
+                    numberOfLines={1}
                     style={[
                       styles.segmentText,
                       {
@@ -787,7 +1155,7 @@ const AllTransactions = () => {
                   >
                     {route.title}
                   </Text>
-                  {/* ✅ Show count badge on tab */}
+                  {/* Count badge on tab */}
                   {count > 0 && (
                     <View
                       style={[
@@ -799,12 +1167,7 @@ const AllTransactions = () => {
                         },
                       ]}
                     >
-                      <Text
-                        style={[
-                          styles.countText,
-                          { color: isActive ? '#fff' : '#fff' },
-                        ]}
-                      >
+                      <Text style={[styles.countText, { color: '#fff' }]}>
                         {count > 99 ? '99+' : count}
                       </Text>
                     </View>
@@ -813,7 +1176,7 @@ const AllTransactions = () => {
               </TouchableOpacity>
             );
           })}
-        </View>
+        </TourTarget>
       </View>
     );
   };
@@ -821,6 +1184,54 @@ const AllTransactions = () => {
   return (
     <SafeAreaView style={styles.container}>
       <Navbar title="All Transactions" />
+      {paymentToReverse && (
+        <ReversePaymentDialog
+          key={`${paymentToReverse.type}-${paymentToReverse.payment._id}`}
+          payment={paymentToReverse.payment}
+          paymentType={paymentToReverse.type}
+          onClose={() => setPaymentToReverse(null)}
+          onSuccess={data => {
+            const paymentId = paymentToReverse.payment._id;
+            const documentKey = paymentToReverse.type;
+            const isVendor = documentKey === 'purchase';
+            const setPayments = isVendor
+              ? setVendorPayments
+              : setCustomerPayments;
+            setPayments(current =>
+              current.map(payment => {
+                const updated =
+                  payment._id === paymentId
+                    ? {
+                        ...payment,
+                        ...data?.payment,
+                        status: 'cancelled',
+                        [documentKey]: payment[documentKey],
+                      }
+                    : payment;
+                return data?.[documentKey]?._id === updated[documentKey]?._id
+                  ? {
+                      ...updated,
+                      [documentKey]: {
+                        ...updated[documentKey],
+                        ...data[documentKey],
+                      },
+                    }
+                  : updated;
+              }),
+            );
+            setPaymentToReverse(null);
+            Toast.show({
+              type: 'success',
+              text1: 'Payment reversed successfully',
+            });
+            if (isVendor) {
+              fetchVendorPayments(vendorFilter, true);
+            } else {
+              fetchCustomerPayments(customerFilter, true);
+            }
+          }}
+        />
+      )}
       <TabView
         navigationState={{ index, routes }}
         renderScene={renderScene}
@@ -828,7 +1239,7 @@ const AllTransactions = () => {
         onIndexChange={setIndex}
         initialLayout={{ width: layout.width }}
         style={styles.tabView}
-        lazy // ✅ Only render tab when first visited — avoids double API calls on mount
+        lazy // Only render tab when first visited
       />
     </SafeAreaView>
   );
@@ -963,6 +1374,10 @@ const createStyles = theme =>
       padding: 0,
       marginRight: 2,
     },
+    reverseIcon: {
+      margin: 0,
+      marginLeft: 4,
+    },
     amount: {
       fontWeight: '700',
       fontSize: 15,
@@ -985,6 +1400,11 @@ const createStyles = theme =>
     },
     timeText: {
       fontSize: 12,
+    },
+    expenseNote: {
+      fontSize: 11,
+      fontStyle: 'italic',
+      marginTop: 4,
     },
     statusChip: {
       height: 20,
@@ -1048,7 +1468,7 @@ const createStyles = theme =>
     segment: {
       flex: 1,
       paddingVertical: 10,
-      paddingHorizontal: 12,
+      paddingHorizontal: 6,
       borderRadius: 10,
       alignItems: 'center',
       justifyContent: 'center',
@@ -1056,10 +1476,10 @@ const createStyles = theme =>
     segmentContent: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
+      gap: 4,
     },
     segmentText: {
-      fontSize: 14,
+      fontSize: 13,
       fontWeight: '600',
     },
     countBadge: {

@@ -1,4 +1,7 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import { TourTarget } from '../../components/TourTarget';
+import { VoiceSearchbar } from '../../components/VoiceSearch';
+import GraphLoader from '../../components/GraphLoader';
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import {
   View,
   StyleSheet,
@@ -14,7 +17,6 @@ import {
   IconButton,
   useTheme,
   Chip,
-  Searchbar,
   FAB,
 } from 'react-native-paper';
 import {
@@ -27,7 +29,6 @@ import {
 import api from '../../utils/api';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import Navbar from '../../components/Navbar';
-import debounce from 'lodash/debounce';
 import Fuse from 'fuse.js';
 import AddExpenseBottomSheet from '../../components/BottomSheet/AddExpenseBottomSheet';
 import AddExpenseHeadBottomSheet from '../../components/BottomSheet/AddExpenseHeadBottomSheet';
@@ -122,14 +123,21 @@ const Expenses = ({ isNavbar = true }) => {
   const [activePaymentMethodFilter, setActivePaymentMethodFilter] =
     useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery), 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
   const [hasNextPage, setHasNextPage] = useState(true);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [editingExpense, setEditingExpense] = useState(null);
 
   const pageRef = useRef(1);
   const isFetchingRef = useRef(false);
+  const requestRef = useRef(0);
+  const loadMoreAllowed = useRef(false);
   const addExpenseBottomSheetRef = useRef(null);
   const AddExpenseHeadSheetRef = useRef(null);
 
@@ -169,10 +177,10 @@ const Expenses = ({ isNavbar = true }) => {
     };
   }, [filteredExpenses]);
 
-  const overview = calculateOverview();
+  const overview = useMemo(calculateOverview, [calculateOverview]);
 
   // Fuse options for better search
-  const fuseOptions = {
+  const fuseOptions = useMemo(() => ({
     includeScore: true,
     includeMatches: true,
     threshold: 0.4,
@@ -184,38 +192,43 @@ const Expenses = ({ isNavbar = true }) => {
       { name: 'invoiceRef', weight: 0.3 },
       { name: 'paymentMethod', weight: 0.2 },
     ],
-  };
+  }), []);
 
   const fetchExpenses = useCallback(
     async (pageToLoad = 1, { reset = false } = {}) => {
       if (isFetchingRef.current) return;
+      const request = ++requestRef.current;
       isFetchingRef.current = true;
       setLoading(true);
       setError(null);
 
       try {
-        const res = await api.get('/expense');
+        const res = await api.get(`/expense?page=${pageToLoad}&limit=50`);
+        if (request !== requestRef.current) return;
         // console.log('Expenses fetched:', res);
 
         if (res?.success && res.data?.docs) {
-          const newExpenses = reset
-            ? sortByDateDesc(res.data.docs)
-            : sortByDateDesc(appendUniqueById(allExpenses, res.data.docs));
+          setAllExpenses(previous => sortByDateDesc(reset ? res.data.docs : appendUniqueById(previous, res.data.docs)));
 
-          setAllExpenses(newExpenses);
-
-          setHasNextPage(Boolean(res.data?.hasNextPage));
+          setHasNextPage(Boolean(res.data?.hasNextPage) && res.data.docs.length > 0 && (reset || (Number(res.data?.page) || pageToLoad) > pageRef.current));
           pageRef.current = Number(res.data?.page) || pageToLoad;
+        } else {
+          setHasNextPage(false);
+          setError('Unable to load expenses. Pull down to retry.');
         }
       } catch (e) {
+        if (request !== requestRef.current) return;
+        setHasNextPage(false);
         setError(e?.message || 'Failed to load expenses');
       } finally {
-        isFetchingRef.current = false;
-        setLoading(false);
-        setRefreshing(false);
+        if (request === requestRef.current) {
+          isFetchingRef.current = false;
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
-    [allExpenses],
+    [],
   );
 
   // Helper to build highlighted parts for matched text
@@ -258,7 +271,7 @@ const Expenses = ({ isNavbar = true }) => {
       filterExpensesByPaymentMethod(dateFiltered, activePaymentMethodFilter) ||
       [];
 
-    const rawQuery = (searchQuery || '').trim();
+    const rawQuery = (debouncedSearch || '').trim();
     if (!rawQuery) {
       const plain = paymentMethodFiltered.map(item => ({
         ...item,
@@ -273,19 +286,22 @@ const Expenses = ({ isNavbar = true }) => {
     const results = fuse.search(rawQuery);
     const mapped = results.map(r => ({ ...r.item, _matches: r.matches || [] }));
     setFilteredExpenses(sortByDateDesc(mapped));
-  }, [allExpenses, activeFilter, activePaymentMethodFilter, searchQuery]);
+  }, [allExpenses, activeFilter, activePaymentMethodFilter, debouncedSearch, fuseOptions]);
 
   useEffect(() => {
-    const handler = debounce(applyFilters, 250);
-    handler();
-    return () => handler.cancel();
+    applyFilters();
   }, [applyFilters]);
 
   useFocusEffect(
     useCallback(() => {
       pageRef.current = 1;
       fetchExpenses(1, { reset: true });
-    }, []),
+      return () => {
+        requestRef.current += 1;
+        isFetchingRef.current = false;
+        loadMoreAllowed.current = false;
+      };
+    }, [fetchExpenses]),
   );
 
   const onRefresh = () => {
@@ -295,7 +311,8 @@ const Expenses = ({ isNavbar = true }) => {
   };
 
   const onEndReached = () => {
-    if (!hasNextPage || isFetchingRef.current) return;
+    if (!loadMoreAllowed.current || !hasNextPage || isFetchingRef.current) return;
+    loadMoreAllowed.current = false;
     fetchExpenses(pageRef.current + 1, { reset: false });
   };
 
@@ -371,7 +388,7 @@ const Expenses = ({ isNavbar = true }) => {
             </Text>
           </View>
 
-          <View style={styles.overviewStats}>
+          <TourTarget hint="Compare spending totals and averages." style={styles.overviewStats}>
             <View style={styles.overviewStat}>
               <Text variant="bodySmall" style={styles.overviewLabel}>
                 Total Expenses :
@@ -387,7 +404,7 @@ const Expenses = ({ isNavbar = true }) => {
               </Text>
               <Text
                 variant="titleMedium"
-                style={[styles.overviewValue, { color: theme.colors.error }]}
+                style={[styles.overviewValue, { color: theme.colors.primary }]}
               >
                 {formatCurrency(overview.totalAmount)}
               </Text>
@@ -418,7 +435,7 @@ const Expenses = ({ isNavbar = true }) => {
                 </Text>
               </View>
             </View> */}
-          </View>
+          </TourTarget>
         </Card.Content>
       </Card>
     );
@@ -441,7 +458,7 @@ const Expenses = ({ isNavbar = true }) => {
         <View style={styles.mainRow}>
           {/* Left Section - Expense Details */}
           <View style={styles.detailsSection}>
-            <View style={styles.headerRow}>
+            <TourTarget hint="Open an expense to check the details." style={styles.headerRow}>
               <Icon
                 source="file-document-outline"
                 size={14}
@@ -459,7 +476,7 @@ const Expenses = ({ isNavbar = true }) => {
                   expense._matches,
                 )}
               </Text>
-            </View>
+            </TourTarget>
 
             <View style={styles.metaRow}>
               <View style={styles.metaItem}>
@@ -573,7 +590,7 @@ const Expenses = ({ isNavbar = true }) => {
           <View style={styles.actionsSection}>
             <Text
               variant="titleLarge"
-              style={[styles.amount, { color: theme.colors.error }]}
+              style={[styles.amount, { color: theme.colors.primary }]}
             >
               {formatCurrency(expense.amount)}
             </Text>
@@ -593,7 +610,7 @@ const Expenses = ({ isNavbar = true }) => {
                 size={16}
                 mode="contained"
                 containerColor={theme.colors.errorContainer}
-                iconColor={theme.colors.error}
+                iconColor={theme.dark ? '#D49A9A' : '#B76B6B'}
                 onPress={() => handleDeletePress(expense)}
                 style={styles.actionButton}
               />
@@ -647,8 +664,8 @@ const Expenses = ({ isNavbar = true }) => {
         {isNavbar && <Navbar title="Expenses" />}
 
         {/* Search Bar */}
-        <View style={styles.searchContainer}>
-          <Searchbar
+        <TourTarget hint="Search for an expense entry." style={styles.searchContainer}>
+          <VoiceSearchbar
             placeholder="Search expenses..."
             onChangeText={setSearchQuery}
             value={searchQuery}
@@ -656,10 +673,10 @@ const Expenses = ({ isNavbar = true }) => {
             inputStyle={{ fontSize: 14 }}
             iconColor={theme.colors.onSurfaceVariant}
           />
-        </View>
+        </TourTarget>
 
         {/* Filters Container */}
-        <View style={styles.filtersContainer}>
+        <TourTarget hint="Narrow expenses using these filters." style={styles.filtersContainer}>
           {/* Date Filters */}
           <FlatList
             data={FILTERS}
@@ -701,7 +718,7 @@ const Expenses = ({ isNavbar = true }) => {
               </Chip>
             )}
           />
-        </View>
+        </TourTarget>
 
         {/* Overview Card */}
         {renderOverviewCard()}
@@ -716,6 +733,9 @@ const Expenses = ({ isNavbar = true }) => {
               ? styles.emptyListContainer
               : styles.list
           }
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          onScrollBeginDrag={() => { loadMoreAllowed.current = true; }}
           onEndReached={onEndReached}
           onEndReachedThreshold={0.25}
           refreshing={refreshing}
@@ -724,11 +744,7 @@ const Expenses = ({ isNavbar = true }) => {
           ListEmptyComponent={renderEmptyState}
           ListFooterComponent={
             loading && !refreshing ? (
-              <ActivityIndicator
-                size="small"
-                color={theme.colors.primary}
-                style={{ marginVertical: 16 }}
-              />
+              <GraphLoader compact label="Loading expenses…" />
             ) : null
           }
         />
@@ -749,6 +765,7 @@ const Expenses = ({ isNavbar = true }) => {
 
         {/* Add Expense Bottom Sheet */}
         <AddExpenseBottomSheet
+          lazyMount
           ref={addExpenseBottomSheetRef}
           expenseToEdit={editingExpense}
           onExpenseCreated={handleExpenseCreated}
@@ -756,6 +773,7 @@ const Expenses = ({ isNavbar = true }) => {
         />
 
         <AddExpenseHeadBottomSheet
+          lazyMount
           ref={AddExpenseHeadSheetRef}
           onOpenAddExpense={handleOpenAddExpense}
         />

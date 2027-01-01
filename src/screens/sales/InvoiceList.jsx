@@ -1,5 +1,6 @@
+import { openInvoice } from '../../hooks/useInvoiceDocument';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { View, StyleSheet, ActivityIndicator, FlatList } from 'react-native';
+import { InteractionManager, View, Text as RNText, StyleSheet, ActivityIndicator, Pressable } from 'react-native';
 import {
   Text,
   Card,
@@ -13,6 +14,8 @@ import api from '../../utils/api';
 import { format } from 'date-fns';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import Toast from 'react-native-toast-message';
+import { FlashList } from '@shopify/flash-list';
+import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons'; 
 
 // Helper to dedupe by _id
 const appendUniqueById = (prev, next) => {
@@ -20,6 +23,93 @@ const appendUniqueById = (prev, next) => {
   const filtered = next.filter(i => !seen.has(i._id));
   return [...prev, ...filtered];
 };
+
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const formatDate = value => {
+  const d = new Date(value);
+  return `${String(d.getDate()).padStart(2, '0')} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+};
+
+const InvoiceRow = React.memo(({ t, colors, onOpen }) => {
+  const name = t.customerName?.trim();
+  const sub = colors.onSurfaceVariant;
+  return (
+    <View
+      style={[
+        styles.transactionCard,
+        { backgroundColor: colors.surface, borderColor: colors.outlineVariant, borderWidth: 1 },
+      ]}
+    >
+      <Pressable
+        style={{ paddingHorizontal: 12, paddingVertical: 12, minHeight: 94, justifyContent: 'center' }}
+        accessibilityRole="button"
+        accessibilityLabel={'Open invoice ' + (t.invoiceNumber || '')}
+        onPress={() => onOpen(t)}
+      >
+        <View style={styles.transactionHeader}>
+          <View style={{ flex: 1 }}>
+            <RNText style={{ fontSize: 16, fontWeight: '500', color: colors.onSurface }}>
+              {name || t.customerMobile}
+            </RNText>
+            {name ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2 }}>
+                <MaterialCommunityIcons name="phone" size={14} color={sub} />
+                <RNText style={{ marginLeft: 4, fontSize: 11, color: colors.onSurface }}>
+                  {t.customerMobile}
+                </RNText>
+              </View>
+            ) : null}
+          </View>
+          <RNText style={[styles.transactionId, { color: colors.onSurface }]}>#{t.invoiceNumber}</RNText>
+        </View>
+
+        <View style={styles.transactionDatesale}>
+          <View style={[styles.tag, { backgroundColor: colors.primaryContainer }]}>
+            <RNText style={[styles.tagText, { color: colors.primary, fontSize: 12 }]}>
+              {String(t.type || '').toUpperCase()}
+            </RNText>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <MaterialCommunityIcons name="calendar" size={12} color={sub} />
+            <RNText style={[styles.date, { fontSize: 11, color: colors.onSurface }]}>
+              {formatDate(t.invoiceDate)}
+            </RNText>
+          </View>
+        </View>
+
+        <View style={styles.transactionDetails}>
+          <View style={styles.transactionAmount}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <MaterialCommunityIcons name="currency-inr" size={16} color={sub} />
+              <RNText style={{ fontSize: 14, fontWeight: '500', color: colors.onSurface }}>Total</RNText>
+            </View>
+            <RNText style={{ fontSize: 14, fontWeight: '500', color: colors.onSurface }}>
+              {Number(t.grandTotal || 0).toFixed(2)}
+            </RNText>
+          </View>
+          <View style={styles.transactionAmount}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <MaterialCommunityIcons name="credit-card-outline" size={16} color={sub} />
+              <RNText style={{ marginLeft: 4, fontSize: 14, fontWeight: '500', color: colors.onSurface }}>
+                Status
+              </RNText>
+            </View>
+            <RNText
+              style={{
+                fontSize: 14,
+                fontWeight: '500',
+                color: t.paymentStatus === 'paid' ? 'green' : colors.error,
+                textTransform: 'capitalize',
+              }}
+            >
+              {t.paymentStatus}
+            </RNText>
+          </View>
+        </View>
+      </Pressable>
+    </View>
+  );
+});
 
 const InvoiceList = () => {
   const theme = useTheme();
@@ -70,8 +160,11 @@ const InvoiceList = () => {
   useFocusEffect(
     useCallback(() => {
       pageRef.current = 1;
-      fetchPage(1, { reset: true });
-    }, [fetchPage, navigation]),
+      const task = InteractionManager.runAfterInteractions(() =>
+        fetchPage(1, { reset: true }),
+      );
+      return () => task.cancel();
+    }, [fetchPage]),
   );
 
   const onRefresh = () => {
@@ -86,150 +179,14 @@ const InvoiceList = () => {
     if (momentumLockRef.current) return;
     if (!hasNextPage || isFetchingRef.current) return;
 
-    momentumLockRef.current = true; // lock until next momentum begins
     const nextPage = pageRef.current + 1;
     fetchPage(nextPage, { reset: false });
   };
 
+    const openRow = useCallback(t => openInvoice(navigation, t), [navigation]);
   const renderInvoiceCard = useCallback(
-    ({ item: t }) => (
-      <Card
-        style={styles.transactionCard}
-        contentStyle={{
-          paddingHorizontal: 16,
-          paddingTop: 12,
-          paddingBottom: 12,
-        }}
-        mode="outlined"
-        onPress={() =>
-          navigation.navigate('InvoiceDetail', { invoiceId: t._id })
-        }
-      >
-        {/* Header with Customer + Invoice Number */}
-        <View style={styles.transactionHeader}>
-          <View style={{ flex: 1 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              {!t?.customerName && (
-                <Icon
-                  source="phone"
-                  size={16}
-                  color={theme.colors.onSurfaceVariant}
-                />
-              )}
-              <Text
-                variant="titleMedium"
-                style={{ marginLeft: !t?.customerName ? 4 : 0 }}
-              >
-                {t.customerName?.trim() || t.customerMobile}
-              </Text>
-            </View>
-
-            {/* Show mobile under name if name exists */}
-            {t.customerName?.trim() ? (
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  marginTop: 2,
-                }}
-              >
-                <Icon
-                  source="phone"
-                  size={14}
-                  color={theme.colors.onSurfaceVariant}
-                />
-                <Text variant="labelSmall" style={{ marginLeft: 4 }}>
-                  {t.customerMobile}
-                </Text>
-              </View>
-            ) : null}
-          </View>
-
-          <Text variant="titleSmall" style={[styles.transactionId]}>
-            {'#'}
-            {t.invoiceNumber}
-          </Text>
-        </View>
-
-        {/* Date + Type */}
-        <View style={styles.transactionDatesale}>
-          <View
-            style={[
-              styles.tag,
-              { backgroundColor: theme.colors.primaryContainer },
-            ]}
-          >
-            <Text
-              style={[
-                styles.tagText,
-                { color: theme.colors.primary, fontSize: 12 },
-              ]}
-            >
-              {String(t.type || '').toUpperCase()}
-            </Text>
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Icon
-              source="calendar"
-              size={12}
-              color={theme.colors.onSurfaceVariant}
-            />
-            <Text variant="labelSmall" style={[styles.date]}>
-              {format(new Date(t.invoiceDate), 'dd MMM yyyy')}
-            </Text>
-          </View>
-        </View>
-
-        {/* Totals and Status */}
-        <View style={styles.transactionDetails}>
-          <View style={styles.transactionAmount}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Icon
-                source="currency-inr"
-                size={16}
-                color={theme.colors.onSurfaceVariant}
-              />
-              <Text variant="labelLarge">Total</Text>
-            </View>
-            <Text variant="labelLarge">
-              {Number(t.grandTotal || 0).toFixed(2)}
-            </Text>
-          </View>
-
-          <View style={styles.transactionAmount}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Icon
-                source="credit-card-outline"
-                size={16}
-                color={theme.colors.onSurfaceVariant}
-              />
-              <Text variant="labelLarge" style={{ marginLeft: 4 }}>
-                Status
-              </Text>
-            </View>
-            <Text
-              variant="labelLarge"
-              style={{
-                color:
-                  t.paymentStatus === 'paid' ? 'green' : theme.colors.error,
-                textTransform: 'capitalize',
-              }}
-            >
-              {t.paymentStatus}
-            </Text>
-          </View>
-        </View>
-
-        {/* <Divider style={styles.divider} />
-
-      <View style={styles.transactionActions}>
-        <IconButton icon="printer" size={20} iconColor={theme.colors.primary} />
-        <IconButton icon="share-variant" size={20} iconColor={theme.colors.primary} />
-        <IconButton icon="dots-vertical" size={20} iconColor={theme.colors.primary} />
-      </View> */}
-      </Card>
-    ),
-    [navigation, theme.colors],
+    ({ item }) => <InvoiceRow t={item} colors={theme.colors} onOpen={openRow} />,
+    [theme.colors, openRow],
   );
 
   const EmptyInvoiceList = () => (
@@ -267,8 +224,12 @@ const InvoiceList = () => {
     <View style={styles.container}>
       <CarouselSlider />
 
-      <FlatList
+      <View style={{ flex: 1 }}>
+      <FlashList
+        estimatedItemSize={106}
         data={invoices}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         keyExtractor={(item, index) =>
           item?._id ? String(item._id) : `invoice-${index}`
         }
@@ -277,7 +238,10 @@ const InvoiceList = () => {
         showsVerticalScrollIndicator={false}
         // Pagination
         onEndReached={onEndReached}
-        onEndReachedThreshold={0.25}
+        onEndReachedThreshold={0.5}
+        onScrollBeginDrag={() => {
+          momentumLockRef.current = false;
+        }}
         onMomentumScrollBegin={() => {
           momentumLockRef.current = false; // unlock on new user scroll
         }}
@@ -298,13 +262,8 @@ const InvoiceList = () => {
         }
         // ListFooterComponentStyle={{ paddingBottom: 20 }}
 
-        // Performance
-        removeClippedSubviews
-        initialNumToRender={20}
-        maxToRenderPerBatch={20}
-        updateCellsBatchingPeriod={50}
-        windowSize={20}
       />
+      </View>
 
       {error ? (
         <Text
@@ -324,7 +283,7 @@ const InvoiceList = () => {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   transactionsList: { padding: 12 },
-  transactionCard: { marginBottom: 8, borderRadius: 12 },
+  transactionCard: { marginBottom: 4, borderRadius: 12 },
   transactionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -343,7 +302,7 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
   },
   tagText: { fontWeight: '500' },
-  transactionId: { letterSpacing: 0.4 },
+  transactionId: { letterSpacing: 0.4, fontWeight: '700', fontSize: 14 },
   transactionDetails: {
     flexDirection: 'row',
     justifyContent: 'space-between',

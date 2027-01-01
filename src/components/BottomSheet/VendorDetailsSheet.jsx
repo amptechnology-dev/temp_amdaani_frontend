@@ -1,7 +1,8 @@
 // components/BottomSheet/VendorDetailBottomSheet.jsx
 import React, { forwardRef, useRef, useState, useEffect } from 'react';
 import { View, StyleSheet, TouchableOpacity } from 'react-native';
-import { TextInput, Button, Text, useTheme } from 'react-native-paper';
+import TextInput from './SheetTextInput';
+import { Button, Text, useTheme } from 'react-native-paper';
 import BaseBottomSheet from './BaseBottomSheet';
 import StateSelectorBottomSheet from './SelectStateBottomSheet';
 import * as Yup from 'yup';
@@ -171,6 +172,9 @@ const VendorDetailBottomSheet = forwardRef(
           initialSnapIndex={-1}
           ref={ref}
           title="Vendor Details"
+          keyboardBehavior="interactive"
+          keyboardBlurBehavior="restore"
+          android_keyboardInputMode="adjustResize"
           snapPoints={['60%', '80%']}
           enablePanDownToClose
           showHandle

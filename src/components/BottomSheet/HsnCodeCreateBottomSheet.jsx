@@ -3,10 +3,8 @@ import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import {
   View,
   StyleSheet,
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
   ScrollView,
+  Pressable,
 } from 'react-native';
 import {
   Text,
@@ -15,16 +13,16 @@ import {
   TextInput,
   HelperText,
   IconButton,
-  Divider,
-  Chip,
+
 } from 'react-native-paper';
 import BaseBottomSheet from './BaseBottomSheet';
 import api from '../../utils/api';
-import Toast from 'react-native-toast-message';
+
 
 const AddHsnCodeBottomSheet = React.forwardRef(
   (
     {
+      inlineClose,
       onCreateHsnCode,
       onUpdateHsnCode,
       hsnCode = null,
@@ -44,7 +42,7 @@ const AddHsnCodeBottomSheet = React.forwardRef(
     const [errors, setErrors] = useState({});
 
     // Common GST rates for quick selection
-    const commonGstRates = [0, 5, 12, 18, 28];
+    const commonGstRates = useMemo(() => [0, 5, 12, 18, 28], []);
 
     //  If hsnCode is passed (Update mode), pre-fill fields
     useEffect(() => {
@@ -68,10 +66,11 @@ const AddHsnCodeBottomSheet = React.forwardRef(
       setErrors({});
       setIsSubmitting(false);
 
+      inlineClose?.();
       if (ref?.current) {
         ref.current.close();
       }
-    }, [ref]);
+    }, [ref, inlineClose]);
 
     // Validation
     const validateForm = useCallback(() => {
@@ -84,20 +83,11 @@ const AddHsnCodeBottomSheet = React.forwardRef(
         newErrors.code = 'HSN code must contain only numbers';
       }
 
-      // // Description validation
-      // if (!description.trim()) {
-      //   newErrors.description = 'Description is required';
-      // } else if (description.trim().length < 3) {
-      //   newErrors.description = 'Description must be at least 3 characters';
-      // } else if (description.trim().length > 200) {
-      //   newErrors.description = 'Description must be less than 200 characters';
-      // }
-
       // GST Rate validation
       if (gstRate.trim() === '') {
         newErrors.gstRate = 'GST rate is required';
       } else {
-        const rate = parseFloat(gstRate);
+        const rate = Number(gstRate);
         if (isNaN(rate)) {
           newErrors.gstRate = 'GST rate must be a valid number';
         } else if (rate < 0 || rate > 100) {
@@ -107,7 +97,7 @@ const AddHsnCodeBottomSheet = React.forwardRef(
 
       setErrors(newErrors);
       return Object.keys(newErrors).length === 0;
-    }, [code, description, gstRate]);
+    }, [code, gstRate]);
 
     //  Handle Submit (Add or Update)
     const handleSubmit = useCallback(async () => {
@@ -121,32 +111,20 @@ const AddHsnCodeBottomSheet = React.forwardRef(
         const payload = {
           code: code.trim(),
           description: description.trim(),
-          gstRate: parseFloat(gstRate),
+          gstRate: Number(gstRate),
         };
 
-        let res;
-        if (hsnCode) {
-          // console.log('Updating HSN code...', hsnCode);
-          res = await api.put(`/hsncode/${hsnCode._id}`, payload);
-          // console.log('Update HSN Code Response:', res);
-          await onUpdateHsnCode?.(res.data);
-        } else {
-          // console.log('Creating new HSN code...');
-          res = await api.post('/hsncode', payload);
-          // console.log('Create HSN Code Response:', res);
-          await onCreateHsnCode?.(res.data);
-          // console.log(res);
-          // Toast.show({
-          //   type: 'error',
-          //   text1: 'Error',
-          //   text2: res.errors[0].message,
-          // });
+        const res = hsnCode
+          ? await api.put('/hsncode/id/' + hsnCode._id, payload)
+          : await api.post('/hsncode', payload);
+        if (!res?.success || !res.data?.code) {
+          throw new Error(res?.message || 'Unable to save HSN code.');
         }
-
+        const apply = hsnCode ? onUpdateHsnCode : onCreateHsnCode;
+        await apply?.(res.data);
         handleClose();
       } catch (error) {
-        // console.log("Backend Res" , res);
-        // console.log('Error submitting HSN code:', error);
+        setErrors({ submit: error?.response?.data?.message || error?.message || 'Unable to save HSN code.' });
       } finally {
         setIsSubmitting(false);
       }
@@ -169,8 +147,7 @@ const AddHsnCodeBottomSheet = React.forwardRef(
     // Form validation state
     const isFormValid =
       code.trim().length >= 4 &&
-      gstRate.trim() !== '' &&
-      Object.keys(errors).length === 0;
+      gstRate.trim() !== '';
 
     // Header component
     const renderHeader = useMemo(
@@ -178,10 +155,10 @@ const AddHsnCodeBottomSheet = React.forwardRef(
         <View style={styles.customHeader}>
           <View style={styles.titleHeader}>
             <Text style={[styles.title, { color: theme.colors.onSurface }]}>
-              {hsnCode ? 'Update HSN Code' : title}
+              {hsnCode ? 'Edit HSN Code' : title}
             </Text>
             <IconButton
-              icon="close"
+              accessibilityLabel="Close" icon="close" disabled={isSubmitting}
               size={24}
               iconColor={theme.colors.onSurface}
               onPress={handleClose}
@@ -189,163 +166,105 @@ const AddHsnCodeBottomSheet = React.forwardRef(
             />
           </View>
 
-          <Divider bold />
+
         </View>
       ),
-      [theme, title, handleClose, hsnCode],
+      [theme, title, handleClose, hsnCode, isSubmitting],
     );
 
     // Form content component
     const FormContent = useMemo(
       () => (
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 80}
-          style={styles.formContainer}
-        >
-          <ScrollView
-            contentContainerStyle={styles.form}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
+        <View style={styles.form}>
             <TextInput
               label="HSN Code *"
               mode="outlined"
               value={code}
               onChangeText={setCode}
               maxLength={30}
-              style={styles.input}
+              style={[styles.input, {backgroundColor: theme.colors.surface}]}
               theme={{ roundness: 12 }}
               contentStyle={styles.inputContent}
-              left={
-                <TextInput.Icon
-                  icon="barcode-scan"
-                  color={theme.colors.primary}
-                />
-              }
+              dense
               placeholder="Enter HSN code"
               keyboardType="numeric"
               error={!!errors.code}
               disabled={isSubmitting}
             />
-            <HelperText
-              type="error"
-              visible={!!errors.code}
-              style={styles.helperText}
-            >
-              {errors.code}
-            </HelperText>
+            {!!errors.code && <HelperText type="error">{errors.code}</HelperText>}
 
             <TextInput
-              label="Description"
+              label="Description (optional)"
               mode="outlined"
               value={description}
               onChangeText={setDescription}
-              style={[styles.input, styles.textArea]}
+              style={[styles.input, {backgroundColor: theme.colors.surface}]}
               theme={{ roundness: 12 }}
               contentStyle={styles.inputContent}
-              left={<TextInput.Icon icon="text" color={theme.colors.primary} />}
+              dense
               placeholder="Enter product description"
               multiline
-              numberOfLines={3}
+              numberOfLines={2}
               maxLength={200}
               error={!!errors.description}
               disabled={isSubmitting}
             />
-            <HelperText
-              type="error"
-              visible={!!errors.description}
-              style={styles.helperText}
-            >
-              {errors.description}
-            </HelperText>
+            {!!errors.description && <HelperText type="error">{errors.description}</HelperText>}
 
-            {description && (
-              <HelperText type="info" style={styles.characterCount}>
-                {description.length}/200 characters
-              </HelperText>
-            )}
+
 
             <TextInput
               label="GST Rate (%) *"
               mode="outlined"
               value={gstRate}
               onChangeText={setGstRate}
-              style={styles.input}
+              style={[styles.input, {backgroundColor: theme.colors.surface}]}
               theme={{ roundness: 12 }}
               contentStyle={styles.inputContent}
-              left={
-                <TextInput.Icon icon="percent" color={theme.colors.primary} />
-              }
+              dense
               placeholder="Enter GST rate"
               keyboardType="decimal-pad"
               error={!!errors.gstRate}
               disabled={isSubmitting}
             />
-            <HelperText
-              type="error"
-              visible={!!errors.gstRate}
-              style={styles.helperText}
-            >
-              {errors.gstRate}
-            </HelperText>
+            {!!errors.gstRate && <HelperText type="error">{errors.gstRate}</HelperText>}
 
-            <View style={styles.gstRateChipsContainer}>
-              <Text
-                style={[styles.chipLabel, { color: theme.colors.onSurface }]}
-              >
-                Common GST Rates:
-              </Text>
-              <View style={styles.chipsRow}>
-                {commonGstRates.map(rate => (
-                  <Chip
+            <View style={styles.chipsRow}>
+              {commonGstRates.map(rate => {
+                const selected = gstRate === String(rate);
+                return (
+                  <Pressable
                     key={rate}
-                    mode={gstRate === rate.toString() ? 'flat' : 'outlined'}
-                    selected={gstRate === rate.toString()}
+                    accessibilityRole="button"
+                    accessibilityState={{selected}}
+                    disabled={isSubmitting}
                     onPress={() => handleGstRateSelect(rate)}
-                    style={[
-                      styles.gstRateChip,
-                      gstRate === rate.toString() && {
-                        backgroundColor: theme.colors.primaryContainer,
+                    style={({pressed}) => [
+                      styles.rate,
+                      {
+                        borderColor: selected ? theme.colors.primary : theme.colors.outlineVariant,
+                        backgroundColor: selected ? theme.colors.primary : theme.colors.surface,
+                        opacity: pressed ? 0.7 : 1,
                       },
-                    ]}
-                    textStyle={[
-                      styles.chipText,
-                      gstRate === rate.toString() && {
-                        color: theme.colors.primary,
-                        fontWeight: '600',
-                      },
-                    ]}
-                  >
-                    {rate}%
-                  </Chip>
-                ))}
-              </View>
+                    ]}>
+                    <Text variant="labelMedium" style={{color: selected ? theme.colors.onPrimary : theme.colors.onSurface}}>
+                      {rate}%
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </View>
 
+            {hsnCode && <Text variant="bodySmall">This updates the saved HSN code for your store.</Text>}
+            {errors.submit && <HelperText type="error">{errors.submit}</HelperText>}
             <View style={styles.actions}>
               <Button
                 mode="contained"
                 onPress={handleSubmit}
                 disabled={!isFormValid || isSubmitting}
                 loading={isSubmitting}
-                style={[
-                  styles.createButton,
-                  {
-                    backgroundColor: isFormValid
-                      ? theme.colors.primary
-                      : theme.colors.outline,
-                  },
-                ]}
+                style={styles.createButton}
                 contentStyle={styles.buttonContent}
-                labelStyle={[
-                  styles.buttonLabel,
-                  {
-                    color: isFormValid
-                      ? theme.colors.onPrimary
-                      : theme.colors.onSurface,
-                  },
-                ]}
               >
                 {isSubmitting
                   ? hsnCode
@@ -356,8 +275,7 @@ const AddHsnCodeBottomSheet = React.forwardRef(
                   : 'Create HSN Code'}
               </Button>
             </View>
-          </ScrollView>
-        </KeyboardAvoidingView>
+        </View>
       ),
       [
         hsnCode,
@@ -374,11 +292,23 @@ const AddHsnCodeBottomSheet = React.forwardRef(
       ],
     );
 
+    if (inlineClose) {
+      return (
+        <>
+          {renderHeader}
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            {FormContent}
+          </ScrollView>
+        </>
+      );
+    }
+
     return (
       <BaseBottomSheet
         ref={ref}
         title={title}
         contentType="scroll"
+        keepKeyboardOnScroll
         headerComponent={renderHeader}
         initialSnapIndex={initialSnapIndex}
         snapPoints={snapPoints}
@@ -395,97 +325,23 @@ const AddHsnCodeBottomSheet = React.forwardRef(
 );
 
 const styles = StyleSheet.create({
-  customHeader: {},
+  customHeader: {paddingTop: 8},
   titleHeader: {
-    paddingHorizontal: 20,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingBottom: 8,
-    paddingTop: 8,
+    paddingLeft: 16,
+    paddingRight: 8,
   },
-  title: {
-    fontSize: 20,
-    fontWeight: '600',
-    flex: 1,
-  },
-  closeButton: {
-    margin: 0,
-  },
-  formContainer: {
-    flex: 1,
-    paddingTop: 8,
-  },
-  form: {
-    flex: 1,
-    paddingHorizontal: 20,
-    paddingBottom: 24,
-  },
-  input: {
-    marginBottom: 0,
-    backgroundColor: 'transparent',
-  },
-  inputContent: {
-    fontSize: 16,
-  },
-  textArea: {
-    minHeight: 100,
-  },
-  helperText: {
-    marginBottom: 8,
-    paddingHorizontal: 4,
-  },
-  characterCount: {
-    textAlign: 'right',
-    marginBottom: 4,
-    paddingHorizontal: 12,
-  },
-  gstRateChipsContainer: {
-    marginTop: 2,
-    marginBottom: 8,
-  },
-  chipLabel: {
-    fontSize: 14,
-    fontWeight: '500',
-    marginBottom: 8,
-    paddingHorizontal: 12,
-  },
-  chipsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    paddingHorizontal: 12,
-    gap: 8,
-  },
-  gstRateChip: {
-    marginRight: 0,
-    marginBottom: 0,
-  },
-  chipText: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  actions: {
-    paddingHorizontal: 20,
-    paddingTop: 8,
-    paddingBottom: 16,
-  },
-  createButton: {
-    borderRadius: 12,
-    elevation: 3,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    marginBottom: 8,
-  },
-  buttonContent: {
-    height: 50,
-    paddingHorizontal: 24,
-  },
-  buttonLabel: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
+  title: {flex: 1, fontSize: 16, fontWeight: '600'},
+  closeButton: {margin: 0},
+  form: {paddingHorizontal: 16, paddingTop: 4, paddingBottom: 16, gap: 10},
+  input: {minHeight: 44},
+  inputContent: {fontSize: 14},
+  chipsRow: {flexDirection: 'row', gap: 6},
+  rate: {flex: 1, minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 20, borderWidth: 1},
+  actions: {marginTop: 4},
+  createButton: {borderRadius: 24},
+  buttonContent: {minHeight: 44},
 });
 
 AddHsnCodeBottomSheet.displayName = 'AddHsnCodeBottomSheet';

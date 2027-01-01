@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -147,7 +148,7 @@ export default function StoreSelectionScreen({ navigation, route }) {
             </View>
           ) : (
             <>
-              <Dropdown
+              <TourTarget hint="Select the store whose records you want to work with."><Dropdown
                 style={[
                   styles.dropdown,
                   {
@@ -181,7 +182,7 @@ export default function StoreSelectionScreen({ navigation, route }) {
                 disable={busy || stores.length === 0}
                 onChange={item => setSelected(item.storeId)}
                 accessibilityLabel="Choose a store"
-              />
+              /></TourTarget>
               {!stores.length && !error && (
                 <Text
                   variant="bodySmall"
@@ -190,7 +191,7 @@ export default function StoreSelectionScreen({ navigation, route }) {
                   No stores are available for this account.
                 </Text>
               )}
-              <Button
+              <TourTarget hint="Reload the store list if a store is missing."><Button
                 compact
                 mode="text"
                 icon="refresh"
@@ -199,7 +200,7 @@ export default function StoreSelectionScreen({ navigation, route }) {
                 style={styles.refresh}
               >
                 Refresh stores
-              </Button>
+              </Button></TourTarget>
             </>
           )}
         </Surface>
@@ -221,7 +222,7 @@ export default function StoreSelectionScreen({ navigation, route }) {
           </View>
         )}
 
-        <View style={styles.footer}>
+        <TourTarget hint="Open the selected dashboard or use the other account options here." style={styles.footer}>
           <Button
             mode="contained"
             loading={busy}
@@ -253,7 +254,7 @@ export default function StoreSelectionScreen({ navigation, route }) {
               Verify phone again
             </Button>
           )}
-        </View>
+        </TourTarget>
       </ScrollView>
     </SafeAreaView>
   );

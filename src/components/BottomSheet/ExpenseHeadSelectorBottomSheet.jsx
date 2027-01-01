@@ -1,3 +1,4 @@
+import { VoiceSearchbar } from '../VoiceSearch';
 import React, {
   useMemo,
   useState,
@@ -7,7 +8,6 @@ import React, {
 } from 'react';
 import { View, StyleSheet, ActivityIndicator } from 'react-native';
 import {
-  Searchbar,
   List,
   Divider,
   Icon,
@@ -32,6 +32,7 @@ const ExpenseHeadSelectorBottomSheet = forwardRef(
       title = 'Select Expense Head',
       refreshKey = null,
       addExpenseSheetRef = null,
+      lazyMount = false,
       ...props
     },
     ref,
@@ -43,6 +44,7 @@ const ExpenseHeadSelectorBottomSheet = forwardRef(
     const [alertVisible, setAlertVisible] = useState(false);
     const [selectedHeadToDelete, setSelectedHeadToDelete] = useState(null);
     const [editHead, setEditHead] = useState(null);
+    const [hasOpened, setHasOpened] = useState(false);
 
     const addExpenseHeadSheetRef = React.useRef(null);
 
@@ -75,8 +77,9 @@ const ExpenseHeadSelectorBottomSheet = forwardRef(
     };
 
     useEffect(() => {
+      if (lazyMount && !hasOpened) return;
       fetchExpenseHeads();
-    }, [refreshKey]);
+    }, [refreshKey, lazyMount, hasOpened]);
 
     // Filter expense heads by search
     const filteredExpenseHeads = useMemo(() => {
@@ -265,7 +268,7 @@ const ExpenseHeadSelectorBottomSheet = forwardRef(
           <Divider bold />
 
           {showSearch && (
-            <Searchbar
+            <VoiceSearchbar
               placeholder={placeholder}
               value={searchQuery}
               onChangeText={setSearchQuery}
@@ -334,6 +337,7 @@ const ExpenseHeadSelectorBottomSheet = forwardRef(
 
         {/* Add/Edit Expense Head Sheet */}
         <AddExpenseHeadBottomSheet
+          lazyMount={lazyMount}
           ref={addExpenseHeadSheetRef}
           editData={editHead}
           onCreateExpenseHead={handleCreatedOrUpdated}
@@ -343,6 +347,8 @@ const ExpenseHeadSelectorBottomSheet = forwardRef(
 
         {/* Main Selector Sheet */}
         <BaseBottomSheet
+          lazyMount={lazyMount}
+          onChange={index => { if (index >= 0) setHasOpened(true); }}
           ref={ref}
           title={title}
           contentType="flatlist"

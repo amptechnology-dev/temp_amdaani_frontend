@@ -11,6 +11,7 @@ import {
   Keyboard,
   useWindowDimensions,
   TouchableWithoutFeedback,
+  InteractionManager,
 } from 'react-native';
 import {
   Text,
@@ -326,14 +327,23 @@ const InlineItemPicker = ({
             </TouchableOpacity>
           </View>
         ) : (
-          <Button
-            mode="contained-tonal"
-            compact
-            icon="plus"
+          <TouchableOpacity
+            activeOpacity={0.7}
             onPress={() => setQty(p, 1)}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              paddingHorizontal: 12,
+              height: 34,
+              borderRadius: 17,
+              backgroundColor: theme.colors.secondaryContainer,
+            }}
           >
-            Add
-          </Button>
+            <Icon source="plus" size={16} color={theme.colors.onSecondaryContainer} />
+            <Text style={{ marginLeft: 4, fontSize: 13, fontWeight: '600', color: theme.colors.onSecondaryContainer }}>
+              Add
+            </Text>
+          </TouchableOpacity>
         )}
       </View>
     );
@@ -377,10 +387,10 @@ const InlineItemPicker = ({
           renderItem={renderItem}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
-          initialNumToRender={14}
-          maxToRenderPerBatch={14}
-          windowSize={7}
-          removeClippedSubviews
+          initialNumToRender={8}
+          maxToRenderPerBatch={6}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
           contentContainerStyle={{ paddingBottom: 12 }}
           ListEmptyComponent={
             <View style={pickerStyles.empty}>
@@ -451,6 +461,11 @@ export default function NewSale() {
   } = useAuth();
 
   const [afterStoredata, setAfterStoredata] = useState({});
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const task = InteractionManager.runAfterInteractions(() => setReady(true));
+    return () => task.cancel();
+  }, []);
   //const storedata = authState?.user?.store;
   const storedata = authState?.user?.store;
 
@@ -793,7 +808,6 @@ export default function NewSale() {
 
       onFocus();
       fetchLastInvoice();
-      fetchCustomers();
 
       // Optional cleanup
       return () => {};
@@ -976,6 +990,7 @@ export default function NewSale() {
   const handleAnyInputFocus = input => {
     if (input === 'mobile') setIsMobileFocused(true);
     if (input === 'name') setIsNameFocused(true);
+    if (customers.length === 0 && !loadingCustomers) fetchCustomers();
 
     // Show dropdown if not already visible
     if (!showDropdown) {
@@ -1114,59 +1129,7 @@ export default function NewSale() {
   }, [route?.params?.existingCart]);
   // // console.log("Cart data",cartItems);
 
-  useEffect(() => {
-    const loadInvoiceDetails = async () => {
-      if (isEditMode && existingInvoice?._id) {
-        try {
-          const res = await api.get(`/invoice/id/${existingInvoice._id}`);
-          // console.log('Full invoice details:', res);
-          if (res?.success && res?.data) {
-            const fullInvoice = res.data;
 
-            //console.log('data-->', res.data);
-
-            // Normalize items so UI and calculator see consistent keys + numeric types
-            const normalizedItems = (fullInvoice.items || []).map(item => ({
-              // keep original fields too but ensure canonical keys exist
-              ...item,
-              qty: Number(item.quantity ?? item.qty ?? 0),
-              price: Number(item.sellingPrice ?? item.price ?? 0),
-              gstRate: Number(item.gstRate ?? 0),
-              isTaxInclusive: item.isTaxInclusive ?? false,
-              discount: Number(item.discount ?? 0),
-              hsn: item.hsn ?? '',
-              unit: item.unit ?? 'pcs',
-              total: Number(item.total ?? 0),
-            }));
-
-            setCartItems(normalizedItems);
-            setShowPreview(true);
-            setSelectedCustomer({
-              name: fullInvoice.customerName,
-              mobile: fullInvoice.customerMobile,
-              address: fullInvoice.customerAddress,
-              gstNumber: fullInvoice.customerGstNumber || '',
-            });
-
-            // Ensure invoice type reflects saved invoice
-            if (fullInvoice.type === 'gst' || fullInvoice.type === 'non-gst') {
-              setInvoiceKind(fullInvoice.type);
-            }
-
-            setInvoiceLoaded(true);
-            // Optionally, store invoice details locally if needed
-            // console.log('Loaded full invoice for edit:', fullInvoice);
-          } else {
-            console.warn('Invoice fetch failed or empty data');
-          }
-        } catch (err) {
-          console.error('Failed to fetch invoice details:', err);
-        }
-      }
-    };
-
-    loadInvoiceDetails();
-  }, [isEditMode, existingInvoice]);
 
   useEffect(() => {
     if (isEditMode && existingInvoice) {
@@ -1424,7 +1387,7 @@ export default function NewSale() {
     return isIgst;
   }
 
-  console.log('store data ', storedata);
+
 
   const createInvoice = async (values, { setSubmitting, resetForm }) => {
     const check = canCreateInvoice();
@@ -1661,7 +1624,6 @@ export default function NewSale() {
     );
   };
 
-  console.log('adterstore dta', afterStoredata);
 
   const handleAddItems = () => {
     // Ensure each item has a unique identifier (needed for FlatList & AddItems)
@@ -1713,14 +1675,56 @@ export default function NewSale() {
     [formikRef.current?.values],
   );
 
-  console.log('old-->', existingInvoice?.invoiceNumber);
-  console.log('new --> ', nextInvoiceNo);
+
+
+
+  const previewSource = useMemo(() => {
+    if (!showPreview || cartItems.length === 0) return null;
+    return {
+      html: generateInvoiceHTML({
+        preview: true,
+        formValues: formikRef.current?.values || initialValues,
+        cartItems: invoiceCalculations.computedItems?.length
+          ? invoiceCalculations.computedItems
+          : cartItems,
+        invoiceCalculations,
+        invoiceNumber: isEditMode
+          ? existingInvoice?.invoiceNumber
+          : nextInvoiceNo || 'Loading...',
+        invoiceDate: isEditMode
+          ? new Date(existingInvoice?.invoiceDate)
+          : new Date(),
+        storedata:
+          Object.keys(afterStoredata).length > 0 ? afterStoredata : storedata,
+        isGstInvoice,
+        isMrpEnabled,
+        payment: {
+          paid: payment.paid,
+          due: payment.due,
+          status: payment.status,
+        },
+      }),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    showPreview,
+    cartItems,
+    invoiceCalculations,
+    nextInvoiceNo,
+    afterStoredata,
+    isGstInvoice,
+    isMrpEnabled,
+    payment.paid,
+    payment.due,
+    payment.status,
+    formikRef.current?.values,
+  ]);
 
   // Initial form view (when no items added yet)
   return (
     <KeyboardAvoidingView
       style={{ flex: 1 }}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 80 : 0}
     >
       <SafeAreaView
@@ -2046,33 +2050,7 @@ export default function NewSale() {
                     <WebView
                       ref={webViewRef}
                       showsVerticalScrollIndicator={false}
-                      source={{
-                        html: generateInvoiceHTML({
-                          preview: true,
-                          formValues: values,
-                          cartItems: invoiceCalculations.computedItems?.length
-                            ? invoiceCalculations.computedItems
-                            : cartItems,
-                          invoiceCalculations,
-                          invoiceNumber: isEditMode
-                            ? existingInvoice?.invoiceNumber
-                            : nextInvoiceNo || 'Loading...',
-                          invoiceDate: isEditMode
-                            ? new Date(existingInvoice?.invoiceDate)
-                            : invoiceDate,
-                          storedata:
-                            Object.keys(afterStoredata).length > 0
-                              ? afterStoredata
-                              : storedata,
-                          isGstInvoice,
-                          isMrpEnabled,
-                          payment: {
-                            paid: payment.paid,
-                            due: payment.due,
-                            status: payment.status,
-                          },
-                        }),
-                      }}
+                      source={previewSource || { html: '' }}
                       style={styles.webview}
                       scalesPageToFit={true}
                       startInLoadingState={true}
@@ -2163,9 +2141,10 @@ export default function NewSale() {
                               borderRadius: 30,
                             }}
                             color="white"
-                            onPress={() =>
-                              discountSheetRef.current?.present?.()
-                            }
+                            onPress={() => {
+                              Keyboard.dismiss();
+                              discountSheetRef.current?.present?.();
+                            }}
                           />
 
                           <FAB
@@ -2378,7 +2357,10 @@ export default function NewSale() {
                         showsVerticalScrollIndicator={false}
                       /> */}
                       <TouchableRipple
-                        onPress={() => paymentSheetRef.current?.expand?.()}
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          paymentSheetRef.current?.expand?.();
+                        }}
                         rippleColor={theme.colors.primary + '20'}
                         style={{
                           borderWidth: 1,
@@ -2651,6 +2633,7 @@ export default function NewSale() {
         />
       </SafeAreaView>
 
+      {ready && (<>
       <DiscountBottomSheet
         ref={discountSheetRef}
         discount={discount}
@@ -2688,6 +2671,7 @@ export default function NewSale() {
           remarksSheetRef.current?.close?.();
         }}
       />
+      </>)}
     </KeyboardAvoidingView>
   );
 }

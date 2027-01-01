@@ -1,3 +1,5 @@
+import { VoiceSearchInput } from '../VoiceSearch';
+import SheetTextInput from './SheetTextInput';
 // components/BottomSheet/StateSelectorBottomSheet.jsx
 import React, {
   useMemo,
@@ -8,7 +10,6 @@ import React, {
 } from 'react';
 import { View, StyleSheet, ActivityIndicator } from 'react-native';
 import {
-  Searchbar,
   List,
   Divider,
   Icon,
@@ -39,7 +40,7 @@ const StateSelectorBottomSheet = React.forwardRef(
     const [selectedRegion, setSelectedRegion] = useState('');
     const [loading, setLoading] = useState(false);
 
-    const states = indianStates?.states || [];
+    const states = useMemo(() => indianStates?.states || [], []);
     useEffect(() => {
       // console.log('States:', indianStates);
       // console.log('States:', states);
@@ -222,7 +223,9 @@ const StateSelectorBottomSheet = React.forwardRef(
           <Divider bold />
 
           {showSearch && (
-            <Searchbar
+            <VoiceSearchInput
+              searchBar
+              inputComponent={SheetTextInput}
               placeholder={placeholder}
               onChangeText={setSearchQuery}
               value={searchQuery}
@@ -230,7 +233,9 @@ const StateSelectorBottomSheet = React.forwardRef(
                 styles.searchBar,
                 { backgroundColor: theme.colors.surfaceVariant },
               ]}
-              inputStyle={styles.searchInput}
+              mode="outlined"
+              left={<SheetTextInput.Icon icon="magnify" />}
+              right={searchQuery ? <SheetTextInput.Icon icon="close" onPress={() => setSearchQuery('')} /> : null}
               iconColor={theme.colors.primary}
             />
           )}
@@ -287,6 +292,9 @@ const StateSelectorBottomSheet = React.forwardRef(
         ref={ref}
         title={title}
         contentType="flatlist"
+        keyboardBehavior="interactive"
+        keyboardBlurBehavior="restore"
+        android_keyboardInputMode="adjustResize"
         data={filteredStates}
         renderItem={renderStateItem}
         keyExtractor={item => item.id.toString()}

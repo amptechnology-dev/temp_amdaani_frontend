@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 // src/screens/Party/AddNewVendor.jsx
 /**
  * AddNewVendor (production-ready)
@@ -8,6 +9,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Keyboard,
   View,
   ScrollView,
   StyleSheet,
@@ -21,6 +23,7 @@ import { Formik } from 'formik';
 import * as Yup from 'yup';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Navbar from '../../components/Navbar';
+import VendorContactSuggestions from '../../components/VendorContactSuggestions';
 import StateSelectorBottomSheet from '../../components/BottomSheet/SelectStateBottomSheet';
 import CustomAlert from '../../components/CustomAlert';
 import Toast from 'react-native-toast-message';
@@ -137,6 +140,7 @@ const AddNewVendor = ({ navigation, route }) => {
     panNumber: existingVendor?.panNumber ?? '',
   };
 
+  const [contactFocused, setContactFocused] = useState(false);
   const formikRef = useRef(null);
   const stateSheetRef = useRef(null);
   const [selectedStateObj, setSelectedStateObj] = useState(null);
@@ -150,10 +154,9 @@ const AddNewVendor = ({ navigation, route }) => {
   });
 
   // Unsaved changes guard
-  const [formDirty, setFormDirty] = useState(false);
   useEffect(() => {
     const backAction = () => {
-      if (!formDirty) return false;
+      if (!formikRef.current?.dirty) return false;
       setAlertConfig({
         visible: true,
         title: 'Discard Changes?',
@@ -186,7 +189,7 @@ const AddNewVendor = ({ navigation, route }) => {
       backAction,
     );
     return () => handler.remove();
-  }, [formDirty, navigation, theme.colors.error]);
+  }, [navigation, theme.colors.error]);
 
   const openStateSelector = () => stateSheetRef.current?.expand();
   const handleStateSelect = stateObj => {
@@ -197,7 +200,7 @@ const AddNewVendor = ({ navigation, route }) => {
   };
 
   const handleCancel = values => {
-    if (!formDirty) return navigation.goBack();
+    if (!formikRef.current?.dirty) return navigation.goBack();
     setAlertConfig({
       visible: true,
       title: 'Discard Changes?',
@@ -284,23 +287,6 @@ const AddNewVendor = ({ navigation, route }) => {
           isSubmitting,
           setFieldValue,
         }) => {
-          // Track dirty state (compare to initial values)
-          useEffect(() => {
-            const changed =
-              Object.keys(initialValues).some(key => {
-                const a = (initialValues[key] ?? '').toString().trim();
-                const b = (values[key] ?? '').toString().trim();
-                return a !== b;
-              }) || false;
-            setFormDirty(changed);
-          }, [values]);
-
-          // When user selects a state via bottom sheet, keep Formik in sync
-          useEffect(() => {
-            if (selectedStateObj?.name)
-              setFieldValue('state', selectedStateObj.name);
-          }, [selectedStateObj, setFieldValue]);
-
           return (
             <>
               <Navbar
@@ -320,12 +306,16 @@ const AddNewVendor = ({ navigation, route }) => {
                 >
                   <View style={styles.form}>
                     {/* Vendor Name */}
-                    <TextInput
+                    <TourTarget hint="Enter the supplier name as it appears on purchase bills."><TextInput
                       label="Vendor Name *"
                       mode="outlined"
                       value={values.name}
                       onChangeText={handleChange('name')}
-                      onBlur={handleBlur('name')}
+                      onFocus={() => setContactFocused('name')}
+                      onBlur={event => {
+                        setContactFocused(false);
+                        handleBlur('name')(event);
+                      }}
                       error={touched.name && !!errors.name}
                       style={styles.input}
                       placeholder="Enter vendor name"
@@ -334,7 +324,16 @@ const AddNewVendor = ({ navigation, route }) => {
                       left={<TextInput.Icon icon="store" />}
                       accessibilityLabel="Vendor name"
                       theme={{ roundness: 12 }}
-                    />
+                    /></TourTarget>
+                    {contactFocused === 'name' && (
+                      <VendorContactSuggestions inline focused number={String(values.name || '')}
+                        onSelect={contact => {
+                          setFieldValue('mobile', contact.number);
+                          setFieldValue('name', contact.name.slice(0, 50));
+                          setContactFocused(false);
+                          Keyboard.dismiss();
+                        }} />
+                    )}
                     {touched.name && errors.name && (
                       <Text
                         style={[
@@ -347,7 +346,7 @@ const AddNewVendor = ({ navigation, route }) => {
                     )}
 
                     {/* Mobile */}
-                    <TextInput
+                    <TourTarget hint="Use this phone number to look up the vendor later."><TextInput
                       label="Contact Number *"
                       mode="outlined"
                       value={values.mobile}
@@ -358,7 +357,11 @@ const AddNewVendor = ({ navigation, route }) => {
                           .slice(0, 12);
                         setFieldValue('mobile', cleaned);
                       }}
-                      onBlur={handleBlur('mobile')}
+                      onFocus={() => setContactFocused('mobile')}
+                      onBlur={event => {
+                        setContactFocused(false);
+                        handleBlur('mobile')(event);
+                      }}
                       error={touched.mobile && !!errors.mobile}
                       style={styles.input}
                       placeholder="Mobile (10-digit) or Landline (0XXXXXXXXX)"
@@ -367,7 +370,16 @@ const AddNewVendor = ({ navigation, route }) => {
                       left={<TextInput.Icon icon="phone" />}
                       accessibilityLabel="Contact number"
                       theme={{ roundness: 12 }}
-                    />
+                    /></TourTarget>
+                    {contactFocused === 'mobile' && (
+                      <VendorContactSuggestions inline focused number={String(values.mobile || '')}
+                        onSelect={contact => {
+                          setFieldValue('mobile', contact.number);
+                          setFieldValue('name', contact.name.slice(0, 50));
+                          setContactFocused(false);
+                          Keyboard.dismiss();
+                        }} />
+                    )}
                     {touched.mobile && errors.mobile && (
                       <Text
                         style={[
@@ -380,7 +392,7 @@ const AddNewVendor = ({ navigation, route }) => {
                     )}
 
                     {/* State - selector */}
-                    <TouchableOpacity
+                    <TourTarget as={TouchableOpacity} hint="Choose the state for the supplier address."
                       activeOpacity={0.85}
                       onPress={openStateSelector}
                       accessibilityRole="button"
@@ -398,7 +410,7 @@ const AddNewVendor = ({ navigation, route }) => {
                         placeholder="Select state"
                         theme={{ roundness: 12 }}
                       />
-                    </TouchableOpacity>
+                    </TourTarget>
                     {touched.state && errors.state && (
                       <Text
                         style={[
@@ -543,7 +555,7 @@ const AddNewVendor = ({ navigation, route }) => {
               </KeyboardAvoidingView>
 
               {/* Footer actions */}
-              <View style={styles.buttonContainer}>
+              <TourTarget hint="Check the details before saving this vendor." style={styles.buttonContainer}>
                 <Button
                   mode="outlined"
                   onPress={() => handleCancel(values)}
@@ -565,9 +577,9 @@ const AddNewVendor = ({ navigation, route }) => {
                   loading={isSubmitting}
                   disabled={isSubmitting}
                 >
-                  {isUpdate ? 'Update' : 'Save'}
+                  {isUpdate ? 'Update' : 'Add Vendor'}
                 </Button>
-              </View>
+              </TourTarget>
             </>
           );
         }}

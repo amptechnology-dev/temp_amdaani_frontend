@@ -1,19 +1,20 @@
+import { managesBatches } from '../../utils/batchStockPolicy';
+import SheetTextInput from './SheetTextInput';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 
 import {
   View,
-  ScrollView,
   StyleSheet,
-  KeyboardAvoidingView,
-  Platform,
   Alert,
+  Keyboard,
+  Platform,
   TouchableOpacity,
 } from 'react-native';
 import {
-  TextInput,
   Button,
   Text,
   SegmentedButtons,
+  TextInput as PaperInput,
   useTheme,
   HelperText,
   Divider,
@@ -23,10 +24,15 @@ import { Formik } from 'formik';
 import * as Yup from 'yup';
 import { parseISO, format, isValid } from 'date-fns';
 import DateTimePickerModal from 'react-native-modal-datetime-picker';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import BaseBottomSheet from './BaseBottomSheet';
 import api from '../../utils/api';
 import Toast from 'react-native-toast-message';
+import { useAuth } from '../../context/AuthContext';
+import { adjustmentBatches, adjustmentBatchId, canAdjustBatch, stockAdjustmentPayload } from '../../utils/stockAdjustment';
+
+// Android keyboard overlap is handled by KeyboardSheetScroll. A nested
+// gesture-handler TextInput otherwise captures the sheet's vertical swipe.
+const TextInput = Platform.OS === 'android' ? PaperInput : SheetTextInput;
 
 const validationSchema = Yup.object().shape({
   actionType: Yup.string().required('Please select an action'),
@@ -42,12 +48,11 @@ const validationSchema = Yup.object().shape({
   quantity: Yup.number()
     .typeError('Quantity must be a number')
     .positive('Quantity must be greater than 0')
-    .integer('Quantity must be an integer')
     .required('Quantity is required'),
   rate: Yup.number()
+    .transform((value, original) => original === '' || original == null ? 0 : value)
     .typeError('Cost Price must be a number')
-    .positive('Cost Price must be greater than 0')
-    .required('Cost Price is required'),
+    .min(0, 'Cost Price cannot be negative'),
   reason: Yup.string().nullable().required('Reason is required'),
   remarks: Yup.string()
     .max(200, 'Remarks can be up to 200 characters')
@@ -57,12 +62,13 @@ const validationSchema = Yup.object().shape({
 const SyncReasonWithFormik = ({ selectedReason, setFieldValue }) => {
   useEffect(() => {
     if (selectedReason?.id) {
-      setFieldValue('reason', selectedReason.id); // ✅ passing id string
+      setFieldValue('reason', selectedReason.id, true); // ✅ passing id string
     }
   }, [selectedReason, setFieldValue]);
   return null;
 };
 
+const stockSnapPoints = ['90%'];
 const AdjustStockBottomSheet = React.forwardRef(
   (
     {
@@ -70,7 +76,9 @@ const AdjustStockBottomSheet = React.forwardRef(
       costPrice,
       onStockAdjusted,
       title = 'Adjust Stock',
-      snapPoints = ['70%', '90%'],
+      snapPoints = stockSnapPoints,
+      initialQuantity = '',
+      initialBatchId = '',
       selectedReason,
       onOpenReason,
       initialSnapIndex = -1,
@@ -82,37 +90,50 @@ const AdjustStockBottomSheet = React.forwardRef(
     ref,
   ) => {
     const theme = useTheme();
-    const insets = useSafeAreaInsets();
-    const [isDatePickerVisible, setDatePickerVisible] = useState(false);
-    const [reason, setReason] = useState('');
-    const formikRef = useRef(null);
+    const [dateField, setDateField] = useState(null);
+    const { authState } = useAuth();
+    const isBatchTrackingEnabled = managesBatches(authState?.user?.store?.settings);
+    const [batchResult, setBatchResult] = useState(null);
+    const batches = batchResult?.productId === productId && batchResult?.openSignal === openSignal ? batchResult.rows : null;
+    const selectedId = values => adjustmentBatchId(batches, values.batchId);
+    const [batchError, setBatchError] = useState('');
+    const [batchAttempt, setBatchAttempt] = useState(0);
+    const savingRef = useRef(false);
+    useEffect(() => {
+      if (!isBatchTrackingEnabled || !productId) {
+        setBatchResult(null);
+        setBatchError('');
+        return;
+      }
+      const controller = new AbortController();
+      setBatchError('');
+      setBatchResult(null);
+      api.get(`/batch/product/${productId}`, { params: { all: true }, signal: controller.signal })
+        .then(response => {
+          if (controller.signal.aborted) return;
+          if (!response?.success) throw new Error(response?.message || 'Could not load batches');
+          setBatchResult({productId, openSignal, rows: adjustmentBatches(response.data)});
+        })
+        .catch(error => { if (!controller.signal.aborted) setBatchError(error.message || 'Could not load batches'); });
+      return () => controller.abort();
+    }, [productId, isBatchTrackingEnabled, openSignal, batchAttempt]);
 
     const buildInitialValues = useCallback(
       () => ({
         actionType: initialActionType,
         adjustmentDate: new Date(),
-        quantity: '',
+        mfgDate: undefined,
+        expiryDate: undefined,
+        quantity: initialQuantity,
         rate: costPrice?.toString() || '',
         reason: null,
         remarks: '',
+        batchId: initialBatchId,
       }),
-      [initialActionType, costPrice],
+      [initialActionType, costPrice, initialQuantity, initialBatchId],
     );
 
     const initialValues = buildInitialValues();
-
-    // Re-runs every time openStockSheet() fires, even for the same product —
-    // this is what gives each open a clean form, now that the sheet itself
-    // is never unmounted.
-    useEffect(() => {
-      if (openSignal > 0) {
-        formikRef.current?.resetForm({ values: buildInitialValues() });
-      }
-    }, [openSignal, buildInitialValues]);
-
-    useEffect(() => {
-      setReason(selectedReason?.id || '');
-    }, [selectedReason]);
 
     const handleClose = useCallback(() => {
       if (ref?.current) ref.current.close();
@@ -121,26 +142,36 @@ const AdjustStockBottomSheet = React.forwardRef(
     const formatDate = date =>
       isValid(date) ? format(date, 'dd/MM/yyyy') : '';
 
-    const handleSubmit = async (values, { resetForm, setSubmitting }) => {
+    const stockDate = (values, field) => {
+      if (field === 'adjustmentDate' || values[field] !== undefined) return values[field];
+      const selected = batches?.find(b => b._id === (selectedId(values)));
+      const date = parseISO(String(selected?.[field] || '').slice(0, 10));
+      return isValid(date) ? date : null;
+    };
+
+    const handleSubmit = async (values, { setSubmitting, setFieldError }) => {
+      if (savingRef.current) return;
+      if (!canAdjustBatch(isBatchTrackingEnabled, batches, selectedId(values))) {
+        setFieldError('batchId', 'Select a batch');
+        setSubmitting(false);
+        return;
+      }
+      const batch = isBatchTrackingEnabled && batches.find(row => row._id === selectedId(values));
+      if (batch && values.actionType === 'reduce' && Number(values.quantity) > Number(batch.quantity)) {
+        setFieldError('quantity', 'Only ' + Math.max(0, Number(batch.quantity)) + ' available in this batch.');
+        setSubmitting(false);
+        return;
+      }
+      const mfg = stockDate(values, 'mfgDate');
+      const expiry = stockDate(values, 'expiryDate');
+      if (mfg && expiry && format(expiry, 'yyyy-MM-dd') < format(mfg, 'yyyy-MM-dd')) {
+        setFieldError('expiryDate', 'Expiry cannot be before manufacture');
+        setSubmitting(false);
+        return;
+      }
+      savingRef.current = true;
       try {
-        const formattedDate = format(values.adjustmentDate, 'yyyy-MM-dd');
-
-        console.log('Submitting with values:', values);
-        const finalQuantity =
-          values.actionType === 'reduce'
-            ? -Math.abs(values.quantity)
-            : Math.abs(values.quantity);
-
-        const body = {
-          productId,
-          quantity: finalQuantity,
-          rate: Number(values.rate),
-          remarks: values.remarks || '',
-          transactionType: reason,
-          date: formattedDate,
-        };
-
-        console.log('Submitting stock adjustment with body:', body);
+        const body = stockAdjustmentPayload(productId, { ...values, batchId: selectedId(values) }, isBatchTrackingEnabled && batches.length > 0);
 
         const res = await api.post('/product/adjust-stock', body);
 
@@ -150,21 +181,25 @@ const AdjustStockBottomSheet = React.forwardRef(
             text1: 'Success',
             text2: res.message || 'Stock adjusted successfully!',
           });
-          await onStockAdjusted?.(res, body);
-          resetForm();
           handleClose();
+          try {
+            await onStockAdjusted?.(res, body);
+          } catch {
+            Toast.show({type: 'error', text1: 'Stock saved. Refresh to see the updated quantity.'});
+          }
         } else {
           throw new Error(res.message || 'Failed to adjust stock');
         }
       } catch (error) {
-        Alert.alert('Error', error.message || 'Something went wrong');
+          Alert.alert('Error', error.response?.data?.message || error.message || 'Something went wrong');
       } finally {
+        savingRef.current = false;
         setSubmitting(false);
       }
     };
 
     const renderHeader = (
-      <View style={styles.customHeader}>
+      <TouchableOpacity accessible={false} activeOpacity={1} onPress={Keyboard.dismiss} style={styles.customHeader}>
         <View style={styles.titleHeader}>
           <Text style={[styles.title, { color: theme.colors.onSurface }]}>
             {title}
@@ -177,7 +212,7 @@ const AdjustStockBottomSheet = React.forwardRef(
           />
         </View>
         <Divider bold />
-      </View>
+      </TouchableOpacity>
     );
 
     return (
@@ -185,21 +220,23 @@ const AdjustStockBottomSheet = React.forwardRef(
         ref={ref}
         title={title}
         contentType="scroll"
+        keepKeyboardOnScroll
+        enableContentPanningGesture={false}
         headerComponent={renderHeader}
         initialSnapIndex={initialSnapIndex}
         snapPoints={snapPoints}
-        keyboardBehavior="interactive"
+        keyboardBehavior={Platform.OS === 'android' ? 'extend' : 'interactive'}
+        keyboardBlurBehavior={Platform.OS === 'android' ? 'none' : 'restore'}
+        android_keyboardInputMode="adjustResize"
         enablePanDownToClose={true}
         enableDismissOnClose={true}
         {...props}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={{ flex: 1 }}
-        >
+        <View>
           <Formik
-            innerRef={formikRef}
+            key={String(productId) + '-' + openSignal}
             initialValues={initialValues}
+            validateOnChange={false}
             validationSchema={validationSchema}
             onSubmit={handleSubmit}
           >
@@ -208,7 +245,7 @@ const AdjustStockBottomSheet = React.forwardRef(
               errors,
               touched,
               setFieldValue,
-              setFieldTouched,
+              setValues,
               handleChange,
               handleBlur,
               handleSubmit: formikSubmit,
@@ -218,22 +255,15 @@ const AdjustStockBottomSheet = React.forwardRef(
                 <SyncReasonWithFormik
                   selectedReason={selectedReason}
                   setFieldValue={setFieldValue}
-                  setFieldTouched={setFieldTouched}
                 />
-                <ScrollView
-                  style={styles.container}
-                  contentContainerStyle={{
-                    paddingBottom: insets.bottom,
-                  }}
-                  showsVerticalScrollIndicator={false}
-                  keyboardShouldPersistTaps="handled"
-                >
+                <View style={styles.container}>
                   {/* Action Type */}
                   <Text style={styles.label}>Select Action</Text>
                   <SegmentedButtons
                     value={values.actionType}
                     onValueChange={val => {
-                      setFieldValue('actionType', val);
+                      if (val === values.actionType) return;
+                      setValues({...values, actionType: val, reason: null}, false);
                       onActionTypeChange?.(val);
                     }}
                     buttons={[
@@ -256,6 +286,20 @@ const AdjustStockBottomSheet = React.forwardRef(
                     {errors.actionType}
                   </HelperText>
 
+                  {isBatchTrackingEnabled && batches?.length !== 0 && (
+                    <View style={{ marginBottom: 12, gap: 6 }}>
+                      <Text style={styles.label}>Batch *</Text>
+                      {batchError ? <><Text style={{ color: theme.colors.error }}>{batchError}</Text><Button onPress={() => setBatchAttempt(attempt => attempt + 1)}>Retry batches</Button></> : !batches ? <Text>Loading batches…</Text> : batches.map(batch => (
+                        <Button key={batch._id} mode={(selectedId(values)) === batch._id ? 'contained-tonal' : 'outlined'} onPress={() => {
+                          if (batch._id === (selectedId(values))) return;
+                          setValues({...values, batchId: batch._id, mfgDate: undefined, expiryDate: undefined}, false);
+                        }}>
+                          {batch.batchNo} · Stock: {batch.quantity}
+                        </Button>
+                      ))}
+                      {!!errors.batchId && <HelperText type="error">{errors.batchId}</HelperText>}
+                    </View>
+                  )}
                   {/* Date Picker */}
                   <TextInput
                     label="Adjustment Date"
@@ -266,7 +310,7 @@ const AdjustStockBottomSheet = React.forwardRef(
                     right={
                       <TextInput.Icon
                         icon="calendar"
-                        onPress={() => setDatePickerVisible(true)}
+                        onPress={() => setDateField('adjustmentDate')}
                       />
                     }
                     theme={{ roundness: 12 }}
@@ -277,15 +321,37 @@ const AdjustStockBottomSheet = React.forwardRef(
                     </HelperText>
                   )}
 
+                  <View style={{flexDirection: 'row', gap: 8}}>
+                    {['mfgDate', 'expiryDate'].map(field => {
+                      const label = field === 'mfgDate' ? 'Manufacturing date' : 'Expiry date';
+                      const date = stockDate(values, field);
+                      return (
+                        <View key={field} style={{flex: 1}}>
+                          <Text variant="labelMedium">{label}</Text>
+                          <View style={{flexDirection: 'row', alignItems: 'center'}}>
+                            <Button mode="outlined" compact style={{flex: 1}}
+                              accessibilityLabel={label + ', ' + (formatDate(date) || 'Set date')}
+                              onPress={() => { Keyboard.dismiss(); setDateField(field); }}>
+                              {formatDate(date) || 'Set date'}
+                            </Button>
+                            {!!date && <IconButton icon="close" size={16} style={{margin: 0}}
+                              accessibilityLabel={'Clear ' + label}
+                              onPress={() => setFieldValue(field, null, true)} />}
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                  {!!errors.expiryDate && <HelperText type="error">{errors.expiryDate}</HelperText>}
                   <DateTimePickerModal
-                    isVisible={isDatePickerVisible}
+                    isVisible={!!dateField}
                     mode="date"
-                    date={values.adjustmentDate || new Date()}
+                    date={stockDate(values, dateField || 'adjustmentDate') || new Date()}
                     onConfirm={date => {
-                      setDatePickerVisible(false);
-                      setFieldValue('adjustmentDate', date);
+                      setDateField(null);
+                      if (dateField) setFieldValue(dateField, date, true);
                     }}
-                    onCancel={() => setDatePickerVisible(false)}
+                    onCancel={() => setDateField(null)}
                   />
 
                   {/* Quantity */}
@@ -309,7 +375,7 @@ const AdjustStockBottomSheet = React.forwardRef(
 
                   {/* Rate */}
                   <TextInput
-                    label="Cost Price"
+                    label="Cost Price (optional)"
                     mode="outlined"
                     value={values.rate}
                     onChangeText={handleChange('rate')}
@@ -327,7 +393,8 @@ const AdjustStockBottomSheet = React.forwardRef(
                   )}
 
                   {/* Reason */}
-                  <TouchableOpacity activeOpacity={0.7} onPress={onOpenReason}>
+                  <TouchableOpacity activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Select Reason" onPress={() => { Keyboard.dismiss(); onOpenReason?.(); }}>
+                    <View pointerEvents="none">
                     <TextInput
                       label="Select Reason *"
                       mode="outlined"
@@ -335,15 +402,12 @@ const AdjustStockBottomSheet = React.forwardRef(
                       editable={false}
                       left={<TextInput.Icon icon="file-document-outline" />}
                       right={<TextInput.Icon icon="chevron-down" />}
-                      pointerEvents="none"
                       style={styles.input}
-                      error={touched.reason && !reason}
+                      error={touched.reason && !!errors.reason}
                       theme={{ roundness: 12 }}
                     />
+                    </View>
                   </TouchableOpacity>
-                  {touched.reason && !reason && (
-                    <HelperText type="error">Reason is required</HelperText>
-                  )}
                   {errors.reason && touched.reason && (
                     <HelperText type="error">{errors.reason}</HelperText>
                   )}
@@ -358,6 +422,7 @@ const AdjustStockBottomSheet = React.forwardRef(
                     style={styles.input}
                     placeholder="Enter remarks"
                     multiline
+                    scrollEnabled={false}
                     numberOfLines={3}
                     textAlignVertical="top"
                     left={<TextInput.Icon icon="note-text-outline" />}
@@ -370,17 +435,12 @@ const AdjustStockBottomSheet = React.forwardRef(
                   )}
 
                   {/* Submit */}
-                  <View
-                    style={[
-                      styles.actions,
-                      { paddingBottom: insets.bottom + 16 },
-                    ]}
-                  >
+                  <View style={styles.actions}>
                     <Button
                       mode="contained"
                       onPress={formikSubmit}
                       loading={isSubmitting}
-                      disabled={isSubmitting}
+                      disabled={isSubmitting || !canAdjustBatch(isBatchTrackingEnabled, batches, selectedId(values))}
                       style={styles.submitButton}
                       labelStyle={styles.buttonLabel}
                     >
@@ -389,11 +449,11 @@ const AdjustStockBottomSheet = React.forwardRef(
                         : 'Reduce Stock'}
                     </Button>
                   </View>
-                </ScrollView>
+                </View>
               </>
             )}
           </Formik>
-        </KeyboardAvoidingView>
+        </View>
       </BaseBottomSheet>
     );
   },
@@ -417,7 +477,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   container: {
-    flex: 1,
+    // Let the form report its full height to the sheet's scroll view.
     paddingHorizontal: 20,
     paddingTop: 10,
   },

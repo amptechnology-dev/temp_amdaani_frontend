@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, { useRef, useState, useCallback, useEffect } from 'react';
 import {
   View,
@@ -438,7 +439,7 @@ const RegisterScreen = () => {
         }
       }
     } catch (error) {
-      console.error('Validation error:', error);
+      if (__DEV__) console.error('Validation error');
     }
   };
 
@@ -678,7 +679,7 @@ const RegisterScreen = () => {
         Let's start with your basic details
       </Text>
 
-      <TextInput
+      <TourTarget hint="Enter the full name of the account owner."><TextInput
         ref={ref => (fieldRefs.current.fullName = ref)}
         label={<FormLabel required>Full Name</FormLabel>}
         value={values.fullName}
@@ -690,12 +691,12 @@ const RegisterScreen = () => {
         // placeholder="e.g. John Doe"
         error={touched.fullName && errors.fullName}
         left={<TextInput.Icon icon="account" />}
-      />
+      /></TourTarget>
       {touched.fullName && errors.fullName && (
         <Text style={styles.errorText}>{errors.fullName}</Text>
       )}
 
-      <TextInput
+      <TourTarget hint="Use an email you can access."><TextInput
         label="Email Address"
         value={values.email}
         onChangeText={handleChange('email')}
@@ -708,12 +709,12 @@ const RegisterScreen = () => {
         placeholder="e.g. johndoe@example.com"
         error={touched.email && errors.email}
         left={<TextInput.Icon icon="email" />}
-      />
+      /></TourTarget>
       {touched.email && errors.email && (
         <Text style={styles.errorText}>{errors.email}</Text>
       )}
 
-      <TextInput
+      <TourTarget hint="Enter the contact number for this account."><TextInput
         ref={ref => (fieldRefs.current.phoneNumber = ref)}
         label={<FormLabel required>Phone Number</FormLabel>}
         value={values.phoneNumber}
@@ -727,7 +728,7 @@ const RegisterScreen = () => {
         // placeholder="9876543210"
         error={touched.phoneNumber && errors.phoneNumber}
         left={<TextInput.Icon icon="phone" />}
-      />
+      /></TourTarget>
       {touched.phoneNumber && errors.phoneNumber && (
         <Text style={styles.errorText}>{errors.phoneNumber}</Text>
       )}
@@ -746,7 +747,7 @@ const RegisterScreen = () => {
       <Text style={styles.stepTitle}>Business Information</Text>
       <Text style={styles.stepDescription}>Tell us about your business</Text>
 
-      <TextInput
+      <TourTarget hint="Enter the business name for your store."><TextInput
         ref={ref => (fieldRefs.current.businessName = ref)}
         label={<FormLabel required>Business Name</FormLabel>}
         value={values.businessName}
@@ -758,12 +759,12 @@ const RegisterScreen = () => {
         // placeholder="e.g. FreshMart Pvt Ltd"
         error={touched.businessName && errors.businessName}
         left={<TextInput.Icon icon="office-building" />}
-      />
+      /></TourTarget>
       {touched.businessName && errors.businessName && (
         <Text style={styles.errorText}>{errors.businessName}</Text>
       )}
 
-      <TouchableOpacity activeOpacity={1} onPress={openBusinessTypeSelector}>
+      <TourTarget as={TouchableOpacity} hint="Select the business type." activeOpacity={1} onPress={openBusinessTypeSelector}>
         <TextInput
           label={<FormLabel required>Business Type</FormLabel>}
           value={values.businessType}
@@ -777,7 +778,7 @@ const RegisterScreen = () => {
             roundness: 12,
           }}
         />
-      </TouchableOpacity>
+      </TourTarget>
       {touched.businessType && errors.businessType && (
         <Text style={styles.errorText}>{errors.businessType}</Text>
       )}
@@ -1165,7 +1166,7 @@ const RegisterScreen = () => {
           Upload your business logo for invoices
         </Text>
 
-        <TouchableOpacity
+        <TourTarget as={TouchableOpacity} hint="Upload the requested business image."
           style={styles.uploadButton}
           onPress={() => openImagePickerFor('logo')}
         >
@@ -1190,7 +1191,7 @@ const RegisterScreen = () => {
               <Text style={styles.uploadText}>Tap to upload logo</Text>
             </View>
           )}
-        </TouchableOpacity>
+        </TourTarget>
       </View>
 
       {/* Digital Signature Upload */}
@@ -1200,7 +1201,7 @@ const RegisterScreen = () => {
           Upload your signature for invoices
         </Text>
 
-        <TouchableOpacity
+        <TourTarget as={TouchableOpacity} hint="Choose the image for this document field."
           style={styles.uploadButton}
           onPress={() => openImagePickerFor('signature')}
         >
@@ -1226,7 +1227,7 @@ const RegisterScreen = () => {
               <Text style={styles.uploadText}>Tap to upload signature</Text>
             </View>
           )}
-        </TouchableOpacity>
+        </TourTarget>
       </View>
     </View>
   );
@@ -1258,7 +1259,7 @@ const RegisterScreen = () => {
             <>
               <KeyboardAvoidingView
                 style={{ flex: 1 }}
-                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
               >
                 <View
                   style={[
@@ -1278,7 +1279,7 @@ const RegisterScreen = () => {
                     />
                   </View>
 
-                  <View style={styles.stepIndicators}>
+                  <TourTarget hint="Track your progress through registration." style={styles.stepIndicators}>
                     {steps.map((step, index) => (
                       <View key={index} style={styles.stepIndicator}>
                         <View
@@ -1319,7 +1320,7 @@ const RegisterScreen = () => {
                         </Text>
                       </View>
                     ))}
-                  </View>
+                  </TourTarget>
 
                   {/* Form Content */}
                   <ScrollView
@@ -1343,7 +1344,7 @@ const RegisterScreen = () => {
                   </ScrollView>
 
                   <View style={styles.buttonContainer}>
-                    <View style={styles.buttonRow}>
+                    <TourTarget hint="Move between steps after checking your entries." style={styles.buttonRow}>
                       {currentStep > 0 && (
                         <Button
                           mode="outlined"
@@ -1373,7 +1374,7 @@ const RegisterScreen = () => {
                             : 'Next'}
                         </Button>
                       </View>
-                    </View>
+                    </TourTarget>
                   </View>
                 </View>
               </KeyboardAvoidingView>
@@ -1438,10 +1439,7 @@ const RegisterScreen = () => {
                     setFieldValueRef.current?.('signature', fileObj);
                     // console.log('✅ Signature set in Formik:', fileObj);
                   } else {
-                    console.warn(
-                      '⚠️ Signature data missing uri:',
-                      signatureData,
-                    );
+                    if (__DEV__) console.warn('Signature data missing uri');
                   }
                   setShowSignaturePad(false);
                   imagePickerRef.close();

@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -21,11 +22,7 @@ import Toast from 'react-native-toast-message';
 import LottieView from 'lottie-react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import TermsBottomSheet from '../../components/BottomSheet/TermsBottomSheet';
-import {
-  startOtpListener,
-  removeListener,
-  getHash,
-} from 'react-native-otp-verify';
+import { usePhoneOtp } from './usePhoneOtp';
 
 const { width, height } = Dimensions.get('window');
 
@@ -94,56 +91,14 @@ const LoginScreen = ({ navigation }) => {
         useNativeDriver: true,
       }),
     ]).start();
-  }, []);
+  }, [fadeAnim, scaleAnim, slideAnim]);
 
+  const { requestCode, cancelCode } = usePhoneOtp(sendOtp, setOtp);
+
+  // An SMS may arrive before the send request finishes and the input mounts.
   useEffect(() => {
-    if (Platform.OS !== 'android') return;
-    if (step !== STEP_OTP && step !== STEP_EMAIL_OTP) return;
-
-    let isMounted = true;
-
-    getHash()
-      .then(hashes => console.log('[OTP] App hash(es):', hashes))
-      .catch(err => console.log('[OTP] getHash error:', err));
-
-    startOtpListener(message => {
-      console.log('[OTP] SMS received by listener:', message);
-      const match = /(\d{6})/.exec(message);
-      if (!match) {
-        console.log('[OTP] No 6-digit code found in message');
-        return;
-      }
-      const code = match[1];
-      if (!isMounted) return;
-
-      if (step === STEP_OTP) {
-        setOtp(code);
-        otpRef.current?.setValue(code);
-      } else if (step === STEP_EMAIL_OTP) {
-        setEmailOtp(code);
-        emailOtpRef.current?.setValue(code);
-      }
-    }).catch(err => console.log('[OTP] startOtpListener error:', err));
-
-    return () => {
-      isMounted = false;
-      removeListener();
-    };
-  }, [step]);
-
-  useEffect(() => {
-    if (Platform.OS === 'android' && step === STEP_EMAIL_OTP) {
-      startOtpListener(message => {
-        const match = /(\d{6})/.exec(message);
-        if (match) {
-          const code = match[1];
-          setEmailOtp(code);
-          emailOtpRef.current?.setValue(code);
-        }
-      });
-      return () => removeListener();
-    }
-  }, [step]);
+    if (step === STEP_OTP && otp.length === 6) otpRef.current?.setValue(otp);
+  }, [step, otp]);
 
   useEffect(() => {
     const showSub = Keyboard.addListener(
@@ -172,7 +127,7 @@ const LoginScreen = ({ navigation }) => {
       showSub.remove();
       hideSub.remove();
     };
-  }, []);
+  }, [lottieHeight]);
 
   useEffect(() => {
     let interval;
@@ -223,9 +178,9 @@ const LoginScreen = ({ navigation }) => {
       const error = validatePhone(phone);
       if (error) return setPhoneError(error);
       setLoading(true);
-      const res = await sendOtp(phone);
+      const res = await requestCode(phone);
       setLoading(false);
-      if (res.success) {
+      if (res?.success) {
         setStep(STEP_OTP);
         setTimerActive(true);
         setTimer(60);
@@ -355,8 +310,7 @@ const LoginScreen = ({ navigation }) => {
 
 
 
-  } catch (error) {
-    console.log('[LOGIN] OTP verification error:', error);
+  } catch {
 
     Toast.show({
       type: 'error',
@@ -377,6 +331,7 @@ const LoginScreen = ({ navigation }) => {
   };
 
   const handleBackToPhone = () => {
+    cancelCode();
     setStep(STEP_PHONE);
     setOtp('');
     setTimerActive(false);
@@ -413,11 +368,19 @@ const LoginScreen = ({ navigation }) => {
   };
 
   const handleResendOTP = async () => {
-    const res = await sendOtp(phone);
-    setTimer(60);
-    setTimerActive(true);
+    if (loading) return;
+    setLoading(true);
     setOtp('');
-    if (otpRef.current) otpRef.current.setValue('');
+    otpRef.current?.clear();
+    try {
+      const res = await requestCode(phone);
+      if (res?.success) {
+        setTimer(60);
+        setTimerActive(true);
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleResendEmailOTP = async () => {
@@ -509,7 +472,7 @@ const LoginScreen = ({ navigation }) => {
     if (step === STEP_PHONE)
       return (
         <>
-          <View style={styles.inputWrapper}>
+          <TourTarget hint="Enter your mobile number to receive a verification code." style={styles.inputWrapper}>
             <Text variant="labelLarge" style={styles.label}>
               Phone Number
             </Text>
@@ -547,7 +510,7 @@ const LoginScreen = ({ navigation }) => {
                 {phoneError}
               </Text>
             ) : null}
-          </View>
+          </TourTarget>
 
           <TouchableOpacity
             style={{
@@ -574,8 +537,17 @@ const LoginScreen = ({ navigation }) => {
           </Text>
           <OtpInput
             ref={otpRef}
+            textInputProps={{
+              autoComplete: Platform.OS === 'android' ? 'sms-otp' : 'one-time-code',
+              importantForAutofill: 'yes',
+              textContentType: 'oneTimeCode',
+            }}
             numberOfDigits={6}
-            onTextChange={text => setOtp(text.replace(/[^0-9]/g, ''))}
+            onTextChange={text => {
+              const digits = text.replace(/[^0-9]/g, '');
+              if (digits.length === 6) cancelCode();
+              setOtp(digits);
+            }}
             theme={{
               containerStyle: styles.otpContainer,
               pinCodeContainerStyle: [
@@ -596,7 +568,7 @@ const LoginScreen = ({ navigation }) => {
               },
             }}
           />
-          <View style={styles.otpActions}>
+          <TourTarget hint="Check the number or request a new code after the timer ends." style={styles.otpActions}>
             <TouchableOpacity
               style={{ flexDirection: 'row', alignItems: 'center' }}
               activeOpacity={0.8}
@@ -619,7 +591,7 @@ const LoginScreen = ({ navigation }) => {
                 <Text style={styles.linkText}>Resend OTP</Text>
               </TouchableOpacity>
             )}
-          </View>
+          </TourTarget>
         </>
       );
 
@@ -627,7 +599,7 @@ const LoginScreen = ({ navigation }) => {
     if (step === STEP_EMAIL)
       return (
         <>
-          <View style={styles.inputWrapper}>
+          <TourTarget hint="Use your registered email for account recovery." style={styles.inputWrapper}>
             <Text variant="labelLarge" style={styles.label}>
               Email Address
             </Text>
@@ -665,7 +637,7 @@ const LoginScreen = ({ navigation }) => {
                 {emailError}
               </Text>
             ) : null}
-          </View>
+          </TourTarget>
 
           <TouchableOpacity
             style={{
@@ -692,6 +664,7 @@ const LoginScreen = ({ navigation }) => {
           </Text>
           <OtpInput
             ref={emailOtpRef}
+            textInputProps={{ autoComplete: 'one-time-code' }}
             numberOfDigits={6}
             onTextChange={text => setEmailOtp(text.replace(/[^0-9]/g, ''))}
             theme={{
@@ -714,7 +687,7 @@ const LoginScreen = ({ navigation }) => {
               },
             }}
           />
-          <View style={styles.otpActions}>
+          <TourTarget hint="Check the email address or request another code." style={styles.otpActions}>
             <TouchableOpacity
               style={{ flexDirection: 'row', alignItems: 'center' }}
               activeOpacity={0.8}
@@ -737,7 +710,7 @@ const LoginScreen = ({ navigation }) => {
                 <Text style={styles.linkText}>Resend OTP</Text>
               </TouchableOpacity>
             )}
-          </View>
+          </TourTarget>
         </>
       );
 
@@ -745,7 +718,7 @@ const LoginScreen = ({ navigation }) => {
     if (step === STEP_NEW_PHONE)
       return (
         <>
-          <View style={styles.inputWrapper}>
+          <TourTarget hint="Enter your new mobile number." style={styles.inputWrapper}>
             <Text variant="labelLarge" style={styles.label}>
               New Phone Number
             </Text>
@@ -783,7 +756,7 @@ const LoginScreen = ({ navigation }) => {
                 {newPhoneError}
               </Text>
             ) : null}
-          </View>
+          </TourTarget>
 
           <TouchableOpacity
             style={{
@@ -824,7 +797,7 @@ const LoginScreen = ({ navigation }) => {
           <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
             <KeyboardAvoidingView
               style={styles.container}
-              behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
               keyboardVerticalOffset={Platform.OS === 'ios' ? 60 : 0}
             >
               <ScrollView
@@ -899,7 +872,7 @@ const LoginScreen = ({ navigation }) => {
                     {renderForm()}
 
                     {/* Continue Button */}
-                    <TouchableOpacity
+                    <TourTarget as={TouchableOpacity} hint="Continue once you have filled in the requested details."
                       onPress={handleContinue}
                       disabled={isContinueDisabled()}
                       activeOpacity={0.8}
@@ -922,7 +895,7 @@ const LoginScreen = ({ navigation }) => {
                           {getButtonLabel()}
                         </Text>
                       </LinearGradient>
-                    </TouchableOpacity>
+                    </TourTarget>
                   </View>
 
                   {/* Footer */}
@@ -930,7 +903,7 @@ const LoginScreen = ({ navigation }) => {
                     <Text variant="bodySmall" style={styles.footerText}>
                       By continuing, you agree to our
                     </Text>
-                    <View style={styles.footerLinks}>
+                    <TourTarget hint="Use these account links if you need another way to sign in." style={styles.footerLinks}>
                       <TouchableOpacity
                         onPress={() => {
                           setShowAcceptButton(false);
@@ -962,7 +935,7 @@ const LoginScreen = ({ navigation }) => {
                           Privacy Policy
                         </Text>
                       </TouchableOpacity>
-                    </View>
+                    </TourTarget>
                   </View>
                 </Animated.View>
               </ScrollView>

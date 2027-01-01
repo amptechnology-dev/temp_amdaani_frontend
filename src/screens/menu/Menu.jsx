@@ -1,8 +1,9 @@
+import { TourTarget } from '../../components/TourTarget';
 import { View, FlatList, StyleSheet, TouchableOpacity } from 'react-native';
 import React, { useMemo, useRef, useState } from 'react';
 import { Text, useTheme } from 'react-native-paper';
 import { useAuth, permissions } from '../../context/AuthContext';
-import { useNavigation } from '@react-navigation/native';
+import { StackActions, useNavigation } from '@react-navigation/native';
 import DeviceInfo from 'react-native-device-info';
 import CustomAlert from '../../components/CustomAlert';
 import TermsBottomSheet from '../../components/BottomSheet/TermsBottomSheet';
@@ -41,6 +42,8 @@ const ICON_COLORS = {
   'help-circle': '#0984E3',
   'shield-account': '#6C5CE7',
   logout: '#D63031',
+  'clipboard-list-outline': '#6C5CE7',
+  'plus-circle-outline': '#00B894',
 };
 
 const Menu = () => {
@@ -177,11 +180,7 @@ const Menu = () => {
           icon: 'truck',
           onPress: () => navigation.navigate('VendorList'),
         },
-        {
-          title: 'Stock Management',
-          icon: 'package-variant-closed',
-          onPress: () => navigation.navigate('StockReport'),
-        },
+
         {
           title: 'Customer',
           icon: 'account-group',
@@ -192,11 +191,6 @@ const Menu = () => {
             icon: 'account-multiple',
             onPress: () => navigation.navigate('UserList'),
           },
-        hasPermission(permissions.CAN_MANAGE_USERS) && {
-          title: 'User Activity',
-          icon: 'history',
-          onPress: () => navigation.navigate('UserActivity'),
-        },
       ],
       promo: {
         text: 'Manage products and inventory',
@@ -206,18 +200,64 @@ const Menu = () => {
       },
     },
     {
+      title: 'Orders',
+      data: [
+        {
+          title: 'Orders',
+          icon: 'clipboard-list-outline',
+          onPress: () => navigation.dispatch(StackActions.push('Orders')),
+        },
+        {
+          title: 'New\nOrder',
+          icon: 'plus-circle-outline',
+          onPress: () => navigation.navigate('NewOrder'),
+        },
+        {
+          title: 'Approved\nOrders',
+          icon: 'clipboard-check-outline',
+          onPress: () => navigation.navigate('PendingOrders'),
+        },
+      ],
+      promo: {
+        text: 'Take, track and invoice orders',
+        icon: 'clipboard-list-outline',
+        color: '#6C5CE7',
+        onPress: () => navigation.dispatch(StackActions.push('Orders')),
+      },
+    },
+    {
       title: 'Billing & Other Expenses',
       data: [
+        {
+          title: 'Quotations',
+          icon: 'file-document-edit-outline',
+          onPress: () => navigation.navigate('Quotations'),
+        },
+        {
+          title: 'Proforma Invoice',
+          icon: 'file-document-outline',
+          onPress: () => navigation.navigate('Proformas'),
+        },
         isPurchaseOrderEnabled && {
           title: 'Purchase Management',
           icon: 'credit-card-multiple',
           onPress: () =>
             navigation.navigate('Transactions', { purchase: true }),
         },
+        isPurchaseOrderEnabled && hasPermission(permissions.CAN_VIEW_PURCHASES) && {
+          title: 'Purchase Return',
+          icon: 'file-undo-outline',
+          onPress: () => navigation.navigate('PurchaseReturn'),
+        },
         {
           title: 'Sales\nInvoices',
           icon: 'swap-horizontal',
           onPress: () => navigation.navigate('Transactions'),
+        },
+        hasPermission(permissions.CAN_VIEW_INVOICES) && {
+          title: 'Sales Return',
+          icon: 'file-undo-outline',
+          onPress: () => navigation.navigate('SalesReturn'),
         },
         {
           title: 'Other\nExpenses',
@@ -303,6 +343,11 @@ const Menu = () => {
     {
       title: 'App',
       data: [
+        hasPermission(permissions.CAN_MANAGE_USERS) && {
+          title: 'User Activity',
+          icon: 'history',
+          onPress: () => navigation.navigate('UserActivity'),
+        },
         {
           title: 'Settings',
           icon: 'cog',
@@ -359,8 +404,8 @@ const Menu = () => {
     return rows;
   };
 
-  const protectedFeatures = ['Vendors', 'Purchase Management', 'Manage Staff', 'Stock Management', 'Reports'];
-  const featureFor = item => protectedFeatures.includes(item.title) ? item.title : null;
+  const protectedFeatures = ['Vendors', 'Purchase Management', 'Manage Staff', 'Reports'];
+  const featureFor = item => item.title === 'Purchase Return' ? 'Purchase Management' : protectedFeatures.includes(item.title) ? item.title : null;
   // Crown + lock only when the store has no plan
   const showCrown = item => locked && !!featureFor(item);
   const pressItem = item => {
@@ -392,7 +437,7 @@ const Menu = () => {
             styles.mnTile,
             theme.dark && styles.mnTileDark,
             {
-              backgroundColor: theme.dark ? `${accent}1A` : theme.colors.elevation.level2,
+              backgroundColor: '#FFFFFF',
               borderColor: theme.dark ? `${accent}35` : theme.colors.outlineVariant,
             },
           ]}
@@ -431,7 +476,7 @@ const Menu = () => {
         ]}
       >
         {showCrown(item) ? <PremiumBadge /> : null}
-        <View style={[styles.mnBannerIcon, theme.dark && styles.mnBannerIconDark, compact && styles.mnBannerCompactIcon, { backgroundColor: `${accent}26` }]}>
+        <View style={[styles.mnBannerIcon, theme.dark && styles.mnBannerIconDark, compact && styles.mnBannerCompactIcon, { backgroundColor: '#FFFFFF' }]}>
           <MCIcon name={item.icon} size={theme.dark ? 22 : compact ? 22 : 28} color={accent} />
         </View>
         <Text
@@ -453,7 +498,7 @@ const Menu = () => {
   const renderPromo = promo => {
     if (!promo) return null;
     return (
-      <View style={styles.mnPromoRow}>
+      <TourTarget hint="Explore more services from this row." style={styles.mnPromoRow}>
         <TouchableOpacity
           activeOpacity={0.8}
           onPress={promo.onPress}
@@ -491,7 +536,7 @@ const Menu = () => {
           </Text>
           <MCIcon name="arrow-right" size={18} color={theme.colors.primary} />
         </TouchableOpacity>
-      </View>
+      </TourTarget>
     );
   };
 
@@ -510,13 +555,13 @@ const Menu = () => {
     // Three or more actions share the same compact four-column icon layout.
     const rows = chunk(items, COLUMNS);
     return rows.map((row, rIdx) => (
-      <View key={`row-${rIdx}`} style={styles.mnTileRow}>
+      <TourTarget hint="Tap a shortcut to open that feature. Scroll down for more tools." key={`row-${rIdx}`} style={styles.mnTileRow}>
         {row.map(renderTile)}
         {/* empty spacers keep the last row aligned to 4 columns */}
         {Array.from({ length: COLUMNS - row.length }).map((_, i) => (
           <View key={`sp-${i}`} style={styles.mnTileCol} />
         ))}
-      </View>
+      </TourTarget>
     ));
   };
 
@@ -562,7 +607,7 @@ const Menu = () => {
         end={{ x: 1, y: 1 }}
         style={styles.mnHero}
       >
-        <View style={styles.mnRingWrap}>
+        <TourTarget hint="Tap your profile to review missing business details." style={styles.mnRingWrap}>
           <View accessibilityLabel={`Profile completion: ${profileProgress}%`} style={styles.profileRing}>
             <Svg width={68} height={68} viewBox="0 0 68 68">
               <Circle cx={34} cy={34} r={30} fill="#fff" stroke="#E0E0E0" strokeWidth={7} />
@@ -575,7 +620,7 @@ const Menu = () => {
               <Text style={[styles.profilePercent, { color: theme.colors.primary }]}>{profileProgress}%</Text>
             </View>
           </View>
-        </View>
+        </TourTarget>
 
         <View style={{ flex: 1, marginLeft: 16 }}>
           <Text numberOfLines={1} style={styles.mnHeroName}>
@@ -595,14 +640,14 @@ const Menu = () => {
               {user?.phone || '9876543210'}
             </Text>
           </View>
-          <TouchableOpacity
+          <TourTarget as={TouchableOpacity} hint="Open your plan to check limits and validity."
             activeOpacity={0.8}
             onPress={() => navigation.navigate('Pricings')}
             style={styles.mnPlanPill}
           >
             <MCIcon name={planInfo.icon} size={14} color="#fff" />
             <Text style={styles.mnPlanText}>{planInfo.planName}</Text>
-          </TouchableOpacity>
+          </TourTarget>
         </View>
         <MCIcon name="chevron-right" size={26} color="#fff" />
       </LinearGradient>
@@ -628,6 +673,8 @@ const Menu = () => {
         data={menuSections}
         renderItem={renderSection}
         keyExtractor={item => item.title}
+        initialNumToRender={3}
+        maxToRenderPerBatch={2}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
         onScroll={handleTabBarScroll}
@@ -637,7 +684,7 @@ const Menu = () => {
       />
 
       {/* Existing alert (keep if needed for other purposes) */}
-      <CustomAlert
+      {alertVisible && <CustomAlert
         visible={alertVisible}
         onDismiss={() => setAlertVisible(false)}
         title="Discard changes?"
@@ -647,9 +694,9 @@ const Menu = () => {
           { label: 'No', mode: 'outlined', color: theme.colors.primary, onPress: () => setAlertVisible(false) },
           { label: 'Yes', mode: 'contained', color: theme.colors.error, onPress: () => { setAlertVisible(false); navigation.goBack(); } },
         ]}
-      />
+      />}
       {/* Plan required alert */}
-      <CustomAlert
+      {planAlertVisible && <CustomAlert
         visible={planAlertVisible}
         onDismiss={() => setPlanAlertVisible(false)}
         title="Plan required"
@@ -672,9 +719,9 @@ const Menu = () => {
             },
           },
         ]}
-      />
+      />}
       {/* Logout Confirmation Alert */}
-      <CustomAlert
+      {logoutAlertVisible && <CustomAlert
         visible={logoutAlertVisible}
         onDismiss={() => setLogoutAlertVisible(false)}
         title="Confirm Logout"
@@ -694,8 +741,8 @@ const Menu = () => {
             onPress: confirmLogout,
           },
         ]}
-      />
-      <TermsBottomSheet ref={termsSheetRef} />
+      />}
+      <TermsBottomSheet ref={termsSheetRef} lazyMount />
     </View>
   );
 };

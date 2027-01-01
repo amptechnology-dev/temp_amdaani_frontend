@@ -1,7 +1,7 @@
+import { VoiceSearchbar } from '../VoiceSearch';
 import React, { useMemo, useState, useCallback, forwardRef } from 'react';
 import { View, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
 import {
-  Searchbar,
   List,
   Divider,
   Icon,
@@ -90,7 +90,7 @@ const BusinessTypeSelectorBottomSheet = forwardRef(
           </View>
           <Divider bold />
           {showSearch && (
-            <Searchbar
+            <VoiceSearchbar
               placeholder={placeholder}
               onChangeText={setSearchQuery}
               value={searchQuery}

@@ -26,6 +26,7 @@ const AddExpenseHeadBottomSheet = forwardRef(
       onCreateExpenseHead,
       onUpdateExpenseHead,
       onOpenAddExpense,
+      lazyMount = false,
     },
     ref,
   ) => {
@@ -157,6 +158,7 @@ const AddExpenseHeadBottomSheet = forwardRef(
     return (
       <>
         <BaseBottomSheet
+        lazyMount={lazyMount}
           ref={ref}
           initialSnapIndex={-1}
           title={editData ? 'Edit Expense Head' : 'Add Expense Head'}

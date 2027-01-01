@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 // ENHANCED PROFESSIONAL SIMPLE REGISTER SCREEN
 // --------------------------------------------
 
@@ -163,7 +164,7 @@ const RegisterSimpleScreen = () => {
         });
       }
     } catch (e) {
-      console.error('Registration error:', e);
+      if (__DEV__) console.error('Registration error');
       Toast.show({
         type: 'error',
         text1: 'Error',
@@ -188,7 +189,7 @@ const RegisterSimpleScreen = () => {
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <Formik
           initialValues={initialValues}
@@ -234,7 +235,7 @@ const RegisterSimpleScreen = () => {
                 >
                   <Card.Content>
                     {/* Owner Name */}
-                    <TextInput
+                    <TourTarget hint="Enter the business owner’s name."><TextInput
                       label={<FormLabel required>Owner Name</FormLabel>}
                       value={values.ownerName}
                       onChangeText={handleChange('ownerName')}
@@ -244,13 +245,13 @@ const RegisterSimpleScreen = () => {
                       theme={{ roundness: 12 }}
                       error={touched.ownerName && !!errors.ownerName}
                       left={<TextInput.Icon icon="account-circle-outline" />}
-                    />
+                    /></TourTarget>
                     {touched.ownerName && errors.ownerName && (
                       <Text style={styles.errorText}>{errors.ownerName}</Text>
                     )}
 
                     {/* ✅ Email — required */}
-                    <TextInput
+                    <TourTarget hint="Use an email you can access for account recovery."><TextInput
                       label={<FormLabel required>Email Address</FormLabel>}
                       value={values.email}
                       onChangeText={handleChange('email')}
@@ -263,13 +264,13 @@ const RegisterSimpleScreen = () => {
                       placeholder="email for account recovery"
                       error={touched.email && !!errors.email}
                       left={<TextInput.Icon icon="email-outline" />}
-                    />
+                    /></TourTarget>
                     {touched.email && errors.email && (
                       <Text style={styles.errorText}>{errors.email}</Text>
                     )}
 
                     {/* Phone */}
-                    <TextInput
+                    <TourTarget hint="Enter the business phone number."><TextInput
                       label={<FormLabel required>Business Mobile</FormLabel>}
                       value={values.contactNumber}
                       onChangeText={handleChange('contactNumber')}
@@ -281,7 +282,7 @@ const RegisterSimpleScreen = () => {
                       theme={{ roundness: 12 }}
                       left={<TextInput.Icon icon="phone" />}
                       error={touched.contactNumber && !!errors.contactNumber}
-                    />
+                    /></TourTarget>
                     {touched.contactNumber && errors.contactNumber && (
                       <Text style={styles.errorText}>
                         {errors.contactNumber}
@@ -289,7 +290,7 @@ const RegisterSimpleScreen = () => {
                     )}
 
                     {/* Business Name */}
-                    <TextInput
+                    <TourTarget hint="Enter the name customers should see on bills."><TextInput
                       label={<FormLabel required>Business Name</FormLabel>}
                       value={values.businessName}
                       onChangeText={handleChange('businessName')}
@@ -299,7 +300,7 @@ const RegisterSimpleScreen = () => {
                       theme={{ roundness: 12 }}
                       left={<TextInput.Icon icon="storefront-outline" />}
                       error={touched.businessName && !!errors.businessName}
-                    />
+                    /></TourTarget>
                     {touched.businessName && errors.businessName && (
                       <Text style={styles.errorText}>
                         {errors.businessName}
@@ -307,7 +308,7 @@ const RegisterSimpleScreen = () => {
                     )}
 
                     {/* Business Type */}
-                    <TouchableOpacity onPress={openBusinessTypeSelector}>
+                    <TourTarget as={TouchableOpacity} hint="Select the type of business you run." onPress={openBusinessTypeSelector}>
                       <TextInput
                         label={<FormLabel required>Business Type</FormLabel>}
                         value={values.businessType}
@@ -319,7 +320,7 @@ const RegisterSimpleScreen = () => {
                         right={<TextInput.Icon icon="chevron-down" />}
                         error={touched.businessType && !!errors.businessType}
                       />
-                    </TouchableOpacity>
+                    </TourTarget>
                     {touched.businessType && errors.businessType && (
                       <Text style={styles.errorText}>
                         {errors.businessType}

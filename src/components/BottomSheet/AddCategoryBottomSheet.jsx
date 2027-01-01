@@ -167,7 +167,7 @@ const AddCategoryBottomSheet = React.forwardRef(
     const FormContent = useMemo(
       () => (
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.formContainer}
         >
           <View style={styles.form}>

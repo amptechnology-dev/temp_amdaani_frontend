@@ -1,3 +1,5 @@
+import ItemHsnPicker from './ItemHsnPicker';
+import { isService } from '../../utils/itemType';
 import React, { forwardRef, useState, useEffect, useMemo } from 'react';
 import { View, StyleSheet } from 'react-native';
 import {
@@ -9,6 +11,9 @@ import {
 } from 'react-native-paper';
 import BaseBottomSheet from './BaseBottomSheet';
 import ItemEditorModal from './ItemEditorModal';
+import SalesBatchSelector from '../SalesBatchSelector';
+import { useAuth } from '../../context/AuthContext';
+import { salesBatchFields } from '../../utils/salesBatch';
 
 const SNAP_POINTS = ['50%', '95%'];
 
@@ -48,17 +53,27 @@ const CartItemBottomSheet = forwardRef(
     ref,
   ) => {
     const theme = useTheme();
+    const { isBatchTrackingEnabled, authState } = useAuth();
+    const showBatchSelector = !isService(item) && (isBatchTrackingEnabled || authState?.user?.store?.settings?.batchNumberTracking === true);
+    const [unit, setUnit] = useState(item?.unit || 'Piece');
+    const [hsn, setHsn] = useState(item?.hsn || '');
+    const [gst, setGst] = useState(String(item?.gstRate ?? 0));
+    const [selectedBatch, setSelectedBatch] = useState(() => salesBatchFields(item));
 
-    const [sellingPriceText, setSellingPriceText] = useState('0');
-    const [purchasePriceText, setPurchasePriceText] = useState('0');
-    const [mrpText, setMrpText] = useState('0');
-    const [discountType, setDiscountType] = useState('amount');
-    const [discountValue, setDiscountValue] = useState('0');
-    const [qtyInput, setQtyInput] = useState('1');
+    const [sellingPriceText, setSellingPriceText] = useState(() => toText(purchase ? item?.productOriginalPrice ?? item?.sellingPrice ?? 0 : item?.sellingPrice ?? item?.price ?? 0));
+    const [purchasePriceText, setPurchasePriceText] = useState(() => toText(purchase ? item?.price ?? item?.lastPurchasePrice ?? item?.costPrice ?? 0 : 0));
+    const [mrpText, setMrpText] = useState(() => toText(Number(item?.mrp) > 0 ? item.mrp : 0));
+    const [discountType, setDiscountType] = useState(() => purchase ? 'amount' : normaliseDiscountType(item?.discountType));
+    const [discountValue, setDiscountValue] = useState(() => purchase ? '0' : String(normaliseDiscountType(item?.discountType) === 'percent' ? Number(item?.discountPercentage ?? item?.discountPercent ?? 0) : Number(item?.discountPrice ?? item?.discount ?? 0)));
+    const [qtyInput, setQtyInput] = useState(() => String(item?.qty || 1));
 
     // Load the form whenever a different item is opened
     useEffect(() => {
       if (!item) return;
+      setSelectedBatch(salesBatchFields(item));
+      setUnit(item.unit || 'Piece');
+      setHsn(item.hsn || '');
+      setGst(String(item.gstRate ?? 0));
 
       const sp = purchase
         ? Number(item.productOriginalPrice ?? item.sellingPrice ?? 0)
@@ -104,10 +119,40 @@ const CartItemBottomSheet = forwardRef(
 
     const isDiscountApplied = discountNumeric > 0;
 
+    const firstInputRef = React.useRef(null);
+    const updateButton = (
+      <Button
+        mode="contained"
+        disabled={!unit.trim() || !Number.isFinite(Number(gst)) || Number(gst) > 100 || qtyNumber <= 0 || (!purchase && showBatchSelector && !selectedBatch.batch && !selectedBatch.batchNo)}
+        onPress={() => {
+          const isPercent = discountType === 'percent';
+          onUpdate({
+            ...item,
+            unit: unit.trim(),
+            hsn: hsn.trim(),
+            gstRate: Number(gst),
+            ...(!purchase ? selectedBatch : {}),
+            price: Number(price),
+            ...(isMrpEnabled ? { mrp: Number(mrp) } : {}),
+            sellingPrice: Number(sellingPrice),
+            qty: qtyNumber,
+            discountPrice: isPercent
+              ? (sellingPrice * discountNumeric) / 100
+              : discountNumeric,
+            discountPercent: isPercent ? discountNumeric : 0,
+            discountPercentage: isPercent ? discountNumeric : 0,
+            discountType: isPercent ? 'percentage' : 'amount',
+          });
+        }}
+      >
+        Update
+      </Button>
+    );
     const Container = modal ? ItemEditorModal : BaseBottomSheet;
     return (
       <Container
-        {...(!modal ? { ref } : {})}
+        {...(!modal ? { ref } : { footer: updateButton })}
+        onShow={modal ? () => firstInputRef.current?.focus() : undefined}
         initialSnapIndex={initialSnapIndex}
         onChange={index => {
           if (index === -1) onClose?.();
@@ -118,13 +163,26 @@ const CartItemBottomSheet = forwardRef(
         title={`Edit ${item?.name || ''}`}
       >
         <View style={styles.container}>
+          {!purchase && showBatchSelector && item && (
+            <SalesBatchSelector item={{ ...item, ...selectedBatch }} onSelect={setSelectedBatch} />
+          )}
+          <View style={{flexDirection:'row',gap:8}}>
+            <TextInput mode="outlined" style={{flex:2}} label="HSN/SAC" value={hsn} onChangeText={setHsn}/>
+            <ItemHsnPicker onSelect={row => { setHsn(row.code); setGst(String(row.gstRate)); }} />
+            <TextInput mode="outlined" style={{flex:1}} label="Unit" value={unit} onChangeText={setUnit}/>
+            <TextInput mode="outlined" style={{flex:1}} label="GST %" keyboardType="decimal-pad" value={gst}
+              error={Number(gst)>100} onChangeText={text=>setGst(cleanDecimal(text,3))}/>
+          </View>
           {/* SELLING PRICE */}
           {!purchase && (
             <TextInput
+              ref={firstInputRef}
+              showSoftInputOnFocus
               label="Selling Price"
               value={sellingPriceText}
               onChangeText={val => setSellingPriceText(cleanDecimal(val))}
               mode="outlined"
+              selectTextOnFocus
               keyboardType="decimal-pad"
               style={styles.input}
               right={
@@ -139,6 +197,7 @@ const CartItemBottomSheet = forwardRef(
               value={mrpText}
               onChangeText={val => setMrpText(cleanDecimal(val))}
               mode="outlined"
+              selectTextOnFocus
               keyboardType="decimal-pad"
               style={styles.input}
               right={<DotKey onPress={() => setMrpText(appendDot)} />}
@@ -162,6 +221,7 @@ const CartItemBottomSheet = forwardRef(
               value={discountValue}
               onChangeText={val => setDiscountValue(cleanDecimal(val))}
               mode="outlined"
+              selectTextOnFocus
               keyboardType="decimal-pad"
               style={{ flex: 1 }}
               outlineColor={
@@ -183,34 +243,14 @@ const CartItemBottomSheet = forwardRef(
             value={qtyInput}
             onChangeText={val => setQtyInput(cleanDecimal(val, 3))}
             mode="outlined"
+            selectTextOnFocus
             keyboardType="decimal-pad"
             style={styles.input}
             right={<DotKey onPress={() => setQtyInput(appendDot)} />}
           />
 
           {/* UPDATE BUTTON */}
-          <Button
-            mode="contained"
-            disabled={qtyNumber <= 0}
-            onPress={() => {
-              const isPercent = discountType === 'percent';
-              onUpdate({
-                ...item,
-                price: Number(price),
-                ...(isMrpEnabled ? { mrp: Number(mrp) } : {}),
-                sellingPrice: Number(sellingPrice),
-                qty: qtyNumber,
-                discountPrice: isPercent
-                  ? (sellingPrice * discountNumeric) / 100
-                  : discountNumeric,
-                discountPercent: isPercent ? discountNumeric : 0,
-                discountPercentage: isPercent ? discountNumeric : 0,
-                discountType: isPercent ? 'percentage' : 'amount',
-              });
-            }}
-          >
-            Update
-          </Button>
+          {!modal && updateButton}
         </View>
       </Container>
     );

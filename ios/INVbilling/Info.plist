@@ -2,6 +2,16 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Use the microphone for voice search and voice billing.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Convert your spoken search or bill into text.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Show recent photos so you can select a bill to review.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan product barcodes and capture photos for your business.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Choose saved phone contacts and suggest numbers when adding a vendor.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>

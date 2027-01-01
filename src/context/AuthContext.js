@@ -1,3 +1,8 @@
+import {clearInvoiceProducts} from '../utils/invoiceProductCache';
+import {clearNavigation} from '../utils/privateNavigation';
+import {readSession, saveSession, clearSession} from '../utils/sessionStorage';
+import {clearCatalogue} from '../utils/itemCatalogue';
+import { beginPlanRefresh } from '../utils/planRefresh';
 // src/context/AuthContext.js
 import React, {
   createContext,
@@ -6,6 +11,7 @@ import React, {
   useContext,
   useMemo,
   useRef,
+  useCallback,
 } from 'react';
 import { AppState } from 'react-native'; // ✅ FIX: add this import
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -18,6 +24,7 @@ import {
 } from '../navigation/navigation';
 import { buildStoreSession } from '../utils/storeSession';
 import api, { setAuthHandlers } from '../utils/api';
+import {unregisterDevice} from '../utils/notificationDevice';
 import SplashScreen from '../screens/SplashScreen';
 import { ensureNotificationPermission } from '../utils/permissions';
 import OnboardingScreen from '../components/OnboardingScreen';
@@ -92,7 +99,7 @@ export const AuthProvider = ({ children }) => {
           setHasCompletedOnboarding(onboardingCompleted === 'true');
         }
 
-        const storedAuth = await AsyncStorage.getItem('auth');
+        const storedAuth = await readSession();
         if (storedAuth) {
           const parsedAuth = JSON.parse(storedAuth);
           if (parsedAuth.accessToken) {
@@ -113,10 +120,7 @@ export const AuthProvider = ({ children }) => {
                     refreshToken: res.data.refreshToken,
                     isAuthenticated: true,
                   };
-                  await AsyncStorage.setItem(
-                    'auth',
-                    JSON.stringify(updatedAuth),
-                  );
+                  await saveSession(JSON.stringify(updatedAuth));
                   if (isMounted) setAuthState(updatedAuth);
                 } else {
                   if (isMounted) setAuthState({ isAuthenticated: false });
@@ -162,7 +166,7 @@ export const AuthProvider = ({ children }) => {
         authState.isAuthenticated
       ) {
         try {
-          const storedAuth = await AsyncStorage.getItem('auth');
+          const storedAuth = await readSession();
           if (!storedAuth) return logout(false);
 
           const { accessToken } = JSON.parse(storedAuth);
@@ -211,7 +215,9 @@ export const AuthProvider = ({ children }) => {
     const storeId = session.user?.store?._id;
     const request = ++planRequest.current;
     setSubLoading(true);
-    setPlanCheck({ storeId, status: 'loading' });
+    // A refresh for the same verified store must not unmount protected screens.
+    // Purchase refreshes on focus; unmounting it here would start that refresh again.
+    setPlanCheck(previous => beginPlanRefresh(previous, storeId));
     try {
       const response = await api.get('/subscription/get-active-subscriptions');
       if (authRef.current.user?.store?._id !== storeId || request !== planRequest.current) return;
@@ -228,7 +234,7 @@ export const AuthProvider = ({ children }) => {
       if (authRef.current.user?.store?._id === storeId && request === planRequest.current) {
         setPlanCheck({ storeId, status: 'error' });
       }
-      console.error('[Subscription] Error:', err);
+      if (__DEV__) console.error('[Subscription] Error');
     } finally {
       if (authRef.current.user?.store?._id === storeId && request === planRequest.current) setSubLoading(false);
     }
@@ -286,11 +292,11 @@ export const AuthProvider = ({ children }) => {
         });
       }
     } catch (error) {
-      console.error('[Auth] Failed to fetch user profile:', error);
+      if (__DEV__) console.error('[Auth] Failed to fetch user profile');
     }
   };
 
-  const hasPermission = requiredPermission => {
+  const hasPermission = useCallback(requiredPermission => {
     const userRole = authState?.user?.role;
     if (!userRole) return false;
     if (userRole.name === roles.OWNER) return true;
@@ -299,10 +305,19 @@ export const AuthProvider = ({ children }) => {
       userPermissions.includes(permissions.ALL) ||
       userPermissions.includes(requiredPermission)
     );
-  };
+  }, [authState?.user?.role]);
 
   const updateAuthState = async newState => {
-    await AsyncStorage.setItem('auth', JSON.stringify(newState));
+    if (typeof newState === 'function') newState = newState(authRef.current);
+    if (newState === authRef.current) return;
+    const previous = authRef.current.user;
+    if (previous && (previous._id !== newState.user?._id ||
+        previous.store?._id !== newState.user?.store?._id)) {
+      clearCatalogue();
+      clearInvoiceProducts();
+      await clearNavigation();
+    }
+    await saveSession(JSON.stringify(newState));
     authRef.current = newState;
     setAuthState(prev => {
       if (JSON.stringify(prev) === JSON.stringify(newState)) return prev;
@@ -311,7 +326,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const setAuthFromStorage = async () => {
-    const storedAuth = await AsyncStorage.getItem('auth');
+    const storedAuth = await readSession();
     if (storedAuth) {
       const parsedAuth = JSON.parse(storedAuth);
       setAuthState(parsedAuth);
@@ -358,7 +373,7 @@ export const AuthProvider = ({ children }) => {
             refreshToken: null,
             tempToken: res.data.tempToken,
           };
-          await AsyncStorage.setItem('auth', JSON.stringify(tempAuthState));
+          await saveSession(JSON.stringify(tempAuthState));
           setAuthState(tempAuthState);
         }
       }
@@ -406,7 +421,7 @@ export const AuthProvider = ({ children }) => {
   const completeRegistration = async formData => {
     try {
       // Read directly from storage — don't trust stale closure state
-      const storedAuth = await AsyncStorage.getItem('auth');
+      const storedAuth = await readSession();
       const tempToken = storedAuth
         ? JSON.parse(storedAuth).tempToken
         : authState.tempToken;
@@ -418,7 +433,6 @@ export const AuthProvider = ({ children }) => {
         };
       }
 
-      console.log('Completing registration with tempToken:', tempToken);
 
       const res = await api.post('/auth/register', formData, {
         headers: {
@@ -452,7 +466,7 @@ export const AuthProvider = ({ children }) => {
       await AsyncStorage.setItem('@onboarding_completed', 'true');
       setHasCompletedOnboarding(true);
     } catch (error) {
-      console.error('[Onboarding] Error saving status:', error);
+      if (__DEV__) console.error('[Onboarding] Error saving status');
     }
   };
 
@@ -466,7 +480,7 @@ export const AuthProvider = ({ children }) => {
           emailVerifyToken: res.data?.token ?? null,
         };
         setAuthState(updatedAuth);
-        await AsyncStorage.setItem('auth', JSON.stringify(updatedAuth));
+        await saveSession(JSON.stringify(updatedAuth));
         Toast.show({ type: 'success', text1: 'OTP sent to email' });
       }
       return res;
@@ -479,7 +493,7 @@ export const AuthProvider = ({ children }) => {
   const verifyEmailOtp = async (email, otp) => {
     try {
       // ✅ Read emailVerifyToken from state and send in header
-      const storedAuth = await AsyncStorage.getItem('auth');
+      const storedAuth = await readSession();
       const emailVerifyToken = storedAuth
         ? JSON.parse(storedAuth).emailVerifyToken
         : authState.emailVerifyToken;
@@ -502,7 +516,7 @@ export const AuthProvider = ({ children }) => {
           changeNumberToken: res.data?.token ?? null,
         };
         setAuthState(updatedAuth);
-        await AsyncStorage.setItem('auth', JSON.stringify(updatedAuth));
+        await saveSession(JSON.stringify(updatedAuth));
       }
       return res;
     } catch (err) {
@@ -512,9 +526,8 @@ export const AuthProvider = ({ children }) => {
 
   const changePhoneNumber = async newPhone => {
     try {
-      console.log('phon no', newPhone);
       // ✅ Read changeNumberToken and send in header
-      const storedAuth = await AsyncStorage.getItem('auth');
+      const storedAuth = await readSession();
       const changeNumberToken = storedAuth
         ? JSON.parse(storedAuth).changeNumberToken
         : authState.changeNumberToken;
@@ -540,7 +553,7 @@ export const AuthProvider = ({ children }) => {
           },
         };
         setAuthState(updatedAuth);
-        await AsyncStorage.setItem('auth', JSON.stringify(updatedAuth));
+        await saveSession(JSON.stringify(updatedAuth));
         Toast.show({ type: 'success', text1: 'Phone number changed!' });
       }
       return res;
@@ -551,6 +564,13 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = async (showToast = true) => {
+    try {
+      await unregisterDevice();
+    } catch {
+      // A disconnected device must still be able to sign out locally.
+    }
+    clearCatalogue();
+    clearInvoiceProducts();
     const emptyState = {
       isAuthenticated: false,
       user: null,
@@ -558,11 +578,18 @@ export const AuthProvider = ({ children }) => {
       refreshToken: null,
       tempToken: null,
     };
-    await AsyncStorage.removeItem('auth');
+    authRef.current = emptyState;
+    const clearing = Promise.all([clearSession(), clearNavigation()]);
     setAuthState(emptyState);
     setSubscription(null);
     setUsage(null);
     resetToAuth();
+    try {
+      await clearing;
+    } catch {
+      Toast.show({type: 'error', text1: 'Could not fully clear the saved session'});
+      return;
+    }
     if (showToast) {
       Toast.show({ type: 'info', text1: 'Logged out' });
     }
@@ -598,6 +625,8 @@ export const AuthProvider = ({ children }) => {
     return authState?.user?.store?.settings?.mrpManagement === true;
   }, [authState?.user?.store?.settings]);
 
+  const isBatchTrackingEnabled = authState?.user?.store?.settings?.batchTracking === true;
+
   const isNetRateEnabled = useMemo(() => {
     return authState?.user?.store?.settings?.showGstPerUnit === true;
   }, [authState?.user?.store?.settings]);
@@ -628,6 +657,7 @@ export const AuthProvider = ({ children }) => {
       getUserPreference,
       isStockEnabled,
       isMrpEnabled,
+      isBatchTrackingEnabled,
       isNetRateEnabled,
       isPurchaseOrderEnabled,
       sendEmailOtp,

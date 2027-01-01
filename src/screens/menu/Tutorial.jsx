@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import {
   View,
@@ -298,7 +299,7 @@ const Tutorial = () => {
           ]}
         >
           <Card.Content style={styles.playerContent}>
-            <View style={styles.videoHeader}>
+            <TourTarget hint="Check the selected tutorial title." style={styles.videoHeader}>
               <View style={styles.videoTitleContainer}>
                 <Text
                   variant="titleMedium"
@@ -325,9 +326,9 @@ const Tutorial = () => {
                 onPress={togglePlaying}
                 disabled={!currentVideo}
               />
-            </View>
+            </TourTarget>
 
-            <View
+            <TourTarget hint="Play the video to follow the demonstration."
               style={[
                 styles.videoContainer,
                 { height: calculatePlayerHeight() },
@@ -425,7 +426,7 @@ const Tutorial = () => {
                   </View>
                 </>
               )}
-            </View>
+            </TourTarget>
           </Card.Content>
         </Card>
 
@@ -463,7 +464,7 @@ const Tutorial = () => {
         </ScrollView>
 
         {/* Video List */}
-        <View style={styles.videosSection}>
+        <TourTarget hint="Browse other videos in this category." style={styles.videosSection}>
           <View style={styles.sectionHeader}>
             <Text
               variant="titleLarge"
@@ -580,7 +581,7 @@ const Tutorial = () => {
               </Card>
             ))
           )}
-        </View>
+        </TourTarget>
 
         {/* Help Section */}
         <Card
@@ -605,7 +606,7 @@ const Tutorial = () => {
             >
               Our support team is ready to assist you with any questions
             </Text>
-            <View style={styles.helpButtons}>
+            <TourTarget hint="Contact support for more help." style={styles.helpButtons}>
               <Button
                 mode="contained"
                 icon="phone"
@@ -625,7 +626,7 @@ const Tutorial = () => {
               >
                 Email
               </Button>
-            </View>
+            </TourTarget>
           </Card.Content>
         </Card>
       </ScrollView>

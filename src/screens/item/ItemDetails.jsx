@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, { useEffect } from 'react';
 import { View, StyleSheet } from 'react-native';
 import Navbar from '../../components/Navbar';
@@ -23,17 +24,17 @@ const ItemDetails = ({ route }) => {
           <Text style={styles.name}>{item.name}</Text>
           <Text style={styles.category}>{item.category}</Text>
           <View style={styles.priceRow}>
-            <View style={styles.priceColumn}>
+            <TourTarget hint="Check the listed price per item." style={styles.priceColumn}>
               <Text variant="labelMedium">Price</Text>
               <Text variant="bodyMedium">{item.price.toFixed(2)}</Text>
-            </View>
+            </TourTarget>
 
-            <View style={styles.priceColumn}>
+            <TourTarget hint="See revenue attributed to this item." style={styles.priceColumn}>
               <Text variant="labelMedium">Revenue</Text>
               <Text variant="bodyMedium">{item.revenue}</Text>
-            </View>
+            </TourTarget>
 
-            <View style={styles.priceColumn}>
+            <TourTarget hint="Check the sales figure for this product." style={styles.priceColumn}>
               <Text variant="labelMedium">Sales</Text>
               <Text
                 variant="bodyMedium"
@@ -41,7 +42,7 @@ const ItemDetails = ({ route }) => {
               >
                 {item.sales}
               </Text>
-            </View>
+            </TourTarget>
           </View>
         </Card.Content>
       </Card>

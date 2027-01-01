@@ -1,11 +1,12 @@
+import { TourTarget } from '../../components/TourTarget';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
-  ScrollView,
   StyleSheet,
   TouchableOpacity,
   Image,
-  KeyboardAvoidingView,
+  Platform,
   Keyboard,
 } from 'react-native';
 import {
@@ -33,6 +34,7 @@ import ImagePickerBottomSheet from '../../components/BottomSheet/ImagePickerBott
 import { launchImageLibrary, launchCamera } from 'react-native-image-picker';
 import SignaturePadModal from '../../components/SignaturePadModal';
 import api from '../../utils/api';
+import { mergeProfileSession } from '../../utils/mergeProfileSession';
 import ImageCropPicker from 'react-native-image-crop-picker';
 import {
   ensureCameraPermission,
@@ -45,7 +47,7 @@ import * as Yup from 'yup';
 import { useAuth, permissions } from '../../context/AuthContext';
 import * as ImagePicker from 'react-native-image-picker';
 import BusinessTypeSelectorBottomSheet from '../../components/BottomSheet/BusinessTypeSelectorBottomSheet';
-import { ProfileSkeleton } from '../../components/Skeletons';
+import GraphLoader from '../../components/GraphLoader';
 import LinearGradient from 'react-native-linear-gradient';
 import {
   actions,
@@ -351,7 +353,7 @@ const ProfileHero = ({ values, onLogoPress }) => {
       style={heroStyles.card}
     >
       <View style={heroStyles.row}>
-        <TouchableOpacity
+        <TourTarget as={TouchableOpacity} hint="Review the logo used for your business."
           activeOpacity={0.85}
           onPress={onLogoPress}
           style={heroStyles.logoWrap}
@@ -365,7 +367,7 @@ const ProfileHero = ({ values, onLogoPress }) => {
           ) : (
             <Text style={heroStyles.initial}>{initial}</Text>
           )}
-        </TouchableOpacity>
+        </TourTarget>
 
         <View style={{ flex: 1, marginLeft: 14 }}>
           <Text numberOfLines={1} style={heroStyles.name}>
@@ -393,14 +395,48 @@ const ProfileHero = ({ values, onLogoPress }) => {
         </View>
       </View>
 
-      <View style={heroStyles.progressRow}>
+      <TourTarget hint="See how much of your profile is complete." style={heroStyles.progressRow}>
         <Text style={heroStyles.progressLabel}>Profile completion</Text>
         <Text style={heroStyles.progressPct}>{pct}%</Text>
-      </View>
+      </TourTarget>
       <View style={heroStyles.track}>
         <View style={[heroStyles.fill, { width: `${pct}%` }]} />
       </View>
     </LinearGradient>
+  );
+};
+
+const SignaturePreview = ({ uri }) => {
+  const [imageSize, setImageSize] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    setImageSize(null);
+    Image.getSize(
+      uri,
+      (width, height) => {
+        if (active && width > 0 && height > 0) {
+          setImageSize({ uri, width, height });
+        }
+      },
+      () => {},
+    );
+    return () => { active = false; };
+  }, [uri]);
+
+  const aspectRatio = imageSize?.uri === uri
+    ? imageSize.width / imageSize.height
+    : null;
+
+  return (
+    <Image
+      source={{ uri }}
+      style={[
+        styles.signaturePreview,
+        aspectRatio ? { aspectRatio } : { height: 184 },
+      ]}
+      resizeMode="contain"
+    />
   );
 };
 
@@ -425,6 +461,7 @@ const Profile = ({ navigation }) => {
 
   const [activeTab, setActiveTab] = useState('basic');
   const [loading, setLoading] = useState(true);
+  const [profileError, setProfileError] = useState(null);
   const stateSheetRef = useRef(null);
   const businessTypeSheetRef = useRef(null);
   const imagePickerSheetRef = useRef(null);
@@ -482,6 +519,7 @@ const Profile = ({ navigation }) => {
   const fetchProfileData = async () => {
     try {
       setLoading(true);
+      setProfileError(null);
       const response = await api.get('/auth/me');
       // console.log('Profile Data Response:', response);
       if (response.success && response.data) {
@@ -531,6 +569,12 @@ const Profile = ({ navigation }) => {
           invoicePrefix: settings.invoicePrefix || '',
           invoiceTerms: settings.invoiceTerms || '',
           invoiceStartNumber: settings.invoiceStartNumber?.toString() || '',
+          watermarkText: settings.watermarkText || '',
+          watermarkType: settings.watermarkType === 'image' ? 'image' : 'text',
+          watermarkImageUrl: store.watermarkImageUrl || '',
+          watermarkOrientation: ['diagonal', 'horizontal', 'vertical'].includes(
+            settings.watermarkOrientation,
+          ) ? settings.watermarkOrientation : 'diagonal',
 
           // User Details
           userName: data.name || '',
@@ -587,12 +631,13 @@ const Profile = ({ navigation }) => {
         }
       }
     } catch (error) {
-      console.error('Error fetching profile data:', error);
-      showAlert({
-        title: 'Error',
-        message: 'Failed to load profile data',
-        type: 'error',
-      });
+      const message = error.response?.status === 401
+        ? 'Your session could not be verified. Please sign in again if retrying does not work.'
+        : 'Unable to load your profile. Please try again.';
+      setProfileError(message);
+      if (initialValues) {
+        showAlert({ title: 'Unable to load profile', message, type: 'error' });
+      }
     } finally {
       setLoading(false);
     }
@@ -621,6 +666,9 @@ const Profile = ({ navigation }) => {
       'bankDetails[upiId]': 'upiId',
       'settings[invoiceTerms]': 'invoiceTerms',
       'settings[invoicePrefix]': 'invoicePrefix',
+      'settings[watermarkText]': 'watermarkText',
+      'settings[watermarkType]': 'watermarkType',
+      'settings[watermarkOrientation]': 'watermarkOrientation',
       ownershipType: 'ownershipType', // ✅ Yeh line add karo
     };
 
@@ -699,31 +747,14 @@ const Profile = ({ navigation }) => {
 
         const refreshed = await api.get('/auth/me');
         if (refreshed.success && refreshed.data) {
-          const newAuth = {
-            ...authState,
-            user: refreshed.data,
-          };
-          await updateAuthState(newAuth);
+          await updateAuthState(current =>
+            mergeProfileSession(current, authState, refreshed.data),
+          );
         }
 
-        fetchProfileData();
+        await fetchProfileData();
 
-        // Update original data to current form values after successful save
-        setOriginalData({ ...values });
-
-        // Mark files as original after successful save
-        if (values.logo) {
-          formikRef.current?.setFieldValue('logo', {
-            ...values.logo,
-            isOriginal: true,
-          });
-        }
-        if (values.signature) {
-          formikRef.current?.setFieldValue('signature', {
-            ...values.signature,
-            isOriginal: true,
-          });
-        }
+        // fetchProfileData restores the saved values and uploaded image URLs.
       } else {
         showAlert({
           title: 'Error',
@@ -793,6 +824,7 @@ const Profile = ({ navigation }) => {
         cropping: true,
         width: isLogo ? 800 : 1000,
         height: isLogo ? 800 : 400,
+        freeStyleCropEnabled: !isLogo,
         compressImageQuality: 0.9,
         forceJpg: true,
         mediaType: 'photo',
@@ -823,6 +855,17 @@ const Profile = ({ navigation }) => {
 
       const asset = res.assets?.[0];
       if (!asset?.uri) throw new Error('No image selected');
+
+      // Preserve the whole signature instead of cropping it to a fixed ratio.
+      if (!isLogo) {
+        formikRef.current?.setFieldValue('signature', {
+          uri: asset.uri,
+          type: asset.type || 'image/jpeg',
+          fileName: asset.fileName || `signature_${Date.now()}.jpg`,
+          isOriginal: false,
+        });
+        return;
+      }
 
       const cropped = await ImageCropPicker.openCropper({
         path: asset.uri,
@@ -944,10 +987,10 @@ const Profile = ({ navigation }) => {
     setFieldValue,
   }) => (
     <View style={styles.tabContent}>
-      <View style={styles.sectionHeader}>
+      <TourTarget hint="Update your business and contact details below." style={styles.sectionHeader}>
         <SectionTitle icon="store" title="Basic Details" />
         {/* <Text style={styles.sectionDescription}>Basic Business Details</Text> */}
-      </View>
+      </TourTarget>
 
       {/* Business Name */}
       <TextInput
@@ -1120,10 +1163,10 @@ const Profile = ({ navigation }) => {
       )}
 
       {/* Address Section */}
-      <View style={styles.sectionHeader}>
+      <TourTarget hint="Review your business address here." style={styles.sectionHeader}>
         <SectionTitle icon="map-marker-outline" title="Business Address" />
         {/* <Text style={styles.sectionDescription}>Business Address Details</Text> */}
-      </View>
+      </TourTarget>
 
       {/* Street */}
       <TextInput
@@ -1212,12 +1255,12 @@ const Profile = ({ navigation }) => {
   }) => (
     <View style={styles.tabContent}>
       {/* Bank Details Section */}
-      <View style={styles.sectionHeader}>
+      <TourTarget hint="Check the details in this profile section." style={styles.sectionHeader}>
         <SectionTitle icon="bank-outline" title="Bank Details" />
         <Text style={styles.sectionDescription}>
           Payment and banking information
         </Text>
-      </View>
+      </TourTarget>
 
       {/* Bank Name */}
       <TextInput
@@ -1426,23 +1469,24 @@ const Profile = ({ navigation }) => {
       </View>
 
       {/* Digital Signature */}
-      <View style={styles.uploadSection}>
+      <View style={[styles.uploadSection, { marginBottom: 0 }]}>
         <SectionTitle icon="draw" title="Digital Signature" />
         <Text style={styles.sectionDescription}>
           Upload your signature for invoices
         </Text>
 
         <TouchableOpacity
-          style={styles.uploadButton}
+          style={[styles.uploadButton, styles.signatureBox]}
           onPress={handleSignatureAction}
         >
           {values.signature ? (
-            <View style={styles.uploadedImageContainer}>
-              <Image
-                source={{ uri: values.signature.uri }}
-                style={styles.uploadedSignature}
-                resizeMode="contain"
-              />
+            <View
+              style={[
+                styles.uploadedImageContainer,
+                { minHeight: 224, justifyContent: 'center' },
+              ]}
+            >
+              <SignaturePreview uri={values.signature.uri} />
               <View style={styles.signatureTypeIndicator}>
                 <Text style={styles.signatureTypeText}>
                   {values.signature.type === 'drawn' ? 'Drawn' : 'Uploaded'}
@@ -1469,6 +1513,85 @@ const Profile = ({ navigation }) => {
             </View>
           )}
         </TouchableOpacity>
+        <Button
+          mode="outlined"
+          icon="draw"
+          onPress={() => {
+            Keyboard.dismiss();
+            setShowSignaturePad(true);
+          }}
+          style={styles.drawSignatureButton}
+        >
+          Draw signature
+        </Button>
+      </View>
+
+      <View style={styles.sectionHeader}>
+        <SectionTitle icon="format-text" title="Bill Watermark" />
+        <Text style={styles.sectionDescription}>
+          {values.watermarkType === 'image' ? 'Use your saved watermark image on bills.' : 'Leave the text blank for no watermark.'}
+        </Text>
+        <SegmentedButtons
+          value={values.watermarkType}
+          onValueChange={value => setFieldValue('watermarkType', value)}
+          buttons={[
+            { value: 'text', label: 'Text' },
+            { value: 'image', label: 'Image' },
+          ]}
+        />
+        {values.watermarkType === 'image' ? (
+          values.watermarkImageUrl ? (
+            <Image source={{ uri: values.watermarkImageUrl }} resizeMode="contain" style={{ width: 100, height: 100, marginVertical: 12 }} accessibilityLabel="Saved watermark image" />
+          ) : <Text style={styles.sectionDescription}>No watermark image saved.</Text>
+        ) : (
+        <TextInput
+          label="Watermark text"
+          value={values.watermarkText}
+          onChangeText={handleChange('watermarkText')}
+          onBlur={handleBlur('watermarkText')}
+          mode="outlined"
+          outlineColor={theme.colors.outline}
+          style={styles.input}
+          theme={{ roundness: 12 }}
+        />
+        )}
+        <SegmentedButtons
+          value={values.watermarkOrientation}
+          onValueChange={value => setFieldValue('watermarkOrientation', value)}
+          buttons={[
+            { value: 'diagonal', label: 'Cross' },
+            { value: 'horizontal', label: 'Horizontal' },
+            { value: 'vertical', label: 'Vertical' },
+          ]}
+        />
+        <View
+          style={[styles.watermarkPreview, { borderColor: theme.colors.outline }]}
+          accessibilityLabel="Bill watermark preview"
+        >
+          {values.watermarkType === 'image' ? (
+            !!values.watermarkImageUrl && <Image
+              source={{ uri: values.watermarkImageUrl }}
+              resizeMode="contain"
+              style={{ width: 100, height: 100, opacity: 0.1, transform: [{ rotate: values.watermarkOrientation === 'vertical' ? '-90deg' : values.watermarkOrientation === 'horizontal' ? '0deg' : '-35deg' }] }}
+            />
+          ) : !!values.watermarkText.trim() && (
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={[
+                styles.watermarkPreviewText,
+                {
+                  color: theme.colors.onSurface,
+                  transform: [{ rotate: values.watermarkOrientation === 'vertical'
+                    ? '-90deg'
+                    : values.watermarkOrientation === 'horizontal' ? '0deg' : '-35deg' }],
+                },
+              ]}
+            >
+              {values.watermarkText}
+            </Text>
+          )}
+        </View>
       </View>
     </View>
   );
@@ -1481,8 +1604,21 @@ const Profile = ({ navigation }) => {
       >
         <Navbar title="Business Profile" help="Business" />
         <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={theme.colors.primary} />
-          <Text style={styles.loadingText}>Loading profile...</Text>
+          <GraphLoader label="Loading profile…" />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!initialValues) {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: theme.colors.background }]}>
+        <Navbar title="Business Profile" help="Business" />
+        <View style={[styles.loadingContainer, { padding: 24 }]}>
+          <Text style={{ textAlign: 'center', marginBottom: 16 }}>
+            {profileError || 'Unable to load your profile. Please try again.'}
+          </Text>
+          <Button mode="contained" onPress={fetchProfileData}>Retry</Button>
         </View>
       </SafeAreaView>
     );
@@ -1571,8 +1707,12 @@ const Profile = ({ navigation }) => {
             </View>
 
             {/* Content */}
-            <KeyboardAvoidingView style={{ flex: 1 }} behavior={'padding'}>
-              <ScrollView
+            <View style={{ flex: 1 }}>
+              <KeyboardAwareScrollView
+                enableOnAndroid
+                extraScrollHeight={24}
+                enableResetScrollToCoords={false}
+                keyboardDismissMode="on-drag"
                 style={styles.scrollView}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
@@ -1605,8 +1745,8 @@ const Profile = ({ navigation }) => {
                 </Surface>
                 {/* Bottom spacing for buttons */}
                 <View style={styles.bottomSpacing} />
-              </ScrollView>
-            </KeyboardAvoidingView>
+              </KeyboardAwareScrollView>
+            </View>
 
             {/* Bottom Buttons */}
             <View
@@ -1769,7 +1909,28 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   uploadSection: {
-    marginBottom: '32%',
+    marginBottom: 16,
+  },
+  drawSignatureButton: {
+    marginTop: 12,
+    borderRadius: 12,
+  },
+  watermarkPreview: {
+    marginTop: 16,
+    height: 200,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  watermarkPreviewText: {
+    width: 170,
+    textAlign: 'center',
+    fontSize: 22,
+    fontWeight: '700',
+    opacity: 0.18,
   },
   sectionTitle: {
     fontSize: 16,
@@ -1795,6 +1956,10 @@ const styles = StyleSheet.create({
   uploadPlaceholder: {
     alignItems: 'center',
   },
+  signatureBox: {
+    minHeight: 240,
+    padding: 8,
+  },
   uploadText: {
     marginTop: 8,
     fontSize: 16,
@@ -1808,11 +1973,16 @@ const styles = StyleSheet.create({
   uploadedImageContainer: {
     position: 'relative',
     alignItems: 'center',
+    width: '100%',
   },
   uploadedSignature: {
-    width: 150,
-    height: 75,
+    width: '100%',
+    height: 110,
     borderRadius: 8,
+  },
+  signaturePreview: {
+    width: '100%',
+    flexShrink: 0,
   },
   signatureTypeIndicator: {
     flexDirection: 'row',

@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, { useState } from 'react';
 import { View, ScrollView, StyleSheet } from 'react-native';
 import {
@@ -60,10 +61,10 @@ const PaymentOptions = ({ navigation, route }) => {
           >
             {paymentOptions.map((option, idx) => (
               <View key={option.value}>
-                <View style={styles.optionRow}>
+                <TourTarget hint="Choose how you want to pay." style={styles.optionRow}>
                   <RadioButton value={option.value} />
                   <Text variant="bodyLarge">{option.label}</Text>
-                </View>
+                </TourTarget>
                 {idx < paymentOptions.length - 1 && (
                   <Divider style={{ marginVertical: 6 }} />
                 )}
@@ -73,7 +74,7 @@ const PaymentOptions = ({ navigation, route }) => {
         </View>
 
         {/* Summary */}
-        <View
+        <TourTarget hint="Verify the plan and amount before continuing."
           style={{
             backgroundColor: theme.colors.elevation.level2,
             borderRadius: 8,
@@ -92,11 +93,11 @@ const PaymentOptions = ({ navigation, route }) => {
             <Text variant="bodyMedium">Amount</Text>
             <Text variant="bodyMedium">₹{totalAmount}</Text>
           </View>
-        </View>
+        </TourTarget>
       </ScrollView>
 
       {/* Proceed Button */}
-      <View style={{ padding: 16 }}>
+      <TourTarget hint="Continue to checkout when the details are correct." style={{ padding: 16 }}>
         <Button
           mode="contained"
           disabled={!selectedMode}
@@ -105,7 +106,7 @@ const PaymentOptions = ({ navigation, route }) => {
         >
           Proceed to Pay
         </Button>
-      </View>
+      </TourTarget>
     </SafeAreaView>
   );
 };

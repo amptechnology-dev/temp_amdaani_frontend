@@ -1,5 +1,7 @@
+import {readSession, saveSession, clearSession} from './sessionStorage';
+import {invalidateCatalogue} from './itemCatalogue';
+import { clearInvoiceProducts } from './invoiceProductCache';
 import axios from 'axios';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import Toast from 'react-native-toast-message';
 import { isBootstrapping } from '../context/AuthContext';
 import { extractErrorMessage } from './errorHandler';
@@ -22,7 +24,7 @@ const api = axios.create({
 
 // Attach accessToken to every request
 api.interceptors.request.use(async config => {
-  const storedAuth = await AsyncStorage.getItem('auth');
+  const storedAuth = await readSession();
   if (storedAuth) {
     const { accessToken } = JSON.parse(storedAuth);
     if (accessToken && !config.headers.Authorization) {
@@ -36,12 +38,23 @@ api.interceptors.request.use(async config => {
 let refreshPromise = null;
 
 api.interceptors.response.use(
-  response => response.data,
+  response => {
+    const {method,url} = response.config || {};
+    if (response.data?.data?.newProducts?.length ||
+      response.data?.data?.invoice?.items?.some?.(item => item?.isNewProduct) ||
+      (method !== 'get' && /^\/?(product|category|batch|invoice|purchase|returns)(?:[/?]|$)/.test(url || '') && !/-(parse|report)/.test(url))) {
+      invalidateCatalogue();
+    }
+    if (response.data?.data?.newProducts?.length || response.data?.data?.invoice?.items?.some?.(item => item?.isNewProduct) || response.config?.method !== 'get' && /\/(?:product|purchase|returns)(?:\/|\?|$)/.test(response.config?.url || '')) {
+      clearInvoiceProducts();
+    }
+    return response.data;
+  },
   async error => {
     const originalRequest = error.config;
 
     if (error.response?.status === 401 && originalRequest && !originalRequest.skipAuthRefresh && !originalRequest._retry) {
-      const session = JSON.parse(await AsyncStorage.getItem('auth') || '{}');
+      const session = JSON.parse(await readSession() || '{}');
       // A late response from the previous store must not refresh or log out the new session.
       if (originalRequest.headers?.Authorization &&
           originalRequest.headers.Authorization !== `Bearer ${session.accessToken}`) {
@@ -52,7 +65,7 @@ api.interceptors.response.use(
       if (!refreshPromise) {
         refreshPromise = (async () => {
           try {
-            const storedAuth = await AsyncStorage.getItem('auth');
+            const storedAuth = await readSession();
             if (!storedAuth) throw new Error('No auth found');
             const { accessToken, refreshToken } = JSON.parse(storedAuth);
 
@@ -73,7 +86,7 @@ api.interceptors.response.use(
                 refreshToken: res.data.data.refreshToken,
               };
 
-              const currentAuth = JSON.parse(await AsyncStorage.getItem('auth') || '{}');
+              const currentAuth = JSON.parse(await readSession() || '{}');
               if (currentAuth.refreshToken !== refreshToken) {
                 throw new Error('Session changed during token refresh');
               }
@@ -83,11 +96,8 @@ api.interceptors.response.use(
                 isAuthenticated: true,
               };
 
-              await AsyncStorage.setItem('auth', JSON.stringify(updatedAuth));
-
-              if (updateAuthState) {
-                await updateAuthState(updatedAuth);
-              }
+              if (updateAuthState) await updateAuthState(updatedAuth);
+              else await saveSession(JSON.stringify(updatedAuth));
 
               return newTokens;
             }
@@ -97,12 +107,13 @@ api.interceptors.response.use(
             // ✅ FIX: isBootstrapping must be false before logout triggers
             if (err.message === 'Session changed during token refresh') throw err;
             if (!isBootstrapping) {
-              const storedAuth = await AsyncStorage.getItem('auth');
+              const storedAuth = await readSession();
               const wasLoggedIn = JSON.parse(
                 storedAuth || '{}',
               )?.isAuthenticated;
 
-              await AsyncStorage.removeItem('auth');
+              if (logoutFn) await logoutFn(false);
+              else await clearSession();
 
               if (wasLoggedIn) {
                 Toast.show({
@@ -112,7 +123,7 @@ api.interceptors.response.use(
                 });
               }
 
-              if (logoutFn) logoutFn(false);
+
             }
 
             throw err;

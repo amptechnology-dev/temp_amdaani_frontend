@@ -1,8 +1,9 @@
-import React, { forwardRef, useCallback, useMemo } from 'react';
+import React, { forwardRef, useCallback } from 'react';
 import { View, StyleSheet, TouchableOpacity } from 'react-native';
 import { useTheme, Text, Badge, Icon } from 'react-native-paper';
 import BaseBottomSheet from './BaseBottomSheet';
 import gstRatesData from '../../assets/data/gstRates.json';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const TaxRateSelectorBottomSheet = forwardRef(({
   selectedTaxRate,
@@ -12,6 +13,7 @@ const TaxRateSelectorBottomSheet = forwardRef(({
   ...restProps
 }, ref) => {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
 
   // Get tax rates from JSON data
   const { taxRates } = gstRatesData;
@@ -110,12 +112,13 @@ const TaxRateSelectorBottomSheet = forwardRef(({
       ref={ref}
       snapPoints={['70%', '90%']}
       initialSnapIndex={initialSnapIndex}
-      headerComponent={headerComponent}
+      showHeader={false}
+      listHeaderComponent={headerComponent}
       contentType="flatlist"
       data={taxRates}
       renderItem={renderTaxRateItem}
       keyExtractor={(item) => item.id}
-      contentContainerStyle={styles.contentContainer}
+      contentContainerStyle={[styles.contentContainer, { paddingBottom: insets.bottom + 24 }]}
       {...restProps}
     />
   );

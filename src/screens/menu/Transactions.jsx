@@ -1,18 +1,20 @@
+import { FlashList } from '@shopify/flash-list';
+import BillActions from '../../components/BillActions';
+import { openInvoice } from '../../hooks/useInvoiceDocument';
+import { TourTarget } from '../../components/TourTarget';
+import { VoiceSearchbar } from '../../components/VoiceSearch';
+import PaymentHistoryButton from '../../components/PaymentHistoryButton';
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
-import { View, StyleSheet, FlatList, ActivityIndicator } from 'react-native';
+import { View, StyleSheet, FlatList, ActivityIndicator, Pressable } from 'react-native';
 import {
   SafeAreaView,
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
 import {
   Text,
-  Card,
   Icon,
-  IconButton,
-  Divider,
   useTheme,
   Chip,
-  Searchbar,
   FAB,
   Button,
 } from 'react-native-paper';
@@ -36,6 +38,7 @@ import Fuse from 'fuse.js';
 import LottieView from 'lottie-react-native';
 import { useAuth, permissions } from '../../context/AuthContext';
 import NoPermission from '../../components/NoPermission';
+import { productHasBarcode } from '../../utils/barcode';
 
 const appendUniqueById = (prev, next) => {
   const seen = new Set(prev.map(i => i._id));
@@ -117,106 +120,11 @@ const filterTransactionsBySearch = (transactions, searchQuery) => {
   });
 };
 
-const Transactions = ({ isNavbar = true }) => {
-  const route = useRoute();
-  const { purchase = false } = route.params || {};
-  // console.log(purchase)
+const transactionKey = item => item._id;
+const scrollPosition = { disabled: true };
+
+const TransactionCard = React.memo(function TransactionCard({ item: t, purchase, navigation }) {
   const theme = useTheme();
-  const navigation = useNavigation();
-  const { hasPermission } = useAuth();
-  const { bottom } = useSafeAreaInsets();
-
-  // Permission check
-  const canView = hasPermission(permissions.CAN_VIEW_INVOICES);
-
-  if (!canView) {
-    // return (
-    //   <NoPermission
-    //     title="Restricted Access"
-    //     message="You do not have permission to view transactions."
-    //   />
-    // );
-  }
-
-  const [allTransactions, setAllTransactions] = useState([]);
-  const [filteredTransactions, setFilteredTransactions] = useState([]);
-  const [activeFilter, setActiveFilter] = useState(isNavbar ? 'all' : 'today');
-  const [activePaymentStatusFilter, setActivePaymentStatusFilter] =
-    useState('all');
-
-  const [searchQuery, setSearchQuery] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(searchQuery), 250);
-    return () => clearTimeout(timer);
-  }, [searchQuery]);
-  const [hasNextPage, setHasNextPage] = useState(true);
-  const [loading, setLoading] = useState(true); // Start with true to show skeleton immediately
-  const [initialLoad, setInitialLoad] = useState(true); // New state to track initial load
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState(null);
-
-  const pageRef = useRef(1);
-  const isFetchingRef = useRef(false);
-
-  // Fuse options
-  const fuseOptions = useMemo(() => ({
-    includeScore: true,
-    includeMatches: true,
-    threshold: 0.45,
-    minMatchCharLength: 1,
-    keys: purchase
-      ? [
-          { name: 'vendorName', weight: 0.6 },
-          { name: 'vendorMobile', weight: 0.4 },
-          { name: 'invoiceNumber', weight: 0.5 },
-        ]
-      : [
-          { name: 'customerName', weight: 0.6 },
-          { name: 'customerMobile', weight: 0.4 },
-          { name: 'invoiceNumber', weight: 0.5 },
-        ],
-  }), [purchase]);
-
-  const fetchPage = useCallback(
-    async (pageToLoad = 1, { reset = false } = {}) => {
-      if (!canView) return;
-      if (isFetchingRef.current) return;
-      isFetchingRef.current = true;
-      if (!refreshing) {
-        setLoading(true);
-      }
-      setError(null);
-
-      try {
-        // Remove filter from API call - we'll filter on frontend
-        const res = await api.get(
-          `/${purchase ? 'purchase' : 'invoice'}?page=${pageToLoad}&limit=500`,
-        );
-        // console.log('Response:', res);
-        if (res?.success && res.data?.docs) {
-          setAllTransactions(previous => reset ? res.data.docs : appendUniqueById(previous, res.data.docs));
-
-          // Apply current filter to all transactions
-          // We now apply search & date filters in a debounced effect below
-
-          setHasNextPage(Boolean(res.data?.hasNextPage));
-          pageRef.current = Number(res.data?.page) || pageToLoad;
-        }
-      } catch (e) {
-        setError(e?.message || 'Failed to load transactions');
-      } finally {
-        isFetchingRef.current = false;
-        setInitialLoad(false);
-        setLoading(false);
-        setRefreshing(false);
-      }
-    },
-    [canView, purchase, refreshing],
-  );
-
-
-  // Helper to build highlighted parts for matched text
   const renderHighlightedText = (text, key, matches = []) => {
     if (!text) return null;
     const matchObj = (matches || []).find(m => m.key === key);
@@ -249,6 +157,207 @@ const Transactions = ({ isNavbar = true }) => {
     return parts;
   };
 
+  const { colors } = theme;
+  const nameKey = purchase ? 'vendorName' : 'customerName';
+  const mobileKey = purchase ? 'vendorMobile' : 'customerMobile';
+  const name = t[nameKey]?.trim();
+  const mobile = t[mobileKey]?.trim();
+  const fallback = purchase ? 'No Vendor Found' : 'No Customer Found';
+  const payment = String(t.paymentStatus || '').toLowerCase();
+  const badge = payment === 'paid' ? styles.paid : payment === 'unpaid' ? styles.unpaid : styles.partial;
+  const date = new Date(t.updatedAt || t.invoiceDate);
+  const inactive = t.status && t.status !== 'active';
+
+  return (
+    <View
+      style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.outlineVariant }]}
+    >
+      <Pressable
+        style={styles.cardBody}
+        accessibilityRole="button"
+        accessibilityLabel={(purchase ? 'Open purchase ' : 'Open invoice ') + (t.invoiceNumber || '')}
+        android_ripple={{ color: colors.primaryContainer }}
+        onPress={() => {
+          if (purchase) {
+            if (t._id && navigation.isFocused()) navigation.navigate('PurchaseDetail', { purchaseId: t._id });
+          } else {
+            openInvoice(navigation, t);
+          }
+        }}
+      >
+        <View style={styles.cardRow}>
+          <View style={styles.sideColumn}>
+            <Text style={[styles.partyName, { color: colors.onSurface }]}>
+              {renderHighlightedText(name || mobile || fallback, name ? nameKey : mobileKey, t._matches)}
+            </Text>
+            {!!name && !!mobile && (
+              <View style={styles.inline}>
+                <Icon source="phone" size={12} color={colors.onSurfaceVariant} />
+                <Text style={[styles.detailText, { color: colors.onSurfaceVariant }]}>
+                  {renderHighlightedText(mobile, mobileKey, t._matches)}
+                </Text>
+              </View>
+            )}
+          </View>
+          <View style={styles.numberColumn}>
+            <Text style={[styles.invoiceId, { color: colors.onSurface }]}>
+              #{renderHighlightedText(String(t.invoiceNumber || ''), 'invoiceNumber', t._matches)}
+            </Text>
+            {!!t.edited && (
+              <Text style={[styles.tag, { color: colors.onSecondaryContainer, backgroundColor: colors.secondaryContainer }]}>Edited</Text>
+            )}
+          </View>
+          <Text style={[styles.sideColumn, styles.total, { color: colors.primary }]}>
+            ₹{Number(t.grandTotal || 0).toFixed(2)}
+          </Text>
+        </View>
+        <View style={[styles.metaRow, { borderTopColor: colors.outlineVariant }]}>
+          {!!payment && <Text style={[styles.tag, badge]}>{payment.toUpperCase()}</Text>}
+          {!Number.isNaN(date.getTime()) && (
+            <View style={styles.inline}>
+              <Icon source="calendar" size={13} color={colors.onSurfaceVariant} />
+              <Text style={[styles.detailText, { color: colors.onSurfaceVariant }]}>
+                {format(date, 'dd MMM yyyy, hh:mm a')}
+              </Text>
+            </View>
+          )}
+          {!purchase && !!t.type && (
+            <Text style={[styles.tag, { color: colors.onSurfaceVariant, backgroundColor: colors.surfaceVariant }]}>
+              {String(t.type).toUpperCase()}
+            </Text>
+          )}
+          {!!inactive && (
+            <Text style={[styles.tag, styles.unpaid]}>{String(t.status).toUpperCase()}</Text>
+          )}
+        </View>
+      </Pressable>
+      {purchase && (
+        <View style={[styles.history, { backgroundColor: colors.primaryContainer }]}>
+          <PaymentHistoryButton navigation={navigation} documentId={t._id} invoiceNumber={t.invoiceNumber} purchase />
+        </View>
+      )}
+    </View>
+  );
+});
+
+const Transactions = ({ isNavbar = true }) => {
+  const route = useRoute();
+  const { purchase = false } = route.params || {};
+  // console.log(purchase)
+  const theme = useTheme();
+  const navigation = useNavigation();
+  const { hasPermission } = useAuth();
+  const { bottom } = useSafeAreaInsets();
+
+  // Permission check
+  const canView = hasPermission(purchase ? permissions.CAN_VIEW_PURCHASES : permissions.CAN_VIEW_INVOICES);
+
+  if (!canView) {
+    // return (
+    //   <NoPermission
+    //     title="Restricted Access"
+    //     message="You do not have permission to view transactions."
+    //   />
+    // );
+  }
+
+  const [allTransactions, setAllTransactions] = useState([]);
+  const [filteredTransactions, setFilteredTransactions] = useState([]);
+  const [activeFilter, setActiveFilter] = useState(isNavbar ? 'all' : 'today');
+  const [activePaymentStatusFilter, setActivePaymentStatusFilter] =
+    useState('all');
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery), 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+  const [hasNextPage, setHasNextPage] = useState(true);
+  const [loading, setLoading] = useState(true); // Start with true to show skeleton immediately
+  const [initialLoad, setInitialLoad] = useState(true); // New state to track initial load
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState(null);
+
+  const pageRef = useRef(1);
+  const isFetchingRef = useRef(false);
+  const loadedType = useRef(null);
+  const requestRef = useRef(0);
+  const loadMoreAllowed = useRef(false);
+
+  // Fuse options
+  const fuseOptions = useMemo(() => ({
+    includeScore: true,
+    includeMatches: true,
+    threshold: 0.45,
+    minMatchCharLength: 1,
+    keys: purchase
+      ? [
+          { name: 'vendorName', weight: 0.6 },
+          { name: 'vendorMobile', weight: 0.4 },
+          { name: 'invoiceNumber', weight: 0.5 },
+        ]
+      : [
+          { name: 'customerName', weight: 0.6 },
+          { name: 'customerMobile', weight: 0.4 },
+          { name: 'invoiceNumber', weight: 0.5 },
+        ],
+  }), [purchase]);
+
+  const fetchPage = useCallback(
+    async (pageToLoad = 1, { reset = false, preservePages = false } = {}) => {
+      if (!canView) return;
+      if (isFetchingRef.current) return;
+      const loadedPages = preservePages ? pageRef.current : 1;
+      const request = ++requestRef.current;
+      isFetchingRef.current = true;
+      setLoading(true);
+      setError(null);
+
+      try {
+        // Remove filter from API call - we'll filter on frontend
+        const responses = await Promise.all(
+          Array.from({ length: loadedPages }, (_, index) => api.get(
+            `/${purchase ? 'purchase' : 'invoice'}?page=${preservePages ? index + 1 : pageToLoad}&limit=500`,
+          )),
+        );
+        const last = responses[responses.length - 1];
+        const res = responses.every(response => response?.success && response.data?.docs)
+          ? { ...last, data: { ...last.data, docs: responses.flatMap(response => response.data.docs) } }
+          : { success: false };
+        if (request !== requestRef.current) return;
+        // console.log('Response:', res);
+        if (res?.success && res.data?.docs) {
+          loadedType.current = purchase;
+          setAllTransactions(previous => reset ? res.data.docs : appendUniqueById(previous, res.data.docs));
+
+          // Apply current filter to all transactions
+          // We now apply search & date filters in a debounced effect below
+
+          setHasNextPage(Boolean(res.data?.hasNextPage) && res.data.docs.length > 0 && (reset || (Number(res.data?.page) || pageToLoad) > pageRef.current));
+          pageRef.current = Number(res.data?.page) || pageToLoad;
+        } else {
+          setHasNextPage(false);
+          setError('Unable to load transactions. Pull down to retry.');
+        }
+      } catch (e) {
+        if (request !== requestRef.current) return;
+        setHasNextPage(false);
+        setError(e?.message || 'Failed to load transactions');
+      } finally {
+        if (request === requestRef.current) {
+          isFetchingRef.current = false;
+          setInitialLoad(false);
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [canView, purchase],
+  );
+
+
+  // Helper to build highlighted parts for matched text
   // Debounced filter application (date filter -> payment status filter -> fuse search)
   const applyFilters = useCallback(() => {
     const dateFiltered = filterTransactionsByDate(
@@ -265,12 +374,7 @@ const Transactions = ({ isNavbar = true }) => {
 
     const rawQuery = (debouncedSearch || '').trim();
     if (!rawQuery) {
-      // no search - clear matches
-      const plain = paymentStatusFiltered.map(item => ({
-        ...item,
-        _matches: [],
-      }));
-      setFilteredTransactions(plain);
+      setFilteredTransactions(paymentStatusFiltered);
       return;
     }
 
@@ -308,7 +412,10 @@ const Transactions = ({ isNavbar = true }) => {
           if (mobIndices.length)
             matches.push({ key: 'customerMobile', indices: mobIndices });
 
-          if (matches.length > 0) {
+          const hasScannedItem = (item.items || []).some(line =>
+            productHasBarcode(line, rawQuery),
+          );
+          if (matches.length > 0 || hasScannedItem) {
             return { ...item, _matches: matches };
           }
           return null;
@@ -330,15 +437,28 @@ const Transactions = ({ isNavbar = true }) => {
     applyFilters();
   }, [applyFilters]);
 
+  const transactionTypeRef = useRef(purchase);
   const fetchPageRef = useRef(fetchPage);
   fetchPageRef.current = fetchPage;
   useFocusEffect(
     useCallback(() => {
       if (!canView) return;
-      // Re-entering with a different transaction type needs a fresh first page.
-      void purchase;
-      pageRef.current = 1;
-      fetchPageRef.current(1, { reset: true });
+      // Keep loaded pages on return; switching transaction type starts fresh.
+      if (transactionTypeRef.current !== purchase) {
+        transactionTypeRef.current = purchase;
+        pageRef.current = 1;
+      }
+      // Keep existing cards interactive while the stack returns to the list.
+      const refresh = () => fetchPageRef.current(1, { reset: true, preservePages: true });
+      let timer;
+      if (loadedType.current === purchase) timer = setTimeout(refresh, 750);
+      else refresh();
+      return () => {
+        clearTimeout(timer);
+        requestRef.current += 1;
+        isFetchingRef.current = false;
+        loadMoreAllowed.current = false;
+      };
     }, [canView, purchase]),
   );
 
@@ -349,347 +469,13 @@ const Transactions = ({ isNavbar = true }) => {
   };
 
   const onEndReached = () => {
-    if (!hasNextPage || isFetchingRef.current) return;
+    if (!loadMoreAllowed.current || !hasNextPage || isFetchingRef.current) return;
     fetchPage(pageRef.current + 1, { reset: false });
   };
 
-  // Helper to format customer display text
-  const getCustomerDisplayName = transaction => {
-    const name = transaction?.customerName?.trim();
-    const mobile = transaction?.customerMobile?.trim();
-
-    if (!name && !mobile) {
-      return 'No Customer Found'; // Both empty
-    }
-    if (name) {
-      return name; // Has name
-    }
-    return mobile; // Has mobile only
-  };
-
-  const getCustomerDisplayMobile = transaction => {
-    const mobile = transaction?.customerMobile?.trim();
-    return mobile || 'No Customer Found';
-  };
-
-  // Vendor display helpers for purchases
-  const getVendorDisplayName = t => {
-    const name = t?.vendorName?.trim();
-    const mobile = t?.vendorMobile?.trim();
-
-    if (!name && !mobile) return 'No Vendor Found';
-    if (name) return name;
-    return mobile;
-  };
-
-  const getVendorDisplayMobile = t => {
-    const mobile = t?.vendorMobile?.trim();
-    return mobile || 'No Vendor Found';
-  };
-
-  const renderTransactionCard = ({ item: t }) => {
-    // Switch between customer and vendor
-    const displayName = purchase
-      ? getVendorDisplayName(t)
-      : getCustomerDisplayName(t);
-
-    const displayMobile = purchase
-      ? getVendorDisplayMobile(t)
-      : getCustomerDisplayMobile(t);
-
-    const showPhoneIcon = purchase
-      ? !t?.vendorName?.trim()
-      : !t?.customerName?.trim();
-
-    return (
-      <Card
-        style={styles.card}
-        contentStyle={{
-          paddingHorizontal: 16,
-          paddingTop: 12,
-          paddingBottom: 0,
-        }}
-        mode="outlined"
-        onPress={() => {
-          navigation.navigate(purchase ? 'PurchaseDetail' : 'InvoiceDetail', {
-            [purchase ? 'purchaseId' : 'invoiceId']: t._id,
-          });
-        }}
-      >
-        {/* Header with Customer + Invoice Number */}
-        <View style={styles.header}>
-          <View style={{ flex: 1 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              {(purchase ? !t?.vendorName : !t?.customerName) && (
-                <Icon
-                  source="phone"
-                  size={16}
-                  color={theme.colors.onSurfaceVariant}
-                />
-              )}
-              <Text
-                variant="titleMedium"
-                style={{ marginLeft: !t?.customerName ? 4 : 0 }}
-              >
-                {displayName === 'XXXX'
-                  ? // Don't highlight XXXX placeholder
-                    'XXXX'
-                  : renderHighlightedText(
-                      displayName,
-                      purchase
-                        ? t.vendorName?.trim()
-                          ? 'vendorName'
-                          : 'vendorMobile'
-                        : t.customerName?.trim()
-                        ? 'customerName'
-                        : 'customerMobile',
-                      t._matches,
-                    )}
-              </Text>
-            </View>
-          </View>
-
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            {/* Edited Indicator Tag */}
-            {t.edited && (
-              <View
-                style={[
-                  styles.tag,
-                  { backgroundColor: theme.colors.secondaryContainer },
-                ]}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  {/* <Icon
-                  source="pencil-outline"
-                  size={10}
-                  color={theme.colors.secondary}
-                /> */}
-                  <Text
-                    style={[
-                      styles.tagText,
-                      {
-                        color: theme.colors.secondary,
-                        fontSize: 10,
-                        fontWeight: '600',
-                        letterSpacing: 0.2,
-                        marginLeft: 4,
-                      },
-                    ]}
-                  >
-                    Edited
-                  </Text>
-                </View>
-              </View>
-            )}
-            <Text variant="titleSmall" style={styles.invoiceId}>
-              #
-              {renderHighlightedText(
-                String(t.invoiceNumber || ''),
-                'invoiceNumber',
-                t._matches,
-              )}
-            </Text>
-          </View>
-        </View>
-        <View style={{ justifyContent: 'space-between', flexDirection: 'row' }}>
-          <View>
-            {(purchase ? t.vendorMobile : t.customerMobile) && (
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  marginTop: 2,
-                }}
-              >
-                <Icon
-                  source="phone"
-                  size={14}
-                  color={theme.colors.onSurfaceVariant}
-                />
-                <Text variant="labelSmall" style={{ marginLeft: 4 }}>
-                  {displayMobile === 'XXXX'
-                    ? // Don't highlight XXXX placeholder
-                      'XXXX'
-                    : renderHighlightedText(
-                        displayMobile,
-                        purchase ? 'vendorMobile' : 'customerMobile',
-                        t._matches,
-                      )}
-                </Text>
-              </View>
-            )}
-          </View>
-          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
-            {t.status !== 'active' && (
-              <View
-                style={[styles.tag, { backgroundColor: theme.colors.error }]}
-              >
-                <Text
-                  style={[
-                    styles.tagText,
-                    {
-                      color: theme.colors.surface,
-                      fontSize: 12,
-                      fontWeight: '600',
-                    },
-                  ]}
-                >
-                  {String(t.status || '').toUpperCase()}
-                </Text>
-              </View>
-            )}
-            {!purchase && (
-              <View
-                style={[
-                  styles.tag,
-                  { backgroundColor: theme.colors.surfaceVariant },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.tagText,
-                    { color: theme.colors.onSurface, fontSize: 12 },
-                  ]}
-                >
-                  {String(t.type || '').toUpperCase()}
-                </Text>
-              </View>
-            )}
-            <View
-              style={[
-                styles.tag,
-                {
-                  backgroundColor:
-                    t.paymentStatus === 'paid'
-                      ? '#4CAF50'
-                      : t.paymentStatus === 'unpaid'
-                      ? '#FF5722'
-                      : '#8B8000',
-                },
-              ]}
-            >
-              <Text
-                style={[styles.tagText, { color: '#ffffff', fontSize: 12 }]}
-              >
-                {String(t.paymentStatus || '').toUpperCase()}
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        {/* Date (left) and Amount (right) */}
-        <View
-          style={{
-            flexDirection: 'row',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          }}
-        >
-          {/* Date (left) */}
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Icon
-              source="calendar"
-              size={12}
-              color={theme.colors.onSurfaceVariant}
-            />
-            <Text variant="labelSmall" style={styles.date}>
-              {format(
-                new Date(purchase ? t.updatedAt : t.updatedAt),
-                'dd MMM yyyy, hh:mm a',
-              )}
-            </Text>
-          </View>
-
-          {/* Amount (right) */}
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Icon
-              source="currency-inr"
-              size={16}
-              color={theme.colors.primary}
-              style={{ marginRight: 4 }}
-            />
-            <Text
-              variant="labelLarge"
-              style={{ fontWeight: 'bold', color: theme.colors.primary }}
-            >
-              {Number(t.grandTotal || 0).toFixed(2)}
-            </Text>
-          </View>
-        </View>
-
-        {/* Address */}
-        {/* {t.customerAddress ? (
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            marginBottom: 8,
-          }}
-        >
-          <Icon
-            source="map-marker"
-            size={14}
-            color={theme.colors.onSurfaceVariant}
-          />
-          <Text
-            style={{
-              marginLeft: 4,
-              color: theme.colors.onSurfaceVariant,
-              fontSize: 13,
-              flexShrink: 1,
-            }}
-            numberOfLines={1}
-            ellipsizeMode="tail"
-          >
-            {t.customerAddress}
-          </Text>
-        </View>
-      ) : null} */}
-
-        {/* Totals and Status */}
-        <View style={styles.details}>
-          {/* <View style={styles.amount}>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Icon
-              source="credit-card-outline"
-              size={16}
-              color={theme.colors.onSurfaceVariant}
-            />
-            <Text variant="labelLarge" style={{ marginLeft: 4 }}>
-              Status
-            </Text>
-          </View>
-          <Text
-            variant="labelLarge"
-            style={{
-              color: t.paymentStatus === 'paid' ? 'green' : theme.colors.error,
-              textTransform: 'capitalize',
-            }}
-          >
-            {t.paymentStatus}
-          </Text>
-        </View> */}
-        </View>
-
-        {/* <Divider style={styles.divider} /> */}
-
-        {/* Actions */}
-        {/* <View style={styles.actions}>
-        <IconButton icon="printer" size={20} iconColor={theme.colors.primary} />
-        <IconButton
-          icon="share-variant"
-          size={20}
-          iconColor={theme.colors.primary}
-        />
-        <IconButton
-          icon="dots-vertical"
-          size={20}
-          iconColor={theme.colors.primary}
-        />
-      </View> */}
-      </Card>
-    );
-  };
+  const renderTransactionCard = useCallback(({ item }) => (
+    <TransactionCard item={item} navigation={navigation} purchase={purchase} />
+  ), [navigation, purchase]);
 
   const renderEmptyState = () => {
     if (loading || refreshing) return null;
@@ -738,18 +524,18 @@ const Transactions = ({ isNavbar = true }) => {
       if (isNavbar) return null;
 
       return (
-        <View style={styles.emptyActionContainer}>
+        <TourTarget hint="Start your first invoice here." style={styles.emptyActionContainer}>
           <Button
             mode="outlined"
             icon="invoice-plus"
-            onPress={() => navigation.navigate('NewSale')}
+            onPress={() => navigation.navigate('NewSale', { mode: 'create' })}
             iconColor="white"
             theme={{ roundness: 12 }}
             size={24}
           >
             Create Invoice
           </Button>
-        </View>
+        </TourTarget>
       );
     };
 
@@ -786,7 +572,7 @@ const Transactions = ({ isNavbar = true }) => {
         />
       )}
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-        {isNavbar && <Navbar title={purchase ? 'Purchases' : 'Invoices'} />}
+        {isNavbar && <Navbar title={purchase ? 'Purchases' : 'Invoices'} showSettings={!purchase} />}
         {!isNavbar && <CarouselSlider />}
         {!canView ? (
           <View style={{ flex: 1 }}>
@@ -798,8 +584,8 @@ const Transactions = ({ isNavbar = true }) => {
         ) : (
           <>
             {/* Search Bar */}
-            <View style={styles.searchContainer}>
-              <Searchbar
+            <TourTarget hint="Find an invoice by customer name, phone or invoice number." style={[styles.searchContainer, !purchase && styles.invoiceSearch]}>
+              <VoiceSearchbar
                 placeholder="Search by name, phone, or invoice number..."
                 onChangeText={setSearchQuery}
                 value={searchQuery}
@@ -808,11 +594,11 @@ const Transactions = ({ isNavbar = true }) => {
                 iconColor={theme.colors.onSurfaceVariant}
                 enablesReturnKeyAutomatically
               />
-            </View>
+            </TourTarget>
 
             {/* Date Filters - Only show if there are transactions */}
             {allTransactions.length > 0 && (
-              <View style={{}}>
+              <TourTarget hint="Narrow the list to a time period." style={{}}>
                 <FlatList
                   data={FILTERS}
                   keyExtractor={item => item.value}
@@ -835,12 +621,12 @@ const Transactions = ({ isNavbar = true }) => {
                     </Chip>
                   )}
                 />
-              </View>
+              </TourTarget>
             )}
 
             {/* Payment Status Filters - Only show if there are transactions */}
             {allTransactions.length > 0 && (
-              <View style={{}}>
+              <TourTarget hint="Filter invoices by payment status." style={{}}>
                 <FlatList
                   data={PAYMENT_STATUS_FILTERS}
                   keyExtractor={item => item.value}
@@ -867,32 +653,35 @@ const Transactions = ({ isNavbar = true }) => {
                     </Chip>
                   )}
                 />
-              </View>
+              </TourTarget>
             )}
 
             {/* List */}
             {initialLoad ? (
               <TransactionsSkeleton count={5} />
             ) : (
-              <FlatList
+              <FlashList
                 data={filteredTransactions}
-                keyExtractor={item => item._id}
+                drawDistance={480}
+                maintainVisibleContentPosition={scrollPosition}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                style={{ flex: 1 }}
+                keyExtractor={transactionKey}
                 renderItem={renderTransactionCard}
                 contentContainerStyle={[
                   filteredTransactions.length === 0
                     ? styles.emptyListContainer
                     : styles.list,
-                  { paddingBottom: 100 + bottom },
+                  { paddingBottom: isNavbar ? 96 + bottom : 164 + Math.max(bottom, 12) },
                 ]}
                 onEndReached={onEndReached}
+                onScrollBeginDrag={() => { loadMoreAllowed.current = true; }}
                 onEndReachedThreshold={0.25}
                 refreshing={refreshing}
                 onRefresh={onRefresh}
                 showsVerticalScrollIndicator={false}
                 ListEmptyComponent={renderEmptyState}
-                ListHeaderComponent={
-                  loading ? <View style={{ height: 10 }} /> : null
-                }
               />
             )}
 
@@ -904,29 +693,39 @@ const Transactions = ({ isNavbar = true }) => {
           </>
         )}
       </View>
-      <FAB
-        style={[
-          styles.fab,
-          {
-            backgroundColor: theme.colors.primary,
-            bottom: isNavbar ? bottom : 68 + Math.max(bottom, 12),
-          },
-        ]}
-        icon={purchase ? 'cart-plus' : 'invoice-plus'}
-        color="white"
-        onPress={() => navigation.navigate(purchase ? 'Purchase' : 'NewSale')}
-      />
+      <BillActions
+        navigation={navigation}
+        purchase={purchase}
+        showAutomatic={canView && hasPermission(purchase ? permissions.CAN_CREATE_PURCHASES : permissions.CAN_CREATE_INVOICES)}
+        offset={isNavbar ? bottom + 16 : 84 + Math.max(bottom, 12)}
+      >
+        <FAB
+          style={{ backgroundColor: theme.colors.primary }}
+          icon={purchase ? 'cart-plus' : 'invoice-plus'}
+          accessibilityLabel={purchase ? 'New purchase' : 'New invoice'}
+          color="white"
+          onPress={() =>
+            purchase
+              ? navigation.navigate('Purchase')
+              : navigation.navigate('NewSale', { mode: 'create' })
+          }
+        />
+      </BillActions>
     </>
   );
 };
 
 const styles = StyleSheet.create({
+  invoiceSearch: { marginTop: 8 },
   searchContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
     paddingHorizontal: 12,
     paddingVertical: 2,
     backgroundColor: 'transparent',
   },
   searchBar: {
+    flex: 1,
     elevation: 0,
     borderRadius: 12,
   },
@@ -945,54 +744,60 @@ const styles = StyleSheet.create({
     paddingTop: 4,
   },
   card: {
+    elevation: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
     marginBottom: 8,
-    borderRadius: 12,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-  },
-  dateSale: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 12,
-  },
-  tag: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-    alignSelf: 'flex-start',
+    borderWidth: 1,
+    borderRadius: 14,
     overflow: 'hidden',
   },
-  tagText: {
-    fontWeight: '500',
-  },
-  invoiceId: {
-    letterSpacing: 0.4,
-    fontStyle: 'italic',
-  },
-  details: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 4,
-  },
-  amount: {
+  cardBody: {
     flex: 1,
+    minHeight: 94,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 12,
   },
-  date: {
-    letterSpacing: 0.4,
-    marginLeft: 4,
-  },
-  actions: {
+  cardRow: {
+    minHeight: 51,
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: 8,
   },
-  divider: {
-    marginTop: 8,
-    marginBottom: 6,
+  sideColumn: { flex: 1, minWidth: 0 },
+  partyName: { fontSize: 14, lineHeight: 18, fontWeight: '700' },
+  numberColumn: { maxWidth: '38%', alignItems: 'center', gap: 2 },
+  invoiceId: { fontSize: 13, lineHeight: 18, textAlign: 'center', fontWeight: '700' },
+  total: { fontSize: 15, lineHeight: 18, fontWeight: '700', textAlign: 'right' },
+  inline: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '100%' },
+  detailText: { flexShrink: 1, fontSize: 11, lineHeight: 15 },
+  metaRow: {
+    minHeight: 28,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 4,
+    marginTop: 6,
+    paddingTop: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
+  tag: {
+    fontSize: 10,
+    fontWeight: '600',
+    lineHeight: 14,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'transparent',
+    overflow: 'hidden',
+  },
+  paid: { color: '#206A33', backgroundColor: '#E8F5E9', borderColor: '#4CAF50' },
+  unpaid: { color: '#B42318', backgroundColor: '#FFEBEE', borderColor: '#F44336' },
+  partial: { color: '#92400E', backgroundColor: '#FFF3E0', borderColor: '#FF9800' },
+  history: { marginRight: 8, borderRadius: 24 },
   emptyContainer: {
     flex: 1,
     justifyContent: 'center',
@@ -1023,12 +828,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingVertical: 8,
     paddingHorizontal: 16,
-  },
-  fab: {
-    position: 'absolute',
-    margin: 16,
-    right: 0,
-    bottom: 0,
   },
 });
 

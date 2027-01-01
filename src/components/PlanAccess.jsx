@@ -1,17 +1,27 @@
-import React, { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { StyleSheet, View, BackHandler } from 'react-native';
 import { ActivityIndicator, Button, Dialog, Icon, Portal, Text, useTheme } from 'react-native-paper';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useIsFocused } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 
 function PlanDialog({ feature, onDismiss, onContinue }) {
   const { planStatus, fetchSubscription, authState } = useAuth();
   const navigation = useNavigation();
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (!feature || !focused) return;
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      onDismiss();
+      return true;
+    });
+    return () => listener.remove();
+  }, [feature, focused, onDismiss]);
   const blocked = planStatus === 'none';
   const loading = planStatus === 'loading';
+  if (!feature || !focused) return null;
   return (
     <Portal>
-      <Dialog visible={!!feature} onDismiss={onDismiss}>
+      <Dialog visible={!!feature} onDismiss={onDismiss} dismissableBackButton>
         <Dialog.Icon icon={blocked ? 'crown' : 'store-outline'} />
         <Dialog.Title>{blocked ? `${feature} is blocked` : loading ? 'Checking your plan' : planStatus === 'error' ? 'Unable to check your plan' : 'Your plan is ready'}</Dialog.Title>
         <Dialog.Content>
@@ -35,14 +45,18 @@ function PlanDialog({ feature, onDismiss, onContinue }) {
 export function usePlanAccess() {
   const { planStatus } = useAuth();
   const [pending, setPending] = useState(null);
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (!focused) setPending(null);
+  }, [focused]);
   return {
     planStatus,
     guard: (feature, action) => {
-      if (planStatus === 'active') action();
+      if (planStatus === 'active') { setPending(null); action(); }
       else setPending({ feature, action });
     },
-    planModal: <PlanDialog feature={pending?.feature} onDismiss={() => setPending(null)}
-      onContinue={() => { const action = pending?.action; setPending(null); action?.(); }} />,
+    planModal: focused && pending ? <PlanDialog feature={pending.feature} onDismiss={() => setPending(null)}
+      onContinue={() => { const action = pending?.action; setPending(null); action?.(); }} /> : null,
   };
 }
 

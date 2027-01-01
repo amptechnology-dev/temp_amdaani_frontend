@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, { useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -58,7 +59,7 @@ export default function CreateStoreScreen({ navigation }) {
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <Button icon="arrow-left" disabled={busy} onPress={() => navigation.goBack()}>Back</Button>
           <Text variant="headlineMedium">Create a new store</Text>
-          <Text>Fields marked * are required.</Text>
+          <TourTarget hint="Complete each starred field for the new store."><Text>Fields marked * are required.</Text></TourTarget>
           {fields.map(([key, label, required]) => (
             <TextInput key={key} mode="outlined" label={label + (required ? ' *' : ' (optional)')}
               value={form[key] || ''} disabled={busy}
@@ -67,7 +68,7 @@ export default function CreateStoreScreen({ navigation }) {
               onChangeText={value => setForm(previous => ({ ...previous, [key]: value }))} />
           ))}
           {!!error && <Text accessibilityRole="alert" style={{ color: theme.colors.error }}>{error}</Text>}
-          <Button mode="contained" loading={busy} disabled={busy} onPress={submit}>Create store</Button>
+          <TourTarget hint="Check the business details before creating the store."><Button mode="contained" loading={busy} disabled={busy} onPress={submit}>Create store</Button></TourTarget>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

@@ -3,17 +3,21 @@ import { BlurView } from '@react-native-community/blur';
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { IconButton, Text, useTheme } from 'react-native-paper';
+import { useAuth, permissions } from '../context/AuthContext';
 
 const Navbar = ({
   title,
   containerStyle,
   showBackButton = true,
+  showSettings = false,
   rightComponent,
   onBackPress,
   help, // can be boolean or object/string like { tag: 'Home' } or 'Home'
 }) => {
   const navigation = useNavigation();
   const theme = useTheme();
+  const { authState, hasPermission } = useAuth();
+  const canShowSettings = showSettings && authState?.isAuthenticated && hasPermission(permissions.CAN_MANAGE_SETTINGS);
 
   const handleBack = () => {
     if (onBackPress) {
@@ -83,6 +87,17 @@ const Navbar = ({
 
           <View style={styles.rightContainer}>
             {rightComponent}
+            {canShowSettings && (
+              <IconButton
+                icon="cog-outline"
+                accessibilityLabel="Settings"
+                size={20}
+                onPress={() => navigation.navigate('Settings')}
+                containerColor={chip}
+                iconColor={theme.colors.onSurface}
+                style={styles.helpButton}
+              />
+            )}
             {help && (
               <IconButton
                 icon="help-circle-outline"
@@ -103,23 +118,23 @@ const Navbar = ({
 const styles = StyleSheet.create({
   shadow: {
     marginHorizontal: 12,
-    marginTop: 8,
-    marginBottom: 6,
-    borderRadius: 28,
+    marginTop: 4,
+    marginBottom: 4,
+    borderRadius: 24,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.12,
     shadowRadius: 20,
   },
   glass: {
-    borderRadius: 28,
+    borderRadius: 24,
     overflow: 'hidden',
     borderWidth: StyleSheet.hairlineWidth * 2,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 56,
+    minHeight: 52,
     paddingHorizontal: 8,
   },
   backButton: {
@@ -131,7 +146,7 @@ const styles = StyleSheet.create({
     marginLeft: 4,
   },
   title: {
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '600',
     flex: 1,
     letterSpacing: 0.2,

@@ -1,3 +1,7 @@
+import { commandDates } from '../../utils/commandDates';
+import { TourTarget } from '../../components/TourTarget';
+import { VoiceSearchInput } from '../../components/VoiceSearch';
+import GraphLoader from '../../components/GraphLoader';
 import React, {
   useState,
   useMemo,
@@ -44,6 +48,14 @@ import {
   useFocusEffect,
   useNavigation,
 } from '@react-navigation/native';
+import {
+  ReportScreen,
+  ReportFilters,
+  DateRangeFilter,
+  PresetChips,
+  GenerateButton,
+  SummaryCard,
+} from '../../components/ReportLayout';
 
 const PurchaseReport = () => {
   const theme = useTheme();
@@ -534,6 +546,14 @@ const PurchaseReport = () => {
   // ─── Dashboard flags ──────────────────────────────────────────────────────
   useEffect(() => {
     const today = new Date();
+    const dates = commandDates({ from: route.params?.from, to: route.params?.to });
+    if (dates) {
+      const { start, end } = dates;
+      setStartDate(start);
+      setEndDate(end);
+      setActiveRange(null);
+      return;
+    }
     if (dashboardFlag) {
       setActiveRange(null);
       const currentMonth = today.getMonth() + 1;
@@ -559,6 +579,8 @@ const PurchaseReport = () => {
       setEndDate(today);
     }
   }, [
+    route.params?.from,
+    route.params?.to,
     dashboardFlag,
     dashboardWeeklyFlag,
     dashboardMonthlyFlag,
@@ -1066,7 +1088,7 @@ const PurchaseReport = () => {
           }
         >
           {/* Header: Supplier + Invoice Number */}
-          <View style={styles.cardHeader}>
+          <TourTarget hint="Identify the purchase bill and supplier." style={styles.cardHeader}>
             <View style={{ flex: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 {!item?.vendorName && (
@@ -1107,7 +1129,7 @@ const PurchaseReport = () => {
               {'#'}
               {item.invoiceNumber || item._id}
             </Text>
-          </View>
+          </TourTarget>
 
           {/* Date + SL tag */}
           <View style={styles.cardMeta}>
@@ -1137,7 +1159,7 @@ const PurchaseReport = () => {
           </View>
 
           {/* Details row */}
-          <View style={styles.cardDetails}>
+          <TourTarget hint="Check the amounts for this purchase." style={styles.cardDetails}>
             <View style={styles.detailCol}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <Icon
@@ -1192,7 +1214,7 @@ const PurchaseReport = () => {
                 {item.paymentStatus || '-'}
               </Text>
             </View>
-          </View>
+          </TourTarget>
         </Card>
       );
     },
@@ -1201,36 +1223,16 @@ const PurchaseReport = () => {
 
   // ─── Render ───────────────────────────────────────────────────────────────
   return (
-    <SafeAreaView
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
+    <ReportScreen
+      title="Purchase Report"
+      onExportPDF={exportPDF}
+      onExportExcel={exportExcel}
+      exportDisabled={!purchases.length || loading}
     >
-      <Navbar
-        showBackButton
-        title="Purchase Report"
-        rightComponent={
-          <>
-            <IconButton
-              icon="file-pdf-box"
-              iconColor="red"
-              onPress={exportPDF}
-              disabled={!purchases.length || loading}
-              accessibilityLabel="Export PDF"
-            />
-            <IconButton
-              icon="file-excel"
-              iconColor="green"
-              onPress={exportExcel}
-              disabled={!purchases.length || loading}
-              accessibilityLabel="Export Excel"
-            />
-          </>
-        }
-      />
-
-      {/* ── Filters ── */}
-      <View style={[styles.header, compact && { paddingHorizontal: 12 }]}>
+      <ReportFilters>
         <View style={{ position: 'relative', zIndex: 10 }}>
-          <TextInput
+          <VoiceSearchInput
+            searchBar
             mode="outlined"
             placeholder="Search invoice no, vendor name or mobile"
             value={searchText}
@@ -1297,51 +1299,30 @@ const PurchaseReport = () => {
             </Card>
           )}
         </View>
-        {/* Date range row */}
-        <View style={[styles.row, compact && { gap: 6 }]}>
-          <Button
-            mode="outlined"
-            onPress={() => {
-              setActiveRange(null);
-              setPickerMode('start');
-            }}
-            style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
-            icon="calendar-start"
-            contentStyle={{ flexDirection: 'row-reverse' }}
-          >
-            {startDate ? formatDate(startDate) : 'Start Date'}
-          </Button>
-          <Button
-            mode="outlined"
-            onPress={() => {
-              setActiveRange(null);
-              setPickerMode('end');
-            }}
-            style={[styles.dateBtn, compact && { paddingHorizontal: 0 }]}
-            icon="calendar-end"
-            contentStyle={{ flexDirection: 'row-reverse' }}
-          >
-            {endDate ? formatDate(endDate) : 'End Date'}
-          </Button>
-          <IconButton
-            icon="calendar-remove"
-            mode="contained-tonal"
-            size={20}
-            onPress={() => {
-              setActiveRange(null);
-              setStartDate(null);
-              setEndDate(null);
-              setPaymentMethod(null);
-              setPaymentStatusFilter(null);
-              setPurchaseStatus(null);
-              setActiveDropdown(null);
-              clearSearch();
-            }}
-            style={styles.iconBtn}
-            disabled={loading || (!startDate && !endDate)}
-            accessibilityLabel="Clear date range"
-          />
-        </View>
+        <DateRangeFilter
+          startDate={startDate}
+          endDate={endDate}
+          formatDate={formatDate}
+          onPressStart={() => {
+            setActiveRange(null);
+            setPickerMode('start');
+          }}
+          onPressEnd={() => {
+            setActiveRange(null);
+            setPickerMode('end');
+          }}
+          onClear={() => {
+            setActiveRange(null);
+            setStartDate(null);
+            setEndDate(null);
+            setPaymentMethod(null);
+            setPaymentStatusFilter(null);
+            setPurchaseStatus(null);
+            setActiveDropdown(null);
+            clearSearch();
+          }}
+          clearDisabled={loading || (!startDate && !endDate)}
+        />
 
         {/* Quick day/week range — segmented "Today | Yesterday | This Week" filter */}
         <SegmentedButtons
@@ -1372,36 +1353,13 @@ const PurchaseReport = () => {
           ]}
         />
 
-        {/* Quick range row */}
-        <View style={[styles.row, compact && { gap: 4 }]}>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyThisYear}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            This Year
-          </Button>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyThisMonth}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            This Month
-          </Button>
-          <Button
-            mode="outlined"
-            compact
-            onPress={applyPreviousMonth}
-            style={{ flex: 1 }}
-            labelStyle={{ fontSize: 11 }}
-          >
-            Prev Month
-          </Button>
-        </View>
+        <PresetChips
+          presets={[
+            { label: 'This Year', onPress: applyThisYear },
+            { label: 'This Month', onPress: applyThisMonth },
+            { label: 'Prev Month', onPress: applyPreviousMonth },
+          ]}
+        />
 
         {/* Dropdown filters — Payment Mode / Payment Status / Purchase Status */}
         <View style={[styles.row, compact && { gap: 4 }]}>
@@ -1421,38 +1379,24 @@ const PurchaseReport = () => {
           ))}
         </View>
 
-        {/* Generate row */}
-        <View style={[styles.row, compact && { gap: 6 }]}>
-          <Button
-            mode="contained"
-            onPress={fetchPurchases}
-            disabled={
-              !startDate &&
-              !endDate &&
-              !paymentMethod &&
-              !paymentStatusFilter &&
-              !purchaseStatus &&
-              !invoiceSearch
-            }
-            style={{ flex: 1 }}
-            icon={loading ? 'progress-clock' : 'refresh'}
-            labelStyle={{
-              color:
-                !startDate && !endDate
-                  ? theme.colors.onBackground
-                  : theme.colors.onSurface,
-            }}
-          >
-            {loading ? 'Loading...' : 'Generate'}
-          </Button>
-        </View>
-      </View>
+        <GenerateButton
+          loading={loading}
+          onPress={fetchPurchases}
+          disabled={
+            !startDate &&
+            !endDate &&
+            !paymentMethod &&
+            !paymentStatusFilter &&
+            !purchaseStatus &&
+            !invoiceSearch
+          }
+        />
+      </ReportFilters>
 
       {/* ── Body ── */}
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator />
-          <Text style={styles.mt8}>Loading...</Text>
+          <GraphLoader label="Loading report…" />
         </View>
       ) : purchases.length === 0 ? (
         <View style={styles.center}>
@@ -1462,52 +1406,13 @@ const PurchaseReport = () => {
         </View>
       ) : (
         <>
-          {/* Summary card */}
-          <View style={styles.summaryWrap}>
-            <Card mode="elevated" style={styles.summaryCard}>
-              <Card.Content style={styles.summaryContent}>
-                <View style={styles.summaryHeader}>
-                  <Text variant="labelSmall" style={styles.summaryLabel}>
-                    Range
-                  </Text>
-                  <Text
-                    variant="titleSmall"
-                    numberOfLines={1}
-                    style={styles.summaryValue}
-                  >
-                    {formattedRange}
-                  </Text>
-                </View>
-                <View
-                  style={[styles.hr, { backgroundColor: theme.colors.outline }]}
-                />
-                <View style={styles.summaryRow}>
-                  <View style={styles.summaryCol}>
-                    <Text variant="labelSmall" style={styles.summaryLabel}>
-                      Grand Total
-                    </Text>
-                    <Text variant="titleMedium" style={styles.summaryValue}>
-                      ₹{totals.grandTotal.toFixed(2)}
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.vDivider,
-                      { backgroundColor: theme.colors.outline },
-                    ]}
-                  />
-                  <View style={styles.summaryCol}>
-                    <Text variant="labelSmall" style={styles.summaryLabel}>
-                      Count
-                    </Text>
-                    <Text variant="titleMedium" style={styles.summaryValue}>
-                      {totals.count}
-                    </Text>
-                  </View>
-                </View>
-              </Card.Content>
-            </Card>
-          </View>
+          <SummaryCard
+            period={formattedRange}
+            stats={[
+              { label: 'Grand Total', value: `₹${totals.grandTotal.toFixed(2)}` },
+              { label: 'Count', value: String(totals.count) },
+            ]}
+          />
 
           <FlatList
             data={purchases}
@@ -1609,7 +1514,7 @@ const PurchaseReport = () => {
           </Dialog.Actions>
         </Dialog>
       </Portal>
-    </SafeAreaView>
+    </ReportScreen>
   );
 };
 

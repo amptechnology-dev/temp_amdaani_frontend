@@ -1,3 +1,4 @@
+import { TourTarget } from '../../components/TourTarget';
 import React, {
   useEffect,
   useState,
@@ -37,10 +38,12 @@ import Toast from 'react-native-toast-message';
 import Navbar from '../../components/Navbar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import CustomAlert from '../../components/CustomAlert';
+import { useAuth } from '../../context/AuthContext';
 
 const eventEmitter = new NativeEventEmitter(NativeModules.PrinterModule);
 
 export default function PrintPreference() {
+  const { authState } = useAuth();
   const [devices, setDevices] = useState([]);
   const [scanning, setScanning] = useState(false);
   const [mode, setMode] = useState(null);
@@ -209,7 +212,7 @@ export default function PrintPreference() {
     (async () => {
       try {
         const savedMode = await AsyncStorage.getItem('printMode');
-        if (savedMode) setMode(savedMode);
+        setMode(savedMode || authState?.user?.store?.settings?.printMode || 'a4');
 
         const saved = await AsyncStorage.getItem('selectedPrinter');
         if (saved) {
@@ -511,7 +514,7 @@ export default function PrintPreference() {
           Print Format
         </Text>
 
-        <View
+        <TourTarget hint="Choose the page format to match your printer."
           style={{
             flexDirection: 'row',
             backgroundColor: theme.colors.surfaceVariant,
@@ -563,13 +566,13 @@ export default function PrintPreference() {
               </TouchableOpacity>
             );
           })}
-        </View>
+        </TourTarget>
       </View>
 
       {/* ── Thermal printer list ── */}
       {isThermalLikeMode && (
         <View style={{ flex: 1, paddingHorizontal: 16 }}>
-          <View
+          <TourTarget hint="Review options for the selected print format."
             style={{
               flexDirection: 'row',
               alignItems: 'center',
@@ -591,7 +594,7 @@ export default function PrintPreference() {
                 disabled={scanning}
               />
             )}
-          </View>
+          </TourTarget>
 
           <FlatList
             data={listData}
@@ -721,7 +724,7 @@ export default function PrintPreference() {
       )}
 
       {/* ── Footer save button ── */}
-      <View style={{ padding: 16 }}>
+      <TourTarget hint="Save these preferences for future prints." style={{ padding: 16 }}>
         <Button
           mode="contained"
           onPress={handleSave}
@@ -731,7 +734,7 @@ export default function PrintPreference() {
         >
           Save
         </Button>
-      </View>
+      </TourTarget>
 
       <CustomAlert
         visible={customAlert.visible}

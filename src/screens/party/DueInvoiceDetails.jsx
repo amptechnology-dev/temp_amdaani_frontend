@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import { TourTarget } from '../../components/TourTarget';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   View,
   StyleSheet,
@@ -28,6 +29,7 @@ const DueInvoiceDetails = () => {
   const theme = useTheme();
 
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [customer, setCustomer] = useState(null);
   const [invoices, setInvoices] = useState([]);
@@ -36,42 +38,52 @@ const DueInvoiceDetails = () => {
   const receivePaymentBottomSheetRef = React.useRef(null);
   const navigation = useNavigation();
 
-  const fetchDueDetails = async () => {
+  const fetchDueDetails = useCallback(async () => {
+    setError('');
     try {
+      if (!id) throw new Error('Customer ID is missing.');
       const res = await api.get(`/customer/due/${id}`);
       // console.log('Due Response', res);
       if (res.success) {
         setCustomer(res.data.customer);
-        setInvoices(res.data.invoices);
+        setInvoices(res.data.invoices || []);
+      } else {
+        throw new Error(res.message || 'Unable to load due details.');
       }
     } catch (err) {
-      // console.log('Error fetching due details:', err);
+      setError(err.message || 'Unable to load due details. Please try again.');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [id]);
 
   useEffect(() => {
-    if (id) fetchDueDetails();
-  }, [id]);
+    fetchDueDetails();
+  }, [fetchDueDetails]);
 
   const onRefresh = () => {
     setRefreshing(true);
     fetchDueDetails();
   };
 
-  const handlePaymentSuccess = updatedInvoice => {
+  const handlePaymentSuccess = data => {
+    const updated = data?.updatedInvoice;
+    if (updated) {
+      setInvoices(current => current.map(invoice => invoice._id === updated._id
+        ? { ...invoice, ...updated } : invoice).filter(invoice => Number(invoice.amountDue) > 0));
+    }
+    setSelectedInvoice(null);
     fetchDueDetails();
   };
 
   const openReceivePaymentSheet = invoice => {
-    setSelectedInvoice(invoice);
+    setSelectedInvoice({ ...invoice });
     receivePaymentBottomSheetRef.current?.present();
   };
 
   const getTotalDue = () => {
-    return invoices.reduce((sum, inv) => sum + inv.amountDue, 0);
+    return invoices.reduce((sum, inv) => sum + (Number(inv.amountDue) || 0), 0);
   };
 
   const getStatusColor = status => {
@@ -162,7 +174,7 @@ const DueInvoiceDetails = () => {
               textAlign: 'center',
             }}
           >
-            Unable to load customer details. Please try again.
+            {error || 'Unable to load customer details. Please try again.'}
           </Text>
           <IconButton
             icon="refresh"
@@ -201,12 +213,17 @@ const DueInvoiceDetails = () => {
           />
         }
       >
+        <View style={styles.sectionHeaderContainer}>
+          <Text style={{ flex: 1, color: theme.colors.onSurfaceVariant }}>Outstanding invoices and payment collection</Text>
+          <Button icon="refresh" onPress={onRefresh} loading={refreshing} disabled={refreshing}>Refresh</Button>
+        </View>
+        {!!error && <Text accessibilityRole="alert" style={{ marginHorizontal: 16, color: theme.colors.error }}>{error}</Text>}
         {/* Header Summary Card */}
         <Card
           style={[styles.headerCard, { backgroundColor: theme.colors.surface }]}
         >
           <Card.Content>
-            <View style={styles.headerContent}>
+            <TourTarget hint="Check whose balance you are viewing." style={styles.headerContent}>
               <Avatar.Icon
                 size={60}
                 icon="account"
@@ -267,12 +284,13 @@ const DueInvoiceDetails = () => {
                   </View>
                 )}
               </View>
-            </View>
+            </TourTarget>
 
             <Divider style={{ marginVertical: 16 }} />
 
+            <Text style={{ marginBottom: 12, color: theme.colors.onSurfaceVariant }}>Invoices: {invoices.length}</Text>
             {/* Quick Stats */}
-            <View style={styles.statsGrid}>
+            <TourTarget hint="Compare total outstanding with unpaid and partially paid invoices." style={styles.statsGrid}>
               <View style={styles.statItem}>
                 <Text
                   variant="labelSmall"
@@ -339,7 +357,7 @@ const DueInvoiceDetails = () => {
                   {partialInvoices}
                 </Text>
               </View>
-            </View>
+            </TourTarget>
           </Card.Content>
         </Card>
 
@@ -375,7 +393,7 @@ const DueInvoiceDetails = () => {
             >
               <Card.Content>
                 {/* Invoice Header */}
-                <View style={styles.invoiceHeader}>
+                <TourTarget hint="Identify the invoice before recording a receipt." style={styles.invoiceHeader}>
                   <View style={styles.invoiceTitle}>
                     <Text
                       onPress={() =>
@@ -416,12 +434,12 @@ const DueInvoiceDetails = () => {
                   >
                     {invoice.paymentStatus.toUpperCase()}
                   </Chip>
-                </View>
+                </TourTarget>
 
                 <Divider style={{ marginVertical: 12 }} />
 
                 {/* Invoice Amounts */}
-                <View style={styles.amountsContainer}>
+                <TourTarget hint="Compare the invoice total with payments already received." style={styles.amountsContainer}>
                   <View style={styles.amountRow}>
                     <Text
                       variant="bodyMedium"
@@ -482,7 +500,7 @@ const DueInvoiceDetails = () => {
                   >
                     Receive Payment
                   </Button>
-                </View>
+                </TourTarget>
 
                 {/* Progress Bar */}
                 {invoice.paymentStatus === 'partial' && (
@@ -524,6 +542,16 @@ const DueInvoiceDetails = () => {
           );
         })}
 
+        {invoices.length > 0 && (
+          <Card style={styles.headerCard}>
+            <Card.Content>
+              <Text variant="titleMedium">Total</Text>
+              <View style={styles.amountRow}><Text>Grand Total</Text><Text>{formatCurrency(invoices.reduce((sum, invoice) => sum + (Number(invoice.grandTotal) || 0), 0))}</Text></View>
+              <View style={styles.amountRow}><Text>Paid</Text><Text style={{ color: theme.colors.primary }}>{formatCurrency(invoices.reduce((sum, invoice) => sum + (Number(invoice.amountPaid) || 0), 0))}</Text></View>
+              <View style={styles.amountRow}><Text>Due</Text><Text style={{ color: theme.colors.error, fontWeight: '700' }}>{formatCurrency(totalDue)}</Text></View>
+            </Card.Content>
+          </Card>
+        )}
         {/* Empty State */}
         {invoices.length === 0 && (
           <Card

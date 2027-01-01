@@ -1,0 +1,137 @@
+{
+  "info": {
+    "name": "Automatic billing and navigation",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base",
+      "value": "https://amdaani.v1.amptechnology.in/api"
+    },
+    {
+      "key": "invoicePrefix",
+      "value": "invoice"
+    },
+    {
+      "key": "purchasePrefix",
+      "value": "purchase"
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "invoice by voice",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/{{invoicePrefix}}/voice-parse",
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "audio",
+              "type": "file",
+              "src": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "invoice by image",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/{{invoicePrefix}}/image-parse",
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "image",
+              "type": "file",
+              "src": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Navigate by voice",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/{{invoicePrefix}}/voice-navigate",
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "audio",
+              "type": "file",
+              "src": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Navigate by text",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/{{invoicePrefix}}/voice-navigate",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"text\":\"GST report this month\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "purchase by voice",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/{{purchasePrefix}}/voice-parse",
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "audio",
+              "type": "file",
+              "src": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "purchase by image",
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/{{purchasePrefix}}/image-parse",
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "image",
+              "type": "file",
+              "src": null
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
