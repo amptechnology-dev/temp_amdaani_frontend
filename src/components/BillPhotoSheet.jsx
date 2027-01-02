@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
-  PermissionsAndroid,
   Platform,
   Pressable,
   StyleSheet,
@@ -13,25 +12,6 @@ import {
 import { CameraRoll } from '@react-native-camera-roll/camera-roll';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-
-async function allowPhotos() {
-  if (Platform.OS !== 'android') return true;
-  const permissions = [
-    Platform.Version >= 33
-      ? 'android.permission.READ_MEDIA_IMAGES'
-      : 'android.permission.READ_EXTERNAL_STORAGE',
-  ];
-  if (Platform.Version >= 34)
-    permissions.push('android.permission.READ_MEDIA_VISUAL_USER_SELECTED');
-  if (
-    (await Promise.all(permissions.map(p => PermissionsAndroid.check(p)))).some(
-      Boolean,
-    )
-  )
-    return true;
-  const result = await PermissionsAndroid.requestMultiple(permissions);
-  return Object.values(result).includes(PermissionsAndroid.RESULTS.GRANTED);
-}
 
 async function uploadAsset(node) {
   if (Platform.OS !== 'ios')
@@ -72,12 +52,10 @@ export default function BillPhotoSheet({ onClose, onPick, onSelect, dark }) {
     state.busy = true;
     setLoading(true);
     try {
-      if (!state.after && !(await allowPhotos())) {
-        setMessage(
-          'Use Gallery to choose a photo without sharing your library.',
-        );
+      if (Platform.OS === 'android') {
+        setMessage('Tap the gallery icon above to choose a photo.');
         state.after = null;
-        return;
+        return; // finally block loading false kore debe
       }
       if (!state.active) return;
       const { edges, page_info } = await CameraRoll.getPhotos({

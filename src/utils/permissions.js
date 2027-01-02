@@ -109,33 +109,12 @@ export const ensureCameraPermission = () =>
 /*                            PHOTOS / GALLERY ACCESS                         */
 /* -------------------------------------------------------------------------- */
 export const ensurePhotoPermission = async () => {
-  if (Platform.OS === "ios") {
-    const status = await check(PERMISSIONS.IOS.PHOTO_LIBRARY);
-    if (status === RESULTS.GRANTED || status === RESULTS.LIMITED) return true;
-    const next = await request(PERMISSIONS.IOS.PHOTO_LIBRARY);
-    return next === RESULTS.GRANTED || next === RESULTS.LIMITED;
-  }
+  // Android system picker e runtime permission lage na
+  if (Platform.OS === "android") return true;
 
-  const api = Platform.Version;
-  // ✅ Android 14+ uses built-in PhotoPicker, no runtime permission required
-  if (api >= 34) return true;
-
-  const perms =
-    api >= 33
-      ? [PERMISSIONS.ANDROID.READ_MEDIA_IMAGES]
-      : [PERMISSIONS.ANDROID.READ_EXTERNAL_STORAGE];
-
-  for (const perm of perms) {
-    const status = await check(perm);
-    if (status === RESULTS.GRANTED || status === RESULTS.LIMITED) return true;
-    const next = await request(perm);
-    if (next === RESULTS.GRANTED || next === RESULTS.LIMITED) return true;
-  }
-  await handleBlocked(
-    "Photos permission required",
-    "Please enable photo/media access in Settings to pick images or videos."
-  );
-  return false;
+  const status = await check(PERMISSIONS.IOS.PHOTO_LIBRARY);
+  if (isGranted(status)) return true;
+  return isGranted(await request(PERMISSIONS.IOS.PHOTO_LIBRARY));
 };
 
 

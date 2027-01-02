@@ -124,8 +124,8 @@ android {
         prod {
             dimension "env"
             applicationId "com.amdaani.app"
-            versionCode 6
-            versionName "1.0.6"
+            versionCode 7
+            versionName "1.0.7"
             resValue "string", "build_config_package", "com.amdaani.app"
         }
         beta {
